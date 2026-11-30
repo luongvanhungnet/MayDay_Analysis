@@ -3037,3 +3037,7 @@ td small {
   .native-topbar { flex-wrap: nowrap; }
   .user-caption { display: none; }
 }
+
+.native-sidebar .clinical-section { margin-left: 8px; border-left: 1px solid #345269; }
+.native-sidebar .clinical-section > summary { padding: 12px 10px; color: #c5dbe8; font-size: 13px; font-weight: 600; }
+.native-sidebar .clinical-section > button { padding-left: 22px; }

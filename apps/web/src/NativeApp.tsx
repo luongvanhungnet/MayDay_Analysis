@@ -226,6 +226,22 @@ function Login({ saved }: { saved: (s: Session) => void }) {
     </div>
   );
 }
+const clinicalSections = [
+  { title: "Bệnh án và khám lâm sàng", tables: [
+    "benhanmaydaycap", "benhanmaydayman", "phienkham", "phienkhamcap", "phienkhamman",
+    "tiensubanthan", "benhsucacdotbenhtruoc", "hoancanhkhoiphatdiung",
+    "dauhieusinhton", "tinhtrangnhiemtrung", "chitiettonthuongcaptinh", "chitiettonthuongsanphu",
+  ] },
+  { title: "Xét nghiệm và nghiệm pháp", tables: [
+    "ketquacanlamsang", "ketquacanlamsangcap", "ketquacanlamsangman",
+    "phiennghiemphapkichthich", "chitietketquanghiemphap",
+  ] },
+  { title: "Kê đơn và điều trị", tables: ["donthuoc", "chitietdonthuoc", "chidanngungthuoc"] },
+  { title: "Theo dõi và đánh giá", tables: [
+    "chukytheodoiuas7", "nhatkyaashangngay", "ketquaproms", "danhgiamucdohoatdongbenh", "sanglocbaodongdo",
+  ] },
+];
+const referenceTables = ["thuoc", "dacdiemsanphu", "loainghiemphap"];
 function Workspace({
   session,
   logout,
@@ -260,6 +276,19 @@ function Workspace({
     return () => document.removeEventListener("pointerdown", outside);
   }, []);
   const selected = schema.data?.find((t) => t.name === name);
+  const term = navSearch.trim().toLocaleLowerCase("vi");
+  function visibleTables(names: string[], section = "") {
+    return names.filter((id) => schema.data?.some((table) => table.name === id)
+      && (section.toLocaleLowerCase("vi").includes(term) || titles[id].toLocaleLowerCase("vi").includes(term)));
+  }
+  function tableButton(id: string) {
+    return <button key={id} className={name === id ? "active" : ""}
+      aria-current={name === id ? "page" : undefined} onClick={() => navigate(id)}>{titles[id]}</button>;
+  }
+  const sections = clinicalSections.map(({ title, tables }) => ({ title, tables: visibleTables(tables, title) }))
+    .filter((section) => section.tables.length);
+  const references = visibleTables(referenceTables, "Danh mục chuyên môn");
+  const staffTables = visibleTables(["nhanvien"]);
   function navigate(next: string) {
     void go(
       next.startsWith("care:")
@@ -361,52 +390,26 @@ function Workspace({
             <FlaskConical size={17} aria-hidden="true" />
             Phân tích ảnh AI
           </button>
-          {session.user.role !== "benh_nhan" && (
-            <details className="care-advanced">
+          {session.user.role !== "benh_nhan" && <>
+            {sections.length > 0 && <details className="care-advanced"
+              open={!!term || sections.some((section) => section.tables.includes(name))}>
               <summary>Hồ sơ chuyên sâu</summary>
-              {schema.data
-                ?.filter(
-                  (t) =>
-                    ![
-                      "nguoi",
-                      "benhnhan",
-                      "hosobenhan",
-                      "dottonthuongda",
-                      "vitritonthuong",
-                      "anhchuptonthuong",
-                      "nhatkyuashangngay",
-                      "tepdinhkem",
-                      "chinhanh",
-                      "khoaphong",
-                      "phongkham",
-                      "taikhoan",
-                      "vaitro",
-                      "quyenhan",
-                      "vaitroquyenhan",
-                    ].includes(t.name),
-                )
-                ?.filter((t) =>
-                  titles[t.name]
-                    ?.toLocaleLowerCase("vi")
-                    .includes(navSearch.toLocaleLowerCase("vi")),
-                )
-                .map((t) => (
-                  <button
-                    className={
-                      !name.startsWith("care:") &&
-                      name !== "ai" &&
-                      selected?.name === t.name
-                        ? "active"
-                        : ""
-                    }
-                    key={t.name}
-                    onClick={() => navigate(t.name)}
-                  >
-                    {titles[t.name] || t.name}
-                  </button>
-                ))}
-            </details>
-          )}
+              {sections.map(({ title, tables }) => (
+                <details className="clinical-section" key={title} open={!!term || tables.includes(name)}>
+                  <summary>{title}</summary>
+                  {tables.map(tableButton)}
+                </details>
+              ))}
+            </details>}
+            {references.length > 0 && <details className="care-nav-group" open={!!term || references.includes(name)}>
+              <summary>Danh mục chuyên môn</summary>
+              {references.map(tableButton)}
+            </details>}
+            {staffTables.length > 0 && <details className="care-nav-group" open={!!term || staffTables.includes(name)}>
+              <summary>Nhân sự</summary>
+              {staffTables.map(tableButton)}
+            </details>}
+          </>}
         </nav>
       </aside>
       <main className="native-main">

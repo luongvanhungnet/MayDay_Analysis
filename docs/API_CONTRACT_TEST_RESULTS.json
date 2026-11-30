@@ -1,0 +1,59 @@
+{
+  "timestamp": "2026-11-16T07:48:07.535Z",
+  "upstream": "thanhngan283/mayday-test",
+  "revision": "e5e3fc3493731f20b34bec278492a656fa9c8a5d",
+  "total": 1606,
+  "passed": 0,
+  "failed": 1606,
+  "pending": 0,
+  "setupBlocked": 1606,
+  "interpretation": "All original cases were discovered. beforeAll setup failures blocked individual case bodies; these are not 1606 independent API defects.",
+  "testDatabaseRemoved": true,
+  "suites": [
+    {
+      "file": "week1/auth.integration.js",
+      "cases": 144,
+      "setupBlocker": "signup expected code 1000, received 1001"
+    },
+    {
+      "file": "week8/lesion-episodes-locations.integration.js",
+      "cases": 206,
+      "setupBlocker": "missing native template/question/answer schema"
+    },
+    {
+      "file": "week9/image-attachments-lesion-photos-uas7.integration.js",
+      "cases": 302,
+      "setupBlocker": "missing native template/question/answer schema"
+    },
+    {
+      "file": "week4/organization-templates.integration.js",
+      "cases": 241,
+      "setupBlocker": "signup expected code 1000, received 1001"
+    },
+    {
+      "file": "week3/permissions-branches.integration.js",
+      "cases": 187,
+      "setupBlocker": "signup expected code 1000, received 1001"
+    },
+    {
+      "file": "week2/users.integration.js",
+      "cases": 176,
+      "setupBlocker": "signup expected code 1000, received 1001"
+    },
+    {
+      "file": "week5/template-sections-questions.integration.js",
+      "cases": 125,
+      "setupBlocker": "signup expected code 1000, received 1001"
+    },
+    {
+      "file": "week6/medical-records-create-read.integration.js",
+      "cases": 110,
+      "setupBlocker": "missing native template/question/answer schema"
+    },
+    {
+      "file": "week7/medical-records-answers-status-history.integration.js",
+      "cases": 115,
+      "setupBlocker": "missing native template/question/answer schema"
+    }
+  ]
+}

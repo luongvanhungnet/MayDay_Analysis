@@ -25,7 +25,10 @@ export const date = (value?: string) =>
         year: "numeric",
       }).format(new Date(value))
     : "—";
-export function useResource<T>(path: string | null) {
+export function useResource<T>(
+  path: string | null,
+  load: (path: string, options: RequestInit) => Promise<T> = api<T>,
+) {
   const [data, setData] = useState<T | null>(null),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(""),
@@ -40,7 +43,7 @@ export function useResource<T>(path: string | null) {
     }
     setLoading(true);
     setError("");
-    api<T>(path, { signal: abort.signal })
+    load(path, { signal: abort.signal })
       .then(value => { if (!abort.signal.aborted) setData(value); })
       .catch((e) => {
         if (!abort.signal.aborted) setError(e.message);
@@ -49,7 +52,7 @@ export function useResource<T>(path: string | null) {
         if (!abort.signal.aborted) setLoading(false);
       });
     return () => abort.abort();
-  }, [path, version]);
+  }, [path, version, load]);
   return { data, loading, error, reload, setData };
 }
 export function usePagedResource<T>(path: string | null) {

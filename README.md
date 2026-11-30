@@ -30,9 +30,11 @@ npm run dev
 | Web | http://localhost:5173 |
 | API | http://localhost:3000/api/v1 |
 | Health | http://localhost:3000/api/v1/health |
-| Swagger (khi không chạy production) | http://localhost:3000/api/docs |
+| Swagger (local và Vercel mặc định bật) | http://localhost:3000/api/docs |
 
 Vite chuyển tiếp `/api` tới API ở cổng 3000. `npm run dev` khởi chạy cả API và web.
+
+Trên Vercel, Swagger tự bật tại `/api/docs`, OpenAPI JSON tại `/api/docs-json`. Đặt `ENABLE_SWAGGER=false` để tắt; đặt `ENABLE_SWAGGER=true` để bật trên production khác. Với bản deploy cũ đang trả 404, thêm `ENABLE_SWAGGER=true` vào environment của project API và redeploy cũng bật được hai địa chỉ này.
 
 ### API theo tài liệu đặc tả
 
@@ -120,6 +122,8 @@ admin quản lý toàn bộ; bac_si đọc và cập nhật dữ liệu lâm sà
 Phiên đăng nhập có thời hạn 2 giờ, token ngẫu nhiên chỉ lưu bản băm. Local mặc định lưu trong `.data/sessions.json`; `SESSION_FILE` có thể trỏ tới thư mục riêng. Trên Vercel, API dùng Redis chung cho mọi instance/cold start, qua `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (hoặc `KV_REST_API_URL` + `KV_REST_API_TOKEN`, hoặc `REDIS_URL`). Có thể đặt `SESSION_STORE=redis` khi chạy nhiều instance ngoài Vercel. Không dùng `/tmp` làm kho phiên trên Vercel; thiếu/lỗi kho phiên trả 503 và không phát token đăng nhập. Đăng xuất thu hồi token trên mọi instance; đổi mật khẩu/vai trò hoặc khóa tài khoản làm phiên cũ mất hiệu lực. Không cần Redis hoặc JWT_SECRET để chạy bản local một tiến trình. Xem [sửa lỗi phiên đăng nhập trên Vercel](docs/VERCEL_SESSION_FIX.vi.md) để cấu hình và redeploy.
 
 ## Kiểm tra
+
+Bộ API Auto-Test Jest + Supertest theo `thanhngan283/mayday-test` được tích hợp riêng, pin nguyên bản 1.606 case. Cài bằng `npm run test:api:install`, liệt kê bằng `npm run test:api:list`, kiểm tra adapter bằng `npm run test:api:adapter`, chạy bằng `npm run test:api`. Runner tự dùng backend/database tạm local; không nhắm tới production. Bộ workbook hiện **chưa pass** do khác hợp đồng và thiếu schema template; xem [hướng dẫn và báo cáo](docs/API_CONTRACT_TESTS.vi.md).
 
 ```powershell
 npm run typecheck

@@ -7,8 +7,9 @@ import { HealthController } from "./health.controller";
 import { AiController } from "./ai/ai.controller";
 import { SpecController, MediaContentController } from './spec/controller';
 import { SpecService } from './spec/service';
+import { TestIdentityController } from './testing/test-identity.controller';
 @Module({
-  controllers: [SpecController, MediaContentController, NativeController, HealthController, AiController],
+  controllers: [SpecController, MediaContentController, NativeController, HealthController, AiController, TestIdentityController],
   providers: [
     PrismaService,
     NativeService,

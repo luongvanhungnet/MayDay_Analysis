@@ -2,7 +2,7 @@ import './config';
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { ExpressAdapter } from '@nestjs/platform-express';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { setupSwagger, swaggerEnabled } from './spec/swagger';
 import express from 'express';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
@@ -35,7 +35,7 @@ expressApp.get('/', (_req, res) => {
     service: 'MayDay API',
     endpoints: {
       health: '/api/v1/health',
-      docs: '/api/docs',
+      ...(swaggerEnabled() ? { docs: '/api/docs', openapi: '/api/docs-json' } : {}),
     },
   });
 });
@@ -103,17 +103,7 @@ export async function createNestApp(server = expressApp) {
   app.useGlobalFilters(new ApiExceptionFilter());
   app.useGlobalInterceptors(new ApiResponseInterceptor());
 
-  if (process.env.NODE_ENV !== 'production' || process.env.ENABLE_SWAGGER === 'true') {
-    const config = new DocumentBuilder()
-      .setTitle('MayDay API')
-      .setDescription(
-        'Clinical records, dynamic forms, lesion tracking and access control. All private endpoints require a Bearer token.',
-      )
-      .setVersion('1.0')
-      .addBearerAuth()
-      .build();
-    SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, config));
-  }
+  setupSwagger(app);
 
   app.enableShutdownHooks();
   await app.init();

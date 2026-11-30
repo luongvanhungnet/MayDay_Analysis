@@ -37,6 +37,7 @@ import {
 } from "lucide-react";
 import {
   api,
+  loadNativeSchema,
   patch,
   post,
   put,
@@ -107,7 +108,11 @@ export default function NativeApp() {
   return (
     <>
       {session ? (
-        <Workspace session={session} logout={() => save(null)} />
+        <Workspace
+          key={JSON.stringify([session.token, session.user.id, session.user.role])}
+          session={session}
+          logout={() => save(null)}
+        />
       ) : (
         <Login saved={save} />
       )}
@@ -232,7 +237,6 @@ function Workspace({
   session: Session;
   logout: () => void;
 }) {
-  const schema = useResource<NativeTable[]>("/data/schema");
   const search = useLocationSearch();
   const defaultView =
     session.user.role === "benh_nhan"
@@ -243,6 +247,15 @@ function Workspace({
           ? "patients"
           : "records";
   const name = search ? initialPage(search) : `care:${defaultView}`;
+  const isDataPage = !name.startsWith("care:") && name !== "ai";
+  const [schemaRequested, setSchemaRequested] = useState(false);
+  const schema = useResource<NativeTable[]>(
+    isDataPage || schemaRequested ? "/data/schema" : null,
+    loadNativeSchema,
+  );
+  useEffect(() => {
+    if (isDataPage) setSchemaRequested(true);
+  }, [isDataPage]);
   const [navSearch, setNavSearch] = useState(""),
     [mobileNav, setMobileNav] = useState(false),
     [password, setPassword] = useState(false),
@@ -349,8 +362,20 @@ function Workspace({
             Phân tích ảnh AI
           </button>
           {session.user.role !== "benh_nhan" && (
-            <details className="care-advanced">
+            <details
+              className="care-advanced"
+              onToggle={(event) => {
+                if (event.currentTarget.open) setSchemaRequested(true);
+              }}
+            >
               <summary>Hồ sơ chuyên sâu</summary>
+              {schemaRequested && schema.loading && <Loading />}
+              {schema.error && (
+                <>
+                  <ErrorBox message={schema.error} />
+                  <button type="button" onClick={schema.reload}>Thử lại</button>
+                </>
+              )}
               {schema.data
                 ?.filter(
                   (t) =>
@@ -444,7 +469,10 @@ function Workspace({
         ) : schema.loading ? (
           <Loading />
         ) : schema.error ? (
-          <ErrorBox message={schema.error} />
+          <>
+            <ErrorBox message={schema.error} />
+            <Button onClick={schema.reload}>Thử lại</Button>
+          </>
         ) : selected ? (
           <DataPage
             key={selected.name}

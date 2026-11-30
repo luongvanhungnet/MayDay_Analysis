@@ -1,11 +1,20 @@
 import type { User } from "./types";
+import type { NativeTable } from "./native-model";
 
 export interface Session {
   token: string;
   user: User;
 }
 const SESSION_KEY = "mayday.session";
+const SCHEMA_CACHE_KEY = "mayday.native-schema.v1";
 let session: Session | null = null;
+function clearSchemaCache() {
+  try {
+    sessionStorage.removeItem(SCHEMA_CACHE_KEY);
+  } catch {
+    // Schema loading still works without browser storage.
+  }
+}
 function expireSession(requestToken?: string) {
   if (!requestToken || session?.token !== requestToken) return;
   storeSession(null);
@@ -27,9 +36,18 @@ export function restoreSession(): Session | null {
   } catch {
     session = null;
   }
+  if (!session) clearSchemaCache();
   return session;
 }
 export function storeSession(value: Session | null) {
+  if (
+    !value ||
+    session?.token !== value.token ||
+    session?.user.id !== value.user.id ||
+    session?.user.role !== value.user.role
+  ) {
+    clearSchemaCache();
+  }
   session = value;
   if (value) sessionStorage.setItem(SESSION_KEY, JSON.stringify(value));
   else sessionStorage.removeItem(SESSION_KEY);
@@ -112,6 +130,29 @@ export async function api<T>(
   options: RequestInit = {},
 ): Promise<T> {
   return (await request<T>(path, options)).data;
+}
+export async function loadNativeSchema(
+  path: string,
+  options: RequestInit,
+): Promise<NativeTable[]> {
+  const owner = session;
+  if (owner) {
+    try {
+      const cached: unknown = JSON.parse(sessionStorage.getItem(SCHEMA_CACHE_KEY) ?? "null");
+      if (Array.isArray(cached)) return cached as NativeTable[];
+    } catch {
+      clearSchemaCache();
+    }
+  }
+  const tables = await api<NativeTable[]>(path, options);
+  if (owner && session === owner && !options.signal?.aborted && Array.isArray(tables)) {
+    try {
+      sessionStorage.setItem(SCHEMA_CACHE_KEY, JSON.stringify(tables));
+    } catch {
+      // A full or unavailable cache must not hide the loaded schema.
+    }
+  }
+  return tables;
 }
 export const post = <T>(path: string, data: unknown) =>
   api<T>(path, { method: "POST", body: JSON.stringify(data) });

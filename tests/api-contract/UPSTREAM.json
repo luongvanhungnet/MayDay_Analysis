@@ -1,0 +1,23 @@
+{
+  "repository": "https://github.com/thanhngan283/mayday-test",
+  "revision": "e5e3fc3493731f20b34bec278492a656fa9c8a5d",
+  "expectedCases": 1606,
+  "hashEncoding": "SHA-256 of UTF-8 with LF line endings",
+  "files": {
+    "README.md": "587546e493d5e062ee70424c3fec25265736418b5b1a576f7f96a6af3d63f8fb",
+    "package.json": "4b1a500e84c71ff040dfd1ae4ea30dd8abccd29f139b4c7d7bc92b3d9a122662",
+    "package-lock.json": "93a227fd9ab1ed6e406ad01eb8399fb5f901c1e714c38e166c5a0bef616be84b",
+    "jest.config.js": "f18df478a7940f05a2371ab39250c33873dd03b7ebf7e08b3b1cd5b54e440f37",
+    "tests/integration/adapters/adapter.example.js": "491756892a3da9a95dea4a3e3685498b0d20b062b15070abeae455051c23fcda",
+    "tests/integration/support/config.js": "7c425f77ab99f7437308086dcaca527004db38ff34c1524c21107a74b0c7dbe2",
+    "tests/integration/week1/auth.integration.js": "22cdcc36e0deb725f80856d8174cfb75066481643e4d1f84bab3bec3239c0a19",
+    "tests/integration/week2/users.integration.js": "d6d025479e8ad81c3538020be18c7baa5618ec776c282be2e4af49b7e6035c1e",
+    "tests/integration/week3/permissions-branches.integration.js": "e11d93192f21550e85a4541c1d6f341b532e15a78cd18d4aa9e66553e77ec62d",
+    "tests/integration/week4/organization-templates.integration.js": "ff45d51a827901a0dca71cbab9e66172e82bef9c820d4ada24070f45ceaf155f",
+    "tests/integration/week5/template-sections-questions.integration.js": "cea24fbf28eb63f68eb7e5ba4da659520e5d229a646adf2939bb11636729cd3f",
+    "tests/integration/week6/medical-records-create-read.integration.js": "a710a5a7928abade8f0e97cda3a7ef1b2e7c5d93da7ff0609ccb4e0e60b5bf89",
+    "tests/integration/week7/medical-records-answers-status-history.integration.js": "1fed1fd9493070aa6ed350799bcd334c1aa9135a3ad154a6a22799a79c8992c6",
+    "tests/integration/week8/lesion-episodes-locations.integration.js": "e6223511ca11ca155005a4416883f678233547aacd9741f0b68b220cdd9dfc68",
+    "tests/integration/week9/image-attachments-lesion-photos-uas7.integration.js": "0a0046fd34d5167abb0f82be245ac08faab2c8ae4daf524b0279cfadbe56a6ed"
+  }
+}

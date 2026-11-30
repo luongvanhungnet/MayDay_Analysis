@@ -1,0 +1,576 @@
+BÁO CÁO: HỢP ĐỒNG API HIỆN TẠI CHƯA TƯƠNG THÍCH BỘ TEST THAM CHIẾU
+Ngày lập: 16/11/2026
+Cập nhật: 30/11/2026
+Dự án: MayDay
+
+1. PHẠM VI VÀ CÁCH ĐỌC BÁO CÁO
+==============================
+
+Bộ test tham chiếu:
+  https://github.com/thanhngan283/mayday-test
+  Commit: e5e3fc3493731f20b34bec278492a656fa9c8a5d
+  Bản đã tích hợp: tests/api-contract/upstream/
+  Phạm vi: 9 suite, 1.606 case, Week 1–9.
+
+Backend được đối chiếu:
+  apps/api/src/spec/ và apps/api/src/native/
+  Schema PostgreSQL native 44 bảng, không phải schema biểu mẫu động của workbook.
+
+Trong báo cáo này:
+  [ĐÃ CHẠY] = có bằng chứng từ báo cáo Jest của lượt chạy thật.
+  [MÃ NGUỒN] = khác biệt đã đối chiếu trong code, nhưng từng case liên quan chưa
+  được chạy độc lập thành công tới bước assertion vì suite đang lỗi beforeAll.
+
+Không được hiểu toàn bộ các khác biệt [MÃ NGUỒN] là lỗi runtime đã tái hiện.
+Không được hiểu 1.606 failed là 1.606 lỗi API độc lập.
+
+Nguồn kết quả Jest:
+  .data/api-contract/678c1d16ebd5e360de6a0857/summary.json (30/11/2026)
+  Các lượt trước:
+  .data/api-contract/43ae52d440d68160e6f30ad5/summary.json
+  .data/api-contract/075698009922dc110fff08d5/summary.json
+
+Báo cáo tóm tắt đã lưu trước đó, có cùng hai nhóm nguyên nhân:
+  docs/API_CONTRACT_TEST_RESULTS.json
+
+2. HAI NGUYÊN NHÂN ĐÃ XÁC NHẬN KHI CHẠY
+========================================
+
+2.1. [ĐÃ CHẠY] Week 1–5: đăng ký tài khoản trả code khác expected
+
+  Kỳ vọng của bộ test:
+    Đăng ký tài khoản trong beforeAll phải trả body.code = 1000.
+
+  Backend thực tế:
+    POST /api/v1/auth/signup tạo thành công với HTTP 201.
+    ApiResponseInterceptor chuyển HTTP 201 thành body.code = 1001.
+
+  Lỗi ghi nhận:
+    Expected: "1000"
+    Received: "1001"
+
+  Phán định theo docs/MayDay.md (dòng 406–414):
+    Signup thành công phải trả 1001 | Created successfully. Backend đúng
+    đặc tả về mã này. Kỳ vọng 1000 của test signup cần sửa. Mã 1000 vẫn
+    đúng cho đăng nhập thành công theo đặc tả (dòng 444).
+
+  Vị trí kỳ vọng:
+    tests/api-contract/upstream/tests/integration/week1/auth.integration.js
+    - expectCode(): khoảng dòng 217–218.
+    - registerAccount(): khoảng dòng 264–265.
+    - beforeAll tạo admin: khoảng dòng 367.
+
+  Vị trí backend:
+    apps/api/src/common/api-response.ts
+    - ApiResponseInterceptor: statusCode === 201 => code 1001.
+    apps/api/src/spec/controller.ts
+    - POST tạo tài nguyên giữ HTTP 201; login/logout/password dùng HTTP 200.
+
+  Ảnh hưởng:
+    Week 1: 144 case; Week 2: 176; Week 3: 187; Week 4: 241; Week 5: 125.
+    Tổng 873 case bị chặn bởi setup chung. Việc tạo tài khoản đã thành công;
+    lỗi ở kiểm tra hợp đồng phản hồi, không phải không kết nối được database.
+
+2.2. [ĐÃ CHẠY] Week 6–9: adapter không tạo được fixture template động
+
+  Kỳ vọng của bộ test:
+    beforeAll gọi prepareWeek6Fixtures() hoặc prepareWeek7Fixtures(), yêu cầu
+    template, câu hỏi, lựa chọn, câu trả lời và các tài nguyên liên quan có thật.
+
+  Backend/schema thực tế:
+    Schema native không có templates, sections, questions, options, answers.
+    Adapter không tạo bảng mới hoặc trả fixture giả để vượt qua setup.
+
+  Lỗi ghi nhận:
+    UNSUPPORTED_NATIVE_SCHEMA prepareWeek6Fixtures: ...
+    UNSUPPORTED_NATIVE_SCHEMA prepareWeek7Fixtures: ...
+
+  Vị trí:
+    tests/api-contract/adapter.cjs: các hook fixture không được schema hỗ trợ.
+    apps/api/src/spec/catalog.ts: các endpoint dynamic form được đánh dấu
+    action = unsupported, trả HTTP 501/code 5010 khi gọi theo hợp đồng hiện tại.
+
+  Ảnh hưởng:
+    Week 6: 110 case; Week 7: 115; Week 8: 206; Week 9: 302.
+    Tổng 733 case bị chặn ở setup.
+
+  Lưu ý quan trọng:
+    Week 8–9 có test tổn thương, ảnh và UAS, nhưng setup của chính các suite đó
+    cũng phụ thuộc fixture Week 7. Việc 733 case bị chặn KHÔNG chứng minh tất cả
+    API tổn thương/ảnh/UAS của backend đều lỗi. Một phần dừng ngay ở adapter,
+    trước khi gọi API nghiệp vụ cần đánh giá.
+
+Tổng kết lượt chạy:
+  873 + 733 = 1.606 case bị chặn; Jest báo 0 pass, 1.606 failed.
+  Lượt 30/11: prisma generate gặp EPERM khi đổi tên DLL trên Windows.
+  TypeScript được biên dịch bằng Prisma Client có sẵn. Backend test nhận
+  request trên database tạm local. Runner đã xóa database tạm sau lượt chạy.
+
+2.3. [DATABASE] Đối chiếu local, cloud và mô hình bộ test cần
+
+  Kiểm chứng ngày 30/11/2026 bằng truy vấn chỉ đọc catalog PostgreSQL.
+  Local dùng DATABASE_URL (PostgreSQL 17.4). Cloud dùng CONNECTION_STRING
+  (PostgreSQL 17.10). Cả hai có cùng 44 tên bảng, 1 view v_chukytheodoiuas7
+  và 22 định nghĩa trigger. Mỗi bên có 114 index. Khác biệt index nằm ở
+  UNIQUE của phòng khám. 14 biểu thức CHECK khác cách hiển thị ép kiểu,
+  giữ cùng điều kiện và tập giá trị.
+
+  Phòng khám và nhân viên:
+    Test và đặc tả: chi nhánh → khoa → phòng khám.
+    Local: phongkham.ma_khoa_phong → khoaphong. Tên phòng duy nhất theo khoa.
+    Cloud: phongkham.ma_chi_nhanh → chinhanh. Tên phòng duy nhất theo chi nhánh.
+    Prisma và ánh xạ API rooms vẫn dùng ma_khoa_phong, nên truy vấn dùng cột
+    này có thể lỗi trên cloud. Cả hai DB chỉ gắn nhanvien với chi nhánh.
+    Test còn kỳ vọng phân công nhân viên qua department_id và room_id.
+
+  Biểu mẫu động, bệnh án và ảnh:
+    Test cần templates → template_sections → questions → question_options,
+    bệnh án gắn template_id và answers gắn question_id. Gắn ảnh vào câu
+    trả lời cần answer_images.
+    Local và cloud đều dùng hosobenhan và các bảng chi tiết cố định CAP/MAN.
+    Cả hai thiếu chuỗi bảng biểu mẫu và câu trả lời mà fixture cần.
+    Cả hai có bảng tổn thương, ảnh, tệp đính kèm và theo dõi UAS7. Setup
+    Week 8–9 vẫn phụ thuộc fixture bệnh án theo mẫu động của Week 7.
+
+  Database dùng trong lượt chạy:
+    Runner lấy cấu trúc bằng pg_dump --schema-only từ local rồi dựng
+    database tạm. Dữ liệu nguồn không được sao chép. Dữ liệu mẫu cloud
+    nằm ngoài lượt chạy. Đổi nguồn sang cloud vẫn thiếu biểu mẫu động.
+
+  Nguồn:
+    docs/MayDay.md, mục 4.1–4.4 về thiết kế dữ liệu.
+    tests/api-contract/adapter.cjs, các hook prepareWeek6Fixtures và
+    prepareWeek7Fixtures.
+    scripts/api-contract-runner.mjs, bước pg_dump --schema-only.
+    apps/api/prisma/schema.prisma, model phongkham.
+    apps/api/src/spec/resources.ts, ánh xạ rooms.
+
+3. CÁC KHÁC BIỆT CỤ THỂ ĐÃ ĐỐI CHIẾU TRONG CODE
+================================================
+
+3.1. [MÃ NGUỒN] Kiểu dữ liệu ID trong response
+
+  Test:
+    W1-SGN-01 kiểm tra Number.isInteger(data.user_id) === true.
+    Week 3 cũng có các kiểm tra Number.isInteger(data.id) trực tiếp.
+
+  Backend:
+    Accounts.register() trả user_id, person_id, role_id dưới dạng chuỗi.
+    Các ID bigint khác cũng được serialize thành chuỗi để giữ độ chính xác.
+
+  Ví dụ khác biệt:
+    Test muốn: user_id: 123
+    API trả:   user_id: "123"
+
+  Nguồn:
+    tests/api-contract/upstream/tests/integration/week1/auth.integration.js
+      runSignup(), case 1.
+    tests/api-contract/upstream/tests/integration/week3/permissions-branches.integration.js
+      các kiểm tra Number.isInteger trên ID trả về.
+    apps/api/src/spec/accounts.ts: Accounts.register().
+    apps/api/src/spec/resources.ts: output().
+    apps/api/src/common/api-response.ts: serialize bigint.
+
+  Không nên ép toàn bộ bigint sang Number chỉ để pass vì có thể mất chính xác.
+
+3.2. [MÃ NGUỒN] JWT so với opaque session token
+
+  Test:
+    W1-LGN-04 gọi jwtPayload(), yêu cầu token tách được thành 3 phần bằng dấu
+    chấm và payload có exp ở tương lai.
+
+  Backend:
+    NativeService.login() dùng randomBytes(32).toString("base64url").
+    Token là chuỗi ngẫu nhiên, không phải JWT; thời hạn lưu trong kho session.
+    Vercel dùng Redis chung; local mặc định dùng file. TTL hiện tại là 2 giờ.
+
+  Hậu quả:
+    Đăng nhập hợp lệ và xác thực request được vẫn không qua assertion cấu trúc JWT.
+
+  Nguồn:
+    tests/api-contract/upstream/tests/integration/week1/auth.integration.js:
+      jwtPayload(), catalog LGN.
+    apps/api/src/native/native.service.ts: login(), authenticate().
+    apps/api/src/native/session-store.ts.
+
+3.3. [MÃ NGUỒN] Quy tắc mật khẩu
+
+  Test:
+    Chấp nhận mật khẩu 6 ký tự, ví dụ VALID_PASSWORD = "abc123".
+    Các case tiêu biểu: W1-SGN-18, W1-RPW-06, W1-CPW-06, W1-CST-14.
+
+  Backend:
+    Đăng ký/tạo tài khoản: tối thiểu 10 ký tự, tối đa 72 byte UTF-8.
+    Đổi mật khẩu: yêu cầu tối thiểu 10 ký tự và giới hạn byte tương ứng.
+
+  Hậu quả:
+    Các payload hợp lệ theo workbook có thể bị backend từ chối.
+
+  Nguồn:
+    apps/api/src/spec/accounts.ts: schema password.
+    apps/api/src/native/native.service.ts: changePassword().
+
+3.4. [MÃ NGUỒN] Bộ mã lỗi nghiệp vụ khác nhau
+
+  Các ví dụ đối chiếu:
+    Tình huống                  Test kỳ vọng        Backend hiện tại
+    -------------------------  ------------------  ----------------------------
+    Thiếu/sai trường đầu vào    1002/1003/1004      Thường 2003
+    Token không hợp lệ/hết hạn  9998                3003, HTTP 401
+    Sai mật khẩu đăng nhập     9995                3008, HTTP 401
+    Tài nguyên không tồn tại   9992                4004, HTTP 404
+    Đăng ký trùng điện thoại   9996                2003, HTTP 409
+    Thử đăng nhập quá nhiều    1009                3004, HTTP 429
+
+  Đây là ví dụ cụ thể, không phải bảng ánh xạ một-một cho mọi lỗi. Test có thể
+  kiểm tra cùng HTTP status nhưng vẫn fail do body.code khác.
+
+  Nguồn:
+    Catalog case trong các file upstream Week 1–9.
+    apps/api/src/common/api-response.ts.
+    apps/api/src/spec/accounts.ts: parse(), register().
+    apps/api/src/native/native.service.ts: login(), authenticate().
+
+3.5. [MÃ NGUỒN] Trường thừa và mass-assignment
+
+  Test:
+    W1-SGN-07 kỳ vọng trường foo được bỏ qua và đăng ký thành công.
+    W1-SGN-31 kỳ vọng trường quyền không làm nâng quyền nhưng request vẫn thành công.
+
+  Backend:
+    Schema registration dùng Zod .strict(). Trường không được khai báo, gồm
+    role_id/is_active trong signup công khai, bị từ chối với code 2003.
+
+  Khác biệt ở cách xử lý request, không đồng nghĩa backend đang cho phép nâng quyền.
+
+  Nguồn:
+    auth.integration.js: catalog SGN và runSignup().
+    apps/api/src/spec/accounts.ts: registration.strict().
+
+3.6. [MÃ NGUỒN] Giá trị giới tính
+
+  Test:
+    W1-SGN-03 lặp qua male, female, other; kỳ vọng chấp nhận và trả lại đúng chuỗi.
+
+  Backend:
+    Nhận male/female/Nam/Nu; không nhận other vì CHECK của database không hỗ trợ.
+    Lưu/ánh xạ thành Nam hoặc Nu, nên response cũng không nhất thiết giữ male/female.
+
+  Nguồn:
+    auth.integration.js: runSignup(), case 3.
+    apps/api/src/spec/accounts.ts: registration.gender.
+    apps/api/src/spec/resources.ts: input() ánh xạ gioi_tinh.
+
+3.7. [MÃ NGUỒN] URL tạo nhân viên khác nhau
+
+  Test gọi:
+    POST /api/auth/create-staff
+
+  Backend đăng ký:
+    POST /api/v1/auth/admin/create-staff
+
+  Middleware đổi /api/... thành /api/v1/..., nhưng KHÔNG thêm đoạn /admin/.
+  Do đó, chỉ đổi tiền tố /api thành /api/v1 không giải quyết được route này.
+
+  Nguồn:
+    auth.integration.js: createStaff().
+    apps/api/src/spec/catalog.ts: create-staff.
+    apps/api/src/main.ts: middleware chuẩn hóa URL.
+
+3.8. [MÃ NGUỒN] Phân công nhân viên theo khoa/phòng
+
+  Test:
+    Payload tạo staff có branch_id, department_id, room_id.
+    Có case kiểm tra department thuộc branch, room thuộc department.
+
+  Backend:
+    Schema administrative chỉ khai báo branch_id, không có department_id/room_id.
+    Bảng nhanvien chỉ có ma_chi_nhanh; không có FK phân công khoa/phòng.
+    Payload có trường khoa/phòng bị schema strict từ chối.
+
+  Nguồn:
+    auth.integration.js: makeStaffPayload(), catalog CST.
+    apps/api/src/spec/accounts.ts: administrative.
+    apps/api/prisma/schema.prisma: model nhanvien.
+
+3.9. [MÃ NGUỒN] Role và RBAC
+
+  Test:
+    getRoleIds() cần admin, patient, doctor, nurse, technician.
+    Nhiều suite cố định admin ID 1; Week 1 có patient ID 8.
+    Week 2 có payload role parent_role_id; Week 3 kiểm tra role-permission.
+
+  Backend:
+    Chính sách endpoint hiện hỗ trợ admin, bac_si, dieu_duong, benh_nhan.
+    Role phẳng, không có parent_role_id. Gán role-permission lưu dữ liệu nhưng
+    không thay thế chính sách quyền endpoint bằng RBAC động.
+
+  Adapter đã seed ID role workbook và role technician thật trong DB TẠM để
+  lookup có dữ liệu. Việc này không bổ sung chính sách quyền technician và
+  không làm hợp đồng backend tự tương thích. ID production không bị sửa.
+
+  Nguồn:
+    auth.integration.js: beforeAll(), PATIENT_ID, DEFAULT_ADMIN_ID.
+    users.integration.js: createRole().
+    apps/api/src/spec/service.ts: authorize().
+    apps/api/src/native/schema.ts: canRead(), canWrite().
+    apps/api/src/spec/resources.ts: resources.roles.
+
+3.10. [MÃ NGUỒN] Role-permission: khác route, tên trường và response
+
+  Test dùng:
+    POST /api/role_permissions
+      { role_id: ..., permissions: [...] }
+    GET /api/role_permissions/role/:role_id
+    DELETE /api/role_permissions/role/:role_id/permission/:permission_id
+    Một số case kỳ vọng data là mảng có permission_id.
+
+  Backend dùng:
+    POST /api/v1/role_permissions
+      { role_id: ..., permission_ids: [...] }
+    GET /api/v1/role_permissions/:role_id
+    DELETE /api/v1/role_permissions/:role_id/:permission_id
+    GET trả data = { role_id, permissions: [...] }; phần tử quyền dùng id.
+
+  Hậu quả:
+    Có cả khác biệt đường dẫn, payload và cấu trúc response; không chỉ khác code.
+
+  Nguồn:
+    tests/api-contract/upstream/tests/integration/week3/permissions-branches.integration.js
+    apps/api/src/spec/catalog.ts: roleperm01/02/03.
+    apps/api/src/spec/service.ts: grant, grants, revoke.
+
+3.11. [MÃ NGUỒN] Profile: tên trường và vị trí thông tin bệnh nhân
+
+  Test:
+    Week 2 có case yêu cầu data.user_id, cập nhật career/year_of_birth.
+
+  Backend:
+    Native profile trả id, person_id và thông tin tài khoản.
+    Accounts.profile() bổ sung thông tin người và đối tượng patient lồng bên trong.
+    Mapping hiện tại dùng occupation, date_of_birth; không có alias career
+    hoặc year_of_birth trong resources tương ứng.
+
+  Không được suy ra response signup và profile giống nhau: signup hiện có
+  user_id, còn profile hiện dùng id.
+
+  Nguồn:
+    users.integration.js: runGetUserInfo(), runSetUserInfo().
+    apps/api/src/spec/accounts.ts: profile(), profileUpdate().
+    apps/api/src/native/native.service.ts: profile().
+    apps/api/src/spec/resources.ts: resources.people/patients.
+
+3.12. [MÃ NGUỒN] Phản hồi khi xóa
+
+  Test:
+    Một số case kỳ vọng data = {} sau DELETE; ví dụ xóa branch ở Week 3.
+
+  Backend:
+    Nhiều hàm xóa trả { deleted: true }; khóa tài khoản được xử lý như cập nhật.
+    Xóa tài nguyên đang được tham chiếu có thể trả 409 theo FK.
+
+  Không phải mọi DELETE đều khác nhau theo cùng một cách; cần đối chiếu từng
+  operation, không áp một response giả cho tất cả để làm test pass.
+
+  Nguồn:
+    permissions-branches.integration.js: runDeleteBranch(), case 1.
+    apps/api/src/native/native.service.ts: remove(), removeMapped().
+    apps/api/src/spec/service.ts: revoke/userDisable.
+
+3.13. [MÃ NGUỒN] Thiếu OTP/reset và khác giới hạn đăng nhập
+
+  Test:
+    Week 1 có forgot-password/reset-password, OTP 6 chữ số, hết hạn OTP,
+    provider lỗi, dịch đồng hồ và giới hạn số lần thử.
+
+  Backend:
+    forgot-password được khai báo unsupported: HTTP 501, code 5010.
+    Không có route reset-password trong catalog hiện tại.
+    Không có kho OTP/reset-token hoặc kênh xác minh để adapter đọc OTP thật.
+    Limiter login hiện đếm theo IP, tối đa 15 lần thử mỗi phút; có cả lần đăng
+    nhập hợp lệ trong bộ đếm, không chỉ mật khẩu sai.
+
+  Adapter:
+    getOtp/setOtpServiceFailure/advanceTestClock trả UNSUPPORTED_NATIVE_SCHEMA.
+    resetTestHooks hiện xác minh môi trường test; không có runtime hook để
+    đặt lại limiter hoặc dịch đồng hồ của backend.
+
+  Đây vừa là khác biệt nghiệp vụ, vừa là giới hạn khả năng setup test. Sửa mã
+  thành công signup không tự giải quyết các ca OTP hoặc rate-limit sau đó.
+
+  Nguồn:
+    auth.integration.js: catalog FPW/RPW/LGN, adapterCall().
+    apps/api/src/spec/catalog.ts: forgot-password.
+    apps/api/src/native/native.service.ts: login().
+    tests/api-contract/adapter.cjs: các hook và resetTestHooks().
+
+3.14. [MÃ NGUỒN] Template, section, question và answer động
+
+  Test:
+    Week 4–7 cần CRUD template, cây section/question/option, câu trả lời theo
+    template và các fixture tham chiếu chéo.
+
+  Backend:
+    Các route template/section/question đã khai báo trả 501.
+    Các route /medical_records/:id/answers GET/PUT trả 501.
+    Không có bảng để lưu đúng mô hình biểu mẫu đó.
+
+  Không thể giải quyết bằng đổi URL hoặc thêm dữ liệu seed vào 44 bảng hiện có.
+  Muốn thực thi mô hình workbook cần thống nhất lại phạm vi/schema và nghiệp vụ.
+
+  Nguồn:
+    upstream/tests/integration/week4/, week5/, week6/, week7/.
+    apps/api/src/spec/catalog.ts: biến forms và các endpoint unsupported.
+    apps/api/prisma/schema.prisma.
+
+3.15. [MÃ NGUỒN] Tạo bệnh án và chuyển trạng thái
+
+  Test:
+    Các suite Week 6–9 xây dựng hồ sơ từ fixture template và answers.
+    Có request PUT bệnh án với { status: "completed" } và PATCH
+    /api/medical_records/:id/status với { status: "cancelled" }.
+
+  Backend:
+    Tạo hồ sơ bằng record_type CAP/MAN; hồ sơ mới bắt buộc pending.
+    Tiếp nhận dùng POST /medical_records/:id/accept và tạo phiên khám.
+    PUT /medical_records/:id là chốt hồ sơ, nhận instructions; không phải API
+    cập nhật tùy ý status. Phải đang in_progress và đúng bác sĩ phụ trách.
+    Không có route PATCH /medical_records/:id/status trong catalog hiện tại.
+
+  Nguồn:
+    upstream/tests/integration/week6/medical-records-create-read.integration.js
+    upstream/tests/integration/week9/image-attachments-lesion-photos-uas7.integration.js
+      helper chuyển trạng thái khoảng dòng 342–343.
+    apps/api/src/spec/clinical.ts: create(), accept(), complete(), assignedVisit().
+    apps/api/src/spec/catalog.ts.
+
+3.16. [MÃ NGUỒN] Xóa bệnh án và cascade dữ liệu lâm sàng
+
+  Test:
+    Có fixture và case kỳ vọng xóa bệnh án, cùng hành vi dọn tài nguyên con.
+
+  Backend:
+    DELETE /medical_records/:id trả 501 để giữ hồ sơ lâm sàng.
+    Không triển khai cascade tổng quát chỉ để thỏa workbook; nhiều FK là RESTRICT.
+    Adapter được phép xóa đúng fixture trong database tạm không có nghĩa API
+    production cũng cho phép xóa hồ sơ theo cùng cách.
+
+  Nguồn:
+    apps/api/src/spec/catalog.ts: delete_medicalrecords(medrec14).
+    tests/api-contract/adapter.cjs: deleteRows() chỉ phục vụ fixture test.
+
+3.17. [MÃ NGUỒN] Upload ảnh và lưu trữ
+
+  Test Week 9:
+    Upload một ảnh bằng multipart field "file".
+    Upload nhiều ảnh bằng route /api/image-attachments/upload-multiple,
+    với field images[] theo giả định của bộ test.
+    ATU-15 yêu cầu test hook giả lập MinIO lỗi.
+
+  Backend:
+    POST /api/v1/image-attachments/upload nhận field "image" và medical_record_id.
+    Giới hạn JPEG/PNG/WebP, tối đa 8 MiB; có kiểm tra signature nội dung.
+    Không có route upload-multiple tương ứng trong catalog.
+    Lưu private local; GET nội dung yêu cầu Bearer và kiểm tra quyền.
+    Không có MinIO provider để setMinioFailure điều khiển.
+
+  Nguồn:
+    image-attachments-lesion-photos-uas7.integration.js: các helper upload.
+    apps/api/src/spec/controller.ts: FileInterceptor("image").
+    apps/api/src/spec/media.ts: upload(), content(), remove().
+    tests/api-contract/adapter.cjs: setMinioFailure.
+
+3.18. [MÃ NGUỒN] Ảnh gắn vào answer
+
+  Test:
+    Week 9 tạo/đọc/xóa answer-images gắn với answer của dynamic form.
+
+  Backend:
+    POST /answer-images, GET /answer-images/:answer_id và DELETE /answer-images/:id
+    đều thuộc nhóm unsupported vì thiếu answer/template trong schema.
+
+  Điều này không có nghĩa kho ảnh native hoặc ảnh tổn thương cũng bị tắt;
+  chúng là các luồng khác đã có xử lý dữ liệu thật.
+
+  Nguồn:
+    apps/api/src/spec/catalog.ts: ansimg01/03/04.
+    upstream/tests/integration/week9/image-attachments-lesion-photos-uas7.integration.js.
+
+4. NHỮNG ĐIỂM KHÔNG NÊN KẾT LUẬN SAI
+=====================================
+
+4.1. /api so với /api/v1 không tự động là lỗi route
+  main.ts có middleware chuẩn hóa /api/... sang /api/v1/....
+  Chỉ các đoạn đường dẫn nghiệp vụ khác nhau, như thiếu /admin/ hoặc thừa
+  /role/.../permission/..., mới là khác biệt route cụ thể đã chỉ ra ở trên.
+
+4.2. POST đổi mật khẩu không mặc nhiên trả 404
+  Catalog mới dùng PUT /api/v1/auth/change-password, nhưng NativeController
+  vẫn có alias POST auth/change-password. Cần xét payload/quy tắc/mã phản hồi;
+  không báo thiếu route chỉ vì thấy workbook dùng POST.
+
+4.3. Role ID 1/8 không phải nguyên nhân setup hiện tại
+  Runner đã seed role thật theo ID fixture trong database tạm. Không cần đổi
+  ID tài khoản/role của database đang sử dụng để sửa lần chạy này.
+
+4.4. 1.606 failed không phải bằng chứng database hỏng
+  Báo cáo đã ghi nhận request signup trả thành công; lỗi setup nằm ở code body
+  hoặc fixture không ánh xạ được. Dòng Prisma "Skipping environment variable
+  loading" không phải lỗi build, cũng không phải nguyên nhân của assertion này.
+
+4.5. Không được dùng kết quả beforeAll để kết luận mọi case sẽ fail giống nhau
+  Sau khi khắc phục một blocker, các case mới chạy sâu hơn và có thể phát hiện
+  thêm khác biệt. Cần chạy lại và ghi nhận bằng chứng cho từng nhóm.
+
+5. MỨC ĐỘ ẢNH HƯỞNG VÀ THỨ TỰ XỬ LÝ
+====================================
+
+P0 — Blocker đã tái hiện:
+  A. Đồng bộ kỳ vọng signup của test với mã 1001 trong đặc tả.
+  B. Quyết định phạm vi dynamic template và chiến lược fixture Week 6–9.
+  Đối chiếu riêng hợp đồng của các endpoint tạo mới khác.
+
+P1 — Khác biệt có thể xử lý ở API serialization/DTO/route nếu được thống nhất:
+  C. Kiểu ID, tên trường profile, permission_ids/permissions và response wrapper.
+  D. Alias route tạo staff, role-permission; phản hồi DELETE.
+  E. Trường thừa, giới tính, mã lỗi và validation.
+
+P2 — Thay đổi kiến trúc/nghiệp vụ hoặc schema, không phải sửa tên biến test:
+  F. JWT/session; OTP/reset; test clock/rate-limit hooks.
+  G. Phân công nhân viên theo khoa/phòng, RBAC động và role technician.
+  H. Template/answer, vòng đời bệnh án, cascade delete.
+  I. Upload nhiều ảnh và MinIO nếu vẫn chọn đúng hợp đồng workbook.
+
+Mỗi thay đổi cần kiểm tra ảnh hưởng tới frontend và các API hiện dùng.
+Không giảm chính sách mật khẩu, mất độ chính xác bigint hoặc bỏ phân quyền
+chỉ để tăng số case pass. Báo cáo này không tự chọn một hợp đồng thay người dùng.
+
+6. KIỂM CHỨNG VÀ TÀI LIỆU LIÊN QUAN
+===================================
+
+Lệnh liệt kê và chạy lại:
+  npm run test:api:verify
+  npm run test:api:list
+  npm run test:api -- --runTestsByPath tests/integration/week1/auth.integration.js
+  npm run test:api
+
+Kiểm tra adapter hiện tại độc lập với expected workbook:
+  npm run test:api:adapter
+
+Kiểm thử HTTP hợp đồng native đang triển khai:
+  npm run test:spec
+  Bộ này đã ghi nhận thành công cho 67 API ánh xạ và 501 cho 25 chức năng còn lại.
+  Đây là bộ kiểm thử khác, không được dùng để tuyên bố 1.606 case gốc đã pass.
+
+Tài liệu:
+  docs/HUONG_DAN_TEST.vi.md
+  docs/API_CONTRACT_TESTS.vi.md
+  docs/API_CONTRACT_TEST_RESULTS.json
+  docs/API_SPEC_MAPPING.md
+  docs/spec-api-test-results.json
+
+Kết luận:
+  Test sai kỳ vọng mã signup theo đặc tả, chặn 873 case. Thiếu cấu trúc
+  biểu mẫu động ở cả local và cloud chặn 733 case. Cloud còn khác local
+  ở khóa ngoại và phạm vi UNIQUE của phòng khám. Các khác biệt API còn lại
+  cần kiểm chứng sau khi gỡ chặn setup.

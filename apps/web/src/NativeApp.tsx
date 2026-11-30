@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   canLeave,
   careLink,
@@ -15,7 +15,8 @@ import { availableMenus, initialPage } from "./care-model";
 import { ConfirmHost, confirmAction } from "./confirmation";
 import {
   Activity,
-  CalendarDays,
+  ChevronDown,
+  KeyRound,
   Camera,
   ClipboardList,
   Eye,
@@ -247,6 +248,17 @@ function Workspace({
     [mobileNav, setMobileNav] = useState(false),
     [password, setPassword] = useState(false),
     [error, setError] = useState("");
+  const account = useRef<HTMLDetailsElement>(null);
+  function closeAccount() {
+    if (account.current) account.current.open = false;
+  }
+  useEffect(() => {
+    function outside(event: PointerEvent) {
+      if (!account.current?.contains(event.target as Node)) closeAccount();
+    }
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, []);
   const selected = schema.data?.find((t) => t.name === name);
   function navigate(next: string) {
     void go(
@@ -294,6 +306,7 @@ function Workspace({
         </div>
         <nav id="workspace-navigation" aria-label="Chức năng MayDay">
           {availableMenus(session.user.role)
+            .filter((m) => m.id !== "profile" || !!navSearch.trim())
             .filter((m) =>
               m.title
                 .toLocaleLowerCase("vi")
@@ -395,29 +408,6 @@ function Workspace({
             </details>
           )}
         </nav>
-        <div className="native-account">
-          <div className="account-identity">
-            <span className="account-avatar">
-              <UserRound size={19} aria-hidden="true" />
-            </span>
-            <div>
-              <strong>{session.user.full_name}</strong>
-              <small>
-                {{
-                  admin: "Quản trị viên",
-                  bac_si: "Bác sĩ",
-                  dieu_duong: "Điều dưỡng",
-                  benh_nhan: "Bệnh nhân",
-                }[session.user.role] ?? session.user.role}
-              </small>
-            </div>
-          </div>
-          <button onClick={() => setPassword(true)}>Đổi mật khẩu</button>
-          <button onClick={() => void signout()}>
-            <LogOut size={15} /> Đăng xuất
-          </button>
-          <ErrorBox message={error} />
-        </div>
       </aside>
       <main className="native-main">
         <header className="native-topbar">
@@ -432,11 +422,32 @@ function Workspace({
               titles[name] ??
               (name === "ai" ? "Phân tích ảnh AI" : "Chăm sóc mề đay")}
           </span>
-          <span className="workspace-date">
-            <CalendarDays size={16} aria-hidden="true" />
-            {new Date().toLocaleDateString("vi-VN")}
-          </span>
+          <details className="workspace-account" ref={account}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) closeAccount();
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && account.current?.open) {
+                closeAccount();
+                account.current.querySelector("summary")?.focus();
+              }
+            }}>
+            <summary aria-label={`Tài khoản của ${session.user.full_name}`}>
+              <span className="user-badge"><UserRound size={19} /></span>
+              <span className="user-caption">
+                <strong>{session.user.full_name}</strong>
+                <small>{{ admin: "Quản trị viên", bac_si: "Bác sĩ", dieu_duong: "Điều dưỡng", benh_nhan: "Bệnh nhân" }[session.user.role] ?? session.user.role}</small>
+              </span>
+              <ChevronDown className="user-chevron" size={15} />
+            </summary>
+            <div className="user-actions" onClick={closeAccount}>
+              <button onClick={() => navigate("care:profile")}><UserRound size={17} />Hồ sơ cá nhân</button>
+              <button onClick={() => setPassword(true)}><KeyRound size={17} />Đổi mật khẩu</button>
+              <button className="user-signout" onClick={() => void signout()}><LogOut size={17} />Đăng xuất</button>
+            </div>
+          </details>
         </header>
+        <ErrorBox message={error} />
         {name.startsWith("care:") ? (
           <CarePage key={name} page={name.slice(5)} session={session} />
         ) : name === "ai" ? (

@@ -66,7 +66,11 @@ expressApp.use((req, _res, next) => {
 
 export async function createNestApp(server = expressApp) {
   const app = await NestFactory.create(AppModule, new ExpressAdapter(server), { bodyParser: false });
-  app.use(helmet());
+  const helmetMiddleware = helmet();
+  app.use((req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (req.path.startsWith('/api/docs')) return next();
+    return helmetMiddleware(req, res, next);
+  });
   app.use(express.json({ limit: '1mb' }));
   app.setGlobalPrefix('api/v1');
 

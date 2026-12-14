@@ -129,6 +129,8 @@ const labels: Record<string, string> = {
   ten_quyen_han: "Tên quyền hạn",
   nhom_quyen: "Nhóm quyền",
   mo_ta: "Mô tả",
+  ma_dac_diem_san_phu: "Mã đặc điểm sẩn phù",
+  ten_dac_diem: "Tên đặc điểm",
   dia_chi_tinh_tp: "Tỉnh / thành phố",
   dia_chi_xa_phuong: "Xã / phường",
   dia_chi_so_nha_thon_pho: "Số nhà / thôn / phố",

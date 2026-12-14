@@ -85,8 +85,7 @@ export function RecordsPage({ session }: { session: Session }) {
       {recordId && selectedRecord.loading && <Loading />}
       <Success message={success} />
       <ErrorBox message={list.error} />
-      {!recordId && (
-        <div className="card">
+      <div className="card">
           <div className="native-toolbar">
             <Field label="Tìm kiếm">
               <input
@@ -181,15 +180,25 @@ export function RecordsPage({ session }: { session: Session }) {
           />
         </Modal>
       )}
-      {recordId &&
-        !selectedRecord.loading &&
-        selectedRecord.data &&
-        String(selectedRecord.data.id) === recordId && (
-          <RecordDetail
-            key={recordId}
-            record={selectedRecord.data}
-            session={session}
-            close={() => {
+      {recordId && (
+        <Modal
+          title={`Hồ sơ #${recordId}`}
+          onClose={() => {
+            const params = new URLSearchParams(window.location.search);
+            params.delete("record");
+            go(`?${params}`);
+          }}
+          wide
+        >
+          {selectedRecord.loading && <Loading />}
+          {!selectedRecord.loading &&
+            selectedRecord.data &&
+            String(selectedRecord.data.id) === recordId && (
+              <RecordDetail
+                key={recordId}
+                record={selectedRecord.data}
+                session={session}
+                close={() => {
               const params = new URLSearchParams(window.location.search);
               params.delete("record");
               params.delete("tab");
@@ -199,7 +208,9 @@ export function RecordsPage({ session }: { session: Session }) {
               list.reload();
             }}
           />
-        )}
+            )}
+        </Modal>
+      )}
     </section>
   );
 }

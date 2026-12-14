@@ -222,7 +222,9 @@ export function MediaPage({ session }: { session: Session }) {
         </div>
         <Button onClick={() => setUpload(true)}>Tải ảnh lên</Button>
       </div>
-      {session.user.role === "admin" && (
+      {["admin", "doctor", "nurse", "bac_si", "dieu_duong", "quan_tri_vien"].includes(
+        session.user.role,
+      ) && (
         <div className="card care-panel">
           <Field label="Xem kho ảnh theo tài khoản">
             <ReferenceSelect

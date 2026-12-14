@@ -7,3 +7,11 @@ coverage/
 *.log
 tmp/
 .data/
+
+/Slide APIs-20261214T050427Z-1-001.zip
+/Slide APIs/
+/api - 1.2 login.csv
+/docs/DR_MayDay.pdf
+/docker-compose.yml
+/scripts/create-cloud-test-accounts.mjs
+/scripts/seed-fake-data.mjs

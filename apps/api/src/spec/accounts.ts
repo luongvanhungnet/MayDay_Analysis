@@ -6,9 +6,9 @@ import { DomainException } from '../common/domain.exception';
 import { NativeService } from '../native/native.service';
 import { Actor } from '../native/schema';
 import { idInput } from './contract';
-import { body, id, input, key, output } from './resources';
+import { body, contractInteger, id, input, key, output } from './resources';
 
-const password=z.string().min(10).refine(v=>Buffer.byteLength(v)<=72,'Mật khẩu tối đa 72 byte');
+const password=z.string().min(6).refine(v=>Buffer.byteLength(v)<=72,'Mật khẩu tối đa 72 byte');
 const registration=z.object({
   full_name:z.string().trim().min(1).max(150),phone:z.string().regex(/^\d{10}$/),password,
   username:z.string().trim().min(1).max(100).optional(),
@@ -46,17 +46,41 @@ export class Accounts {
       if(role.ten_vai_tro==='benh_nhan')await tx.benhnhan.create({data:{ma_benh_nhan:row.ma_nguoi}});
       else await tx.nhanvien.create({data:{ma_nhan_vien:row.ma_nguoi,ma_chi_nhanh:BigInt(privileged.branch_id!)}});
       const account=await tx.taikhoan.create({data:{ma_nguoi:row.ma_nguoi,ma_vai_tro:role.ma_vai_tro,ten_dang_nhap:data.username??data.phone,mat_khau_ma_hoa:encoded,trang_thai_hoat_dong:privileged.is_active??true}});
-      return {user_id:String(account.ma_tai_khoan),person_id:String(row.ma_nguoi),full_name:row.ho_ten,phone:row.so_dien_thoai,gender:row.gioi_tinh,role_id:String(role.ma_vai_tro),is_active:account.trang_thai_hoat_dong,created_at:account.thoi_diem_tao};
+      const signup = kind === 'signup';
+      return {
+        user_id: signup ? contractInteger(account.ma_tai_khoan) : String(account.ma_tai_khoan),
+        person_id: String(row.ma_nguoi),
+        full_name: row.ho_ten,
+        phone: row.so_dien_thoai,
+        gender: signup ? (row.gioi_tinh === 'Nam' ? 'male' : row.gioi_tinh === 'Nu' ? 'female' : row.gioi_tinh) : row.gioi_tinh,
+        role_id: signup ? contractInteger(role.ma_vai_tro) : String(role.ma_vai_tro),
+        is_active: signup ? Number(account.trang_thai_hoat_dong) : account.trang_thai_hoat_dong,
+        created_at: account.thoi_diem_tao,
+      };
     });
   }
   async profile(actor: Actor) {
     const account=await this.native.profile(actor);
     const person=await this.native.detail(actor,'nguoi',key('people',actor.personId));
     const patient=await this.db.benhnhan.findUnique({where:{ma_benh_nhan:BigInt(actor.personId)}});
-    return {...output('people',person),...account,patient:patient?output('patients',patient):null};
+    const dateOfBirth = person.ngay_sinh;
+    return {
+      ...output('people',person),
+      ...account,
+      user_id: contractInteger(BigInt(account.id)),
+      year_of_birth: dateOfBirth ? new Date(String(dateOfBirth)).getUTCFullYear() : null,
+      career: patient?.nghe_nghiep ?? null,
+      patient: patient ? output('patients',patient) : null,
+    };
   }
   async profileUpdate(actor: Actor, raw: unknown) {
-    const data=body(raw),patientFields=Object.keys(data).filter(k=>['occupation','ethnicity','insurance_number','insurance_expiry','relative_name_address','relative_phone'].includes(k));
+    const data={...body(raw)};
+    if ('career' in data) {
+      if ('occupation' in data) throw new DomainException(2003,'Trùng trường nghề nghiệp');
+      data.occupation=data.career;
+      delete data.career;
+    }
+    const patientFields=Object.keys(data).filter(k=>['occupation','ethnicity','insurance_number','insurance_expiry','relative_name_address','relative_phone'].includes(k));
     const patient=input('patients',Object.fromEntries(patientFields.map(k=>[k,data[k]])),true);
     const person=input('people',Object.fromEntries(Object.entries(data).filter(([k])=>!patientFields.includes(k))),true);
     // Scope every write to the authenticated person, never a caller-supplied user_id.

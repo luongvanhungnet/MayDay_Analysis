@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
-import { basename, resolve, sep } from 'node:path';
+import { basename } from 'node:path';
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client, S3ServiceException } from '@aws-sdk/client-s3';
 import { PrismaService } from '../common/prisma.service';
 import { DomainException } from '../common/domain.exception';
 import { NativeService } from '../native/native.service';
@@ -8,13 +8,43 @@ import { Actor } from '../native/schema';
 import { Upload } from './contract';
 import { body, id, input, key, output } from './resources';
 
+const imagePrefix = 'mayday/images/';
+let imageStorage: { client: S3Client; bucket: string } | undefined;
+
+function storage() {
+  if (imageStorage) return imageStorage;
+  const endpoint = process.env.S3_ENDPOINT?.trim();
+  const region = process.env.S3_REGION?.trim();
+  const bucket = process.env.S3_BUCKET?.trim();
+  const accessKeyId = process.env.S3_ACCESS_KEY_ID?.trim();
+  const secretAccessKey = process.env.S3_SECRET_ACCESS_KEY?.trim();
+  const pathStyle = process.env.S3_FORCE_PATH_STYLE?.trim().toLowerCase() ?? 'true';
+  let url: URL | undefined;
+  try {
+    if (endpoint) url = new URL(endpoint);
+  } catch {
+    // Report configuration errors without echoing credentials or endpoints.
+  }
+  if (!url || url.protocol !== 'https:' || url.username || url.password ||
+      url.search || url.hash || !url.pathname.replace(/\/$/, '').endsWith('/storage/v1/s3') ||
+      !region || !bucket || !accessKeyId || !secretAccessKey ||
+      (pathStyle !== 'true' && pathStyle !== 'false')) {
+    throw new DomainException(6004, 'Kho ảnh Supabase S3 chưa được cấu hình hợp lệ', 503);
+  }
+  const client = new S3Client({
+    endpoint: url.href,
+    region,
+    forcePathStyle: pathStyle === 'true',
+    credentials: { accessKeyId, secretAccessKey },
+    requestChecksumCalculation: 'WHEN_REQUIRED',
+    responseChecksumValidation: 'WHEN_REQUIRED',
+    maxAttempts: 2,
+  });
+  imageStorage = { client, bucket };
+  return imageStorage;
+}
+
 export class Media {
-  readonly directory = resolve(
-    process.env.UPLOAD_DIR ??
-      (process.env.VERCEL
-        ? '/tmp/uploads'
-        : resolve(__dirname, '../../../../.data/uploads'))
-  );
   constructor(private readonly native: NativeService,private readonly db: PrismaService) {}
   async upload(actor: Actor, raw: unknown, file?: Upload) {
     const b=file?.buffer;
@@ -31,13 +61,20 @@ export class Media {
     const originalName=basename(file.originalname.replace(/\\/g,'/')).replace(/[\x00-\x1f\x7f]/g,'').slice(0,255)||fileName;
     if(data.purpose!==undefined&&(typeof data.purpose!=='string'||data.purpose.length>100))throw new DomainException(2003,'purpose không hợp lệ');
     if(data.description!==undefined&&(typeof data.description!=='string'||data.description.length>100000))throw new DomainException(2003,'description không hợp lệ');
-    await mkdir(this.directory,{recursive:true});
-    const path=resolve(this.directory,fileName);
-    await writeFile(path,b,{flag:'wx',mode:0o600});
+    const {client,bucket}=storage();
+    const objectKey=imagePrefix+fileName;
     try {
-      const row=await this.db.tepdinhkem.create({data:{ma_ho_so:BigInt(recordId),ma_tai_khoan:BigInt(actor.accountId),ten_tep_goc:originalName,duong_dan_luu_tru:fileName,dinh_dang_tep:mime,loai_phuong_tien:'image',dung_luong_byte:BigInt(b.length),phan_loai_muc_dich:data.purpose as string|undefined,mo_ta_tep:data.description as string|undefined}});
+      await client.send(new PutObjectCommand({
+        Bucket:bucket, Key:objectKey, Body:b, ContentType:mime,
+      }), {abortSignal:AbortSignal.timeout(15000)});
+    } catch {
+      await this.deleteObject(objectKey);
+      throw new DomainException(6004,'Không thể lưu ảnh lên kho Supabase',502);
+    }
+    try {
+      const row=await this.db.tepdinhkem.create({data:{ma_ho_so:BigInt(recordId),ma_tai_khoan:BigInt(actor.accountId),ten_tep_goc:originalName,duong_dan_luu_tru:objectKey,dinh_dang_tep:mime,loai_phuong_tien:'image',dung_luong_byte:BigInt(b.length),phan_loai_muc_dich:data.purpose as string|undefined,mo_ta_tep:data.description as string|undefined}});
       return {...output('files',row),url:`/api/v1/image-attachments/${row.ma_tep_dinh_kem}/content`};
-    } catch(error) {await unlink(path).catch(()=>{});throw error;}
+    } catch(error) {await this.deleteObject(objectKey);throw error;}
   }
   async files(actor: Actor, value: unknown, raw: Record<string,unknown>) {
     const userId=id(value);
@@ -47,27 +84,59 @@ export class Media {
     const [rows,total]=await this.db.$transaction([this.db.tepdinhkem.findMany({where,orderBy:{ma_tep_dinh_kem:'desc'},take:limit,skip:(page-1)*limit}),this.db.tepdinhkem.count({where})]);
     return {data:rows.map(row=>({...output('files',row),url:`/api/v1/image-attachments/${row.ma_tep_dinh_kem}/content`})),meta:{page,limit,total,total_pages:Math.ceil(total/limit)}};
   }
-  private localPath(path: string) {
-    // Imported metadata may reference remote storage. Never read/delete an arbitrary stored path.
-    if(!/^[a-f0-9-]{36}\.(jpg|png|webp)$/.test(path))throw new DomainException(5010,'Tệp này thuộc kho lưu trữ cũ, chưa cấu hình bộ đọc tương ứng',501);
-    const target=resolve(this.directory,path);
-    if(!target.startsWith(this.directory+sep))throw new DomainException(2003,'Đường dẫn tệp không hợp lệ');
-    return target;
+  private objectKey(value: unknown) {
+    const path=String(value);
+    if (!path.startsWith(imagePrefix) || !/^[a-f0-9-]{36}\.(jpg|png|webp)$/.test(path.slice(imagePrefix.length))) {
+      throw new DomainException(5010,'Tệp này thuộc kho lưu trữ cũ và chưa được chuyển sang Supabase',501);
+    }
+    return path;
+  }
+  private async deleteObject(objectKey: string) {
+    const {client,bucket}=storage();
+    try {
+      await client.send(new DeleteObjectCommand({
+        Bucket:bucket, Key:objectKey,
+      }), {abortSignal:AbortSignal.timeout(5000)});
+      return true;
+    } catch {
+      console.warn('Không thể dọn đối tượng ảnh S3:', objectKey);
+      return false;
+    }
   }
   async content(actor: Actor, value: unknown) {
     const row=await this.native.detail(actor,'tepdinhkem',key('files',value));
-    const path=this.localPath(String(row.duong_dan_luu_tru));
-    try {return {buffer:await readFile(path),mime:String(row.dinh_dang_tep),name:String(row.ten_tep_goc)};}
-    catch {throw new DomainException(4004,'Không tìm thấy nội dung tệp',404);}
+    if (actor.role === 'bac_si') {
+      const visit = row.ma_ho_so ? await this.db.phienkham.findFirst({
+        where: { ma_ho_so: BigInt(String(row.ma_ho_so)) },
+        orderBy: [{ lan_kham_thu: 'desc' }, { ma_phien_kham: 'desc' }],
+        select: { ma_bac_si: true },
+      }) : null;
+      if (!visit || String(visit.ma_bac_si) !== actor.personId)
+        throw new DomainException(3105, 'Chỉ bác sĩ phụ trách bệnh án được xem ảnh', 403);
+    }
+    const objectKey=this.objectKey(row.duong_dan_luu_tru);
+    const {client,bucket}=storage();
+    try {
+      const result=await client.send(new GetObjectCommand({
+        Bucket:bucket, Key:objectKey,
+      }), {abortSignal:AbortSignal.timeout(15000)});
+      if(!result.Body) throw new Error('Empty S3 response');
+      const buffer=Buffer.from(await result.Body.transformToByteArray());
+      return {buffer,mime:String(row.dinh_dang_tep),name:String(row.ten_tep_goc)};
+    } catch(error) {
+      if(error instanceof S3ServiceException && error.$metadata.httpStatusCode===404)
+        throw new DomainException(4004,'Không tìm thấy nội dung tệp',404);
+      throw new DomainException(6004,'Không thể tải ảnh từ kho Supabase',502);
+    }
   }
   async remove(actor: Actor, value: unknown) {
     const row=await this.native.detail(actor,'tepdinhkem',key('files',value));
     if(actor.role!=='admin'&&String(row.ma_tai_khoan)!==actor.accountId)throw new DomainException(3106,'Chỉ xóa tệp đã tải lên của mình',403);
-    const path=this.localPath(String(row.duong_dan_luu_tru));
+    const objectKey=this.objectKey(row.duong_dan_luu_tru);
+    storage();
     await this.db.tepdinhkem.delete({where:{ma_tep_dinh_kem:BigInt(id(value))}});
-    let pending=false;
-    await unlink(path).catch((error: NodeJS.ErrnoException)=>{if(error.code!=='ENOENT')pending=true;});
-    return {deleted:true,...(pending?{storage_cleanup_pending:true}:{})};
+    const removed=await this.deleteObject(objectKey);
+    return {deleted:true,...(!removed?{storage_cleanup_pending:true}:{})};
   }
   async photo(actor: Actor, raw: unknown) {
     const data=input('photos',raw);

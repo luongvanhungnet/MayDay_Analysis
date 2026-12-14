@@ -42,7 +42,9 @@ Backend có lớp API thích nghi cho đủ 92 chức năng trong `docs/MayDay.m
 
 Swagger hiển thị trường request, kiểu dữ liệu, lựa chọn hợp lệ, trường bắt buộc và ví dụ cho các API ghi dữ liệu. Với `/data/:table`, xem schema có title trùng tên bảng và dùng tên cột native. Upload ảnh dùng `multipart/form-data` với trường file `image`. ID và tài khoản trong ví dụ chỉ là minh họa, cần thay bằng dữ liệu phù hợp; các thao tác Execute tác động backend thật. Các API chưa hỗ trợ chỉ được mô tả phản hồi 501 và không có body ví dụ giả.
 
-`npm run test:spec` kiểm thử HTTP trên database mới được tạo từ bản sao schema và xóa sau kiểm thử (cần PostgreSQL CLI và quyền tạo database). `npm run docs:api` tái tạo bảng đối chiếu. Kho ảnh private local dùng `UPLOAD_DIR`, mặc định `.data/uploads`.
+`npm run test:spec` kiểm thử HTTP trên database mới được tạo từ bản sao schema và xóa sau kiểm thử (cần PostgreSQL CLI và quyền tạo database). Ca upload cần cấu hình Supabase S3 và tạo ảnh thử trong bucket được chọn. `npm run docs:api` tái tạo bảng đối chiếu.
+
+Ảnh bệnh án mới được lưu trong bucket private Supabase Storage. Bật giao thức S3 trong Supabase và đặt `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` và `S3_FORCE_PATH_STYLE` trong môi trường API theo `.env.example`. API kiểm tra quyền bệnh án trước khi upload hoặc trả ảnh cho trình xem. Tệp thuộc kho cũ cần được chuyển sang kho mới trước khi xem.
 
 Web có các luồng đăng ký/hồ sơ cá nhân, tiếp nhận/chốt bệnh án, kê đơn, UAS, kho ảnh và tổn thương da, cùng quản trị tài khoản/quyền/cơ sở theo vai trò. Xem [đối chiếu giao diện với 67 API](docs/WEB_API_INTEGRATION.md) cho phạm vi và kiểm thử.
 
@@ -53,6 +55,7 @@ Web có các luồng đăng ký/hồ sơ cá nhân, tiếp nhận/chốt bệnh 
 | `DATABASE_URL` | Bắt buộc; chuỗi kết nối tới database đã restore. |
 | `PORT` | Cổng API, mặc định `3000`. |
 | `WEB_ORIGIN` | Origin được CORS cho phép, mặc định `http://localhost:5173`; nhiều origin phân cách bằng dấu phẩy. |
+| `JWT_SECRET` | Khóa ngẫu nhiên để ký JWT khi đăng nhập. Dùng cùng một giá trị cho các instance phục vụ cùng môi trường API. |
 | `SESSION_FILE` | Tệp lưu phiên; mặc định `.data/sessions.json` tại thư mục gốc. |
 | `AI_PYTHON` | Đường dẫn interpreter inference tùy chọn; mặc định dùng `.data/ai-venv`. |
 | `TEST_DATABASE_URL` | Chỉ dành cho database kiểm thử riêng có tên `mayday_test_*`. |

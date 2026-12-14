@@ -1,7 +1,8 @@
 import { Injectable } from "@nestjs/common";
+import { JwtService } from "@nestjs/jwt";
 import { Prisma } from "@prisma/client";
 import { compare, hash } from "bcryptjs";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createSessionStore } from "./session-store";
 import { PrismaService } from "../common/prisma.service";
 import { DomainException } from "../common/domain.exception";
@@ -35,6 +36,7 @@ const requireValue = (v: unknown, name: string, max = 200) => {
 @Injectable()
 export class NativeService {
   private readonly sessions = createSessionStore();
+  private readonly jwt = new JwtService();
   private attempts = new Map<string, { count: number; reset: number }>();
   constructor(private readonly db: PrismaService) {}
   onModuleDestroy() {
@@ -51,6 +53,16 @@ export class NativeService {
   }
   async authenticate(bearer?: string): Promise<Actor> {
     const token = bearer?.match(/^Bearer (\S+)$/i)?.[1];
+    if (token?.includes(".")) {
+      try {
+        this.jwt.verify(token, {
+          secret: process.env.JWT_SECRET?.trim(),
+          algorithms: ["HS256"],
+        });
+      } catch {
+        throw new DomainException(3003, "Phiên đăng nhập đã hết hạn", 401);
+      }
+    }
     const session = token ? await this.sessions.get(digest(token)) : undefined;
     if (!session || session.expires <= Date.now())
       throw new DomainException(3003, "Phiên đăng nhập đã hết hạn", 401);
@@ -110,12 +122,19 @@ export class NativeService {
         "Tên đăng nhập hoặc mật khẩu không đúng",
         401,
       );
-    const token = randomBytes(32).toString("base64url");
+    const secret = process.env.JWT_SECRET?.trim();
+    if (!secret)
+      throw new DomainException(9001, "Máy chủ chưa cấu hình ký phiên đăng nhập", 503);
+    const expires = now + 7200000;
+    const token = this.jwt.sign(
+      { sub: String(row.ma_tai_khoan), jti: randomUUID(), exp: Math.floor(expires / 1000) },
+      { secret, algorithm: "HS256" },
+    );
     const account = await this.account(String(row.ma_tai_khoan));
     await this.sessions.set(digest(token), {
       accountId: String(row.ma_tai_khoan),
       fingerprint: this.fingerprint(account),
-      expires: now + 7200000,
+      expires,
     });
     return {
       token,
@@ -154,10 +173,10 @@ export class NativeService {
     const password = raw.new_password;
     if (
       typeof password !== "string" ||
-      password.length < 10 ||
+      password.length < 6 ||
       Buffer.byteLength(password) > 72
     )
-      throw new DomainException(2003, "Mật khẩu mới cần 10–72 byte");
+      throw new DomainException(2003, "Mật khẩu mới cần ít nhất 6 ký tự và tối đa 72 byte");
     const encoded = await hash(password, 12);
     await this.db
       .$executeRaw`UPDATE taikhoan SET mat_khau_ma_hoa=${encoded} WHERE ma_tai_khoan=${actor.accountId}::bigint`;

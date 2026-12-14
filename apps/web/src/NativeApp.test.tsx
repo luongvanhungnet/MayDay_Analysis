@@ -14,9 +14,14 @@ function useTestSession(token = "test-token") {
   });
 }
 
-function captureSchemaRequests() {
-  const fetcher = vi.fn(async (_url: string) =>
-    Response.json({ code: 1000, data: [] }),
+function captureSchemaRequests(tables: string[] = []) {
+  const fetcher = vi.fn(async (url: string) =>
+    Response.json({
+      code: 1000,
+      data: url.endsWith("/data/schema")
+        ? tables.map((name) => ({ name, columns: [], relations: [] }))
+        : [],
+    }),
   );
   vi.stubGlobal("fetch", fetcher);
   return () => fetcher.mock.calls.filter(([url]) => url.endsWith("/data/schema")).length;
@@ -64,4 +69,20 @@ it("reuses schema after reload and clears it on account change and logout", asyn
   storeSession(null);
   useTestSession("another-account");
   await openDataPage(3);
+});
+
+it("finds grouped tables from the menu search without opening a group first", async () => {
+  useTestSession();
+  const schemaRequests = captureSchemaRequests(["thuoc", "nhanvien"]);
+  render(<NativeApp />);
+  const search = screen.getByRole("textbox", { name: "Tìm chức năng" });
+
+  fireEvent.change(search, { target: { value: "Danh mục chuyên môn" } });
+  const medicine = await screen.findByRole("button", { name: "Danh mục thuốc" });
+  expect(medicine.closest("details")?.open).toBe(true);
+  expect(screen.queryByRole("button", { name: "Nhân viên" })).toBeNull();
+
+  fireEvent.change(search, { target: { value: "Nhân sự" } });
+  expect(await screen.findByRole("button", { name: "Nhân viên" })).toBeDefined();
+  expect(schemaRequests()).toBe(1);
 });

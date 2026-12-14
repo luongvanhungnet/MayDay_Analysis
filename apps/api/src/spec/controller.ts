@@ -91,7 +91,7 @@ endpoints.forEach((endpoint, index) => {
     status:
       endpoint.action === "unsupported"
         ? 501
-        : ["login", "logout", "password"].includes(endpoint.action)
+        : ["login", "logout", "password", "grant"].includes(endpoint.action)
           ? 200
           : endpoint.method === "POST"
             ? 201
@@ -101,7 +101,7 @@ endpoints.forEach((endpoint, index) => {
   })(SpecController.prototype, name, descriptor);
   if (endpoint.public) Public()(SpecController.prototype, name, descriptor);
   else ApiBearerAuth()(SpecController.prototype, name, descriptor);
-  if (["login", "logout", "password"].includes(endpoint.action))
+  if (["login", "logout", "password", "grant"].includes(endpoint.action))
     HttpCode(200)(SpecController.prototype, name, descriptor);
   for (const match of endpoint.path.matchAll(/:([a-z_]+)/g))
     ApiParam({ name: match[1], type: String })(

@@ -4,7 +4,7 @@ import { PrismaService } from '../common/prisma.service';
 import { DomainException } from '../common/domain.exception';
 import { idInput, SpecHandler, SpecRequest, SpecResult } from './contract';
 import { Actor } from '../native/schema';
-import { body, id, input, key, output, query, resources } from './resources';
+import { body, contractInteger, id, input, key, output, query, resources } from './resources';
 import { Accounts, parse } from './accounts';
 import { Clinical } from './clinical';
 import { z } from 'zod';
@@ -58,26 +58,36 @@ export class SpecService implements SpecHandler {
     if(action==='userDisable')return accounts.userUpdate(actor,r.params.id,{is_active:false});
     if(action==='assign')return accounts.assign(r.params.id,r.body);
     if(action==='grant') {
-      const data=parse(z.object({role_id:idInput,permission_ids:z.array(idInput).min(1).max(200)}).strict(),r.body);
+      const list = z.array(idInput).min(1).max(200);
+      const grant = z.object({role_id:idInput});
+      const data=parse(z.union([
+        grant.extend({permissions:list}).strict(),
+        grant.extend({permission_ids:list}).strict(),
+      ]),r.body);
       return this.db.$transaction(async tx=>{
         const role=await tx.vaitro.findUnique({where:{ma_vai_tro:BigInt(data.role_id)}});
-        const ids=[...new Set(data.permission_ids)];
+        const ids=[...new Set('permissions' in data ? data.permissions : data.permission_ids)];
         if(!role||await tx.quyenhan.count({where:{ma_quyen_han:{in:ids.map(BigInt)}}})!==ids.length)throw new DomainException(2003,'Vai trò hoặc quyền không tồn tại');
         await tx.vaitroquyenhan.createMany({data:ids.map(p=>({ma_vai_tro:BigInt(data.role_id),ma_quyen_han:BigInt(p),ma_nguoi_gan:BigInt(actor.personId)})),skipDuplicates:true});
-        return {role_id:data.role_id,permission_ids:ids};
+        return {};
       });
     }
     if(action==='grants') {
       const roleId=id(r.params.role_id);
       if(!await this.db.vaitro.findUnique({where:{ma_vai_tro:BigInt(roleId)}}))throw new DomainException(4004,'Vai trò không tồn tại',404);
       const grants=await this.db.vaitroquyenhan.findMany({where:{ma_vai_tro:BigInt(roleId)},include:{quyenhan:true}});
-      return {role_id:roleId,permissions:grants.map(g=>output('permissions',g.quyenhan))};
+      return grants.map(grant => ({
+        permission_id: contractInteger(grant.ma_quyen_han),
+        name: grant.quyenhan.ten_quyen_han,
+        description: grant.quyenhan.mo_ta,
+        assigned_at: grant.thoi_diem_gan,
+      }));
     }
     if(action==='revoke') {
       const roleId=id(r.params.role_id),permissionId=id(r.params.permission_id);
       const result=await this.db.vaitroquyenhan.deleteMany({where:{ma_vai_tro:BigInt(roleId),ma_quyen_han:BigInt(permissionId)}});
       if(!result.count)throw new DomainException(4004,'Quyền chưa được gán cho vai trò',404);
-      return {deleted:true};
+      return {};
     }
     if(action==='recordCreate')return clinical.create(actor,r.body);
     if(action==='accept')return clinical.accept(actor,r.params.id);

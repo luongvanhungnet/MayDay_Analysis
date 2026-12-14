@@ -31,9 +31,9 @@ const idSchema = (): SchemaObject =>
     { pattern: "^[1-9][0-9]*$", example: "1" },
   );
 const newPassword = (): SchemaObject =>
-  text("Mật khẩu mới: ít nhất 10 ký tự và tối đa 72 byte UTF-8.", {
+  text("Mật khẩu mới: ít nhất 6 ký tự và tối đa 72 byte UTF-8.", {
     format: "password",
-    minLength: 10,
+    minLength: 6,
     maxLength: 72,
     example: "MatKhauViDu2026!",
   });
@@ -391,16 +391,16 @@ export function requestDocumentation(
       object(
         {
           role_id: idSchema(),
-          permission_ids: {
+          permissions: {
             type: "array",
             items: idSchema(),
             minItems: 1,
             maxItems: 200,
           },
         },
-        ["role_id", "permission_ids"],
+        ["role_id", "permissions"],
       ),
-      { role_id: "1", permission_ids: ["1", "2"] },
+      { role_id: "1", permissions: ["1", "2"] },
     );
   if (action === "complete")
     return described(

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { hashSync } from "bcryptjs";
+import { JwtService } from "@nestjs/jwt";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,6 +10,7 @@ import { NativeService } from "./native.service";
 import type { PrismaService } from "../common/prisma.service";
 
 const password = "FixturePassword2026!";
+const jwtSecret = "fixture-only-session-signing-secret";
 const encoded = hashSync(password, 4);
 let account: Record<string, unknown>;
 let rows: Map<string, string>;
@@ -31,6 +33,7 @@ beforeEach(() => {
   commands = [];
   vi.stubEnv("VERCEL", "1");
   vi.stubEnv("SESSION_STORE", "redis");
+  vi.stubEnv("JWT_SECRET", jwtSecret);
   vi.stubEnv("UPSTASH_REDIS_REST_URL", "https://sessions.example.test");
   vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "fixture-only");
   vi.stubGlobal(
@@ -83,6 +86,15 @@ it("authenticates a newly issued token on another warm instance and after a cold
   expect(write[3]).toBe("PX");
   expect(Number(write[4])).toBeGreaterThan(7_190_000);
   expect(Number(write[4])).toBeLessThanOrEqual(7_200_000);
+});
+it("issues a signed JWT with a future expiration", async () => {
+  const { token } = await service().login(
+    { identifier: "fixture", password },
+    "fixture",
+  );
+  const claims = new JwtService({ secret: jwtSecret }).verify(token, { algorithms: ["HS256"] });
+  expect(claims.sub).toBe("1");
+  expect(claims.exp).toBeGreaterThan(Math.floor(Date.now() / 1000));
 });
 it("revokes logout across every instance without a per-instance cached copy", async () => {
   const first = service(),

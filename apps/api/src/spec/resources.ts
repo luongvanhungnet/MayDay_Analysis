@@ -32,6 +32,12 @@ export function body(value: unknown): Record<string,unknown> {
 export function key(resource: string, value: unknown) {
   return JSON.stringify({[resources[resource].pk]:id(value)});
 }
+export function contractInteger(value: bigint): number {
+  const number = Number(value);
+  if (!Number.isSafeInteger(number))
+    throw new DomainException(9000, 'ID vượt phạm vi biểu diễn an toàn của API', 500);
+  return number;
+}
 export function input(resource: string, raw: unknown, update=false) {
   const r=resources[resource], data: Record<string,unknown>={};
   for(const [name,value] of Object.entries(body(raw))) {

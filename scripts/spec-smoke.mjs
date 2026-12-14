@@ -56,7 +56,7 @@ try{
   const admin=await employee('admin','0999999001'),doctor=await employee('bac_si','0999999002'),otherDoctor=await employee('bac_si','0999999003');
   const port=await new Promise((done,reject)=>{const s=createServer();s.once('error',reject);s.listen(0,'127.0.0.1',()=>{const port=s.address().port;s.close(()=>done(port));});});
   base=`http://127.0.0.1:${port}/api/v1`;
-  server=spawn(process.execPath,['apps/api/dist/main.js'],{env:{...process.env,DATABASE_URL:testUrl.toString(),PORT:String(port),SESSION_FILE:join(folder,'sessions.json'),UPLOAD_DIR:join(folder,'uploads')},windowsHide:true,stdio:['ignore','pipe','pipe']});
+  server=spawn(process.execPath,['apps/api/dist/main.js'],{env:{...process.env,DATABASE_URL:testUrl.toString(),PORT:String(port),SESSION_FILE:join(folder,'sessions.json')},windowsHide:true,stdio:['ignore','pipe','pipe']});
   server.stdout.on('data',b=>logs+=b);server.stderr.on('data',b=>logs+=b);
   for(let n=0;n<100;n++){try{if((await fetch(base+'/health')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));}
   await check('all 92 operations are registered in Swagger and protected before dispatch',async()=>{
@@ -68,22 +68,24 @@ try{
     }
   });
   const login=async phone=>(await request('/auth/login',{method:'POST',body:{phone,password}})).data.token;
-  const adminToken=await login('0999999001'),doctorToken=await login('0999999002'),otherDoctorToken=await login('0999999003');
+  const adminToken=await login('0999999001');
+  let doctorToken=await login('0999999002'),otherDoctorToken=await login('0999999003');
   let patient,otherPatient,patientToken,otherPatientToken,record,visit,file,episode,location,photo;
   await check('signup is atomic and forces patient role; duplicate registration is rejected',async()=>{
     await request('/auth/signup',{method:'POST',body:{full_name:'Bad',phone:'0999999010',password,role_id:String(roles[0].ma_vai_tro)},status:400});
     patient=(await request('/auth/signup',{method:'POST',body:{full_name:'Fixture Patient',phone:'0999999010',password,gender:'female'},status:201})).data;
     otherPatient=(await request('/auth/signup',{method:'POST',body:{full_name:'Fixture Other',phone:'0999999011',password},status:201})).data;
-    assert.equal(patient.role_id,String(roles.find(r=>r.ten_vai_tro==='benh_nhan').ma_vai_tro));
+    assert.equal(patient.role_id,Number(roles.find(r=>r.ten_vai_tro==='benh_nhan').ma_vai_tro));
     assert.equal(await db.taikhoan.count({where:{ma_nguoi:BigInt(patient.person_id)}}),1);
     await request('/auth/signup',{method:'POST',body:{full_name:'Again',phone:'0999999010',password},status:409});
     patientToken=await login('0999999010');otherPatientToken=await login('0999999011');
   });
   await check('profile changes persist and cannot change identity or privileges',async()=>{
     await request('/profile',{method:'PUT',token:patientToken,body:{full_name:'Must not persist',occupation:'Tester'},status:400});
-    await request('/profile',{method:'PUT',token:patientToken,body:{full_name:'Updated Patient',occupation:'Khac'}});
+    await request('/profile',{method:'PUT',token:patientToken,body:{full_name:'Updated Patient',career:'Khac'}});
     const profile=(await request('/profile',{token:patientToken})).data;
     assert.equal(profile.full_name,'Updated Patient');assert.equal(profile.patient.occupation,'Khac');
+    assert.equal(profile.career,'Khac');assert.equal(profile.user_id,patient.user_id);
     await request('/profile',{method:'PUT',token:patientToken,body:{role_id:'1'},status:400});
     assert.equal(JSON.stringify(profile).includes('mat_khau'),false);
   });
@@ -102,8 +104,8 @@ try{
   await check('permission grants are idempotent and revoke correctly',async()=>{
     const p=(await request('/permissions',{method:'POST',token:adminToken,body:{name:'test_read'},status:201})).data;
     const roleId=String(roles.find(r=>r.ten_vai_tro==='bac_si').ma_vai_tro);
-    for(let i=0;i<2;i++)await request('/role_permissions',{method:'POST',token:adminToken,body:{role_id:roleId,permission_ids:[p.id]},status:201});
-    assert.equal((await request('/role_permissions/'+roleId,{token:adminToken})).data.permissions.length,1);
+    for(let i=0;i<2;i++)await request('/role_permissions',{method:'POST',token:adminToken,body:{role_id:roleId,permissions:[p.id]}});
+    assert.deepEqual((await request('/role_permissions/'+roleId,{token:adminToken})).data.map(p=>p.permission_id),[Number(p.id)]);
     await request(`/role_permissions/${roleId}/${p.id}`,{method:'DELETE',token:adminToken});
     await request('/permissions/'+p.id,{method:'DELETE',token:adminToken});
   });
@@ -189,6 +191,9 @@ try{
     file=(await request('/image-attachments/upload',{method:'POST',token:patientToken,body:form,status:201})).data;
     assert.equal('duong_dan_luu_tru' in file,false);
     await request('/image-attachments/'+file.id+'/content',{token:patientToken,raw:true});
+    await request('/image-attachments/'+file.id+'/content',{token:adminToken,raw:true});
+    await request('/image-attachments/'+file.id+'/content',{token:doctorToken,raw:true});
+    await request('/image-attachments/'+file.id+'/content',{token:otherDoctorToken,status:403});
     await request('/image-attachments/'+file.id+'/content',{token:otherPatientToken,status:404});
     await request('/image-attachments/user/'+patient.user_id,{token:otherPatientToken,status:403});
     await request('/image-attachments/user/'+patient.user_id,{token:patientToken});

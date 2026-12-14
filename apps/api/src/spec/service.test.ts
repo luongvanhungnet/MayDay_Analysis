@@ -39,6 +39,26 @@ it('rejects privilege injection during public signup before any database write',
   expect(transaction).not.toHaveBeenCalled();
 });
 
+it('accepts a six-character signup password and returns numeric IDs', async () => {
+  const transaction = {
+    $executeRaw: vi.fn(),
+    nguoi: {
+      findFirst: vi.fn().mockResolvedValue(null),
+      create: vi.fn().mockResolvedValue({ ma_nguoi: 4n }),
+    },
+    vaitro: { findUnique: vi.fn().mockResolvedValue({ ma_vai_tro: 8n, ten_vai_tro: 'benh_nhan' }) },
+    benhnhan: { create: vi.fn() },
+    taikhoan: { create: vi.fn().mockResolvedValue({ ma_tai_khoan: 5n }) },
+  };
+  const db = { $transaction: async (run: (tx: typeof transaction) => Promise<unknown>) => run(transaction) };
+  const service = new SpecService({} as NativeService, db as unknown as PrismaService);
+  const result = await service.execute({
+    endpoint: endpoints[0], params: {}, query: {},
+    body: { full_name: 'Fixture', phone: '0999999001', password: 'abc123' },
+  });
+  expect(result).toMatchObject({ ok: true, data: { user_id: 5, role_id: 8 } });
+});
+
 it('prevents patient record creation for another patient', async () => {
   const create=vi.fn();
   const service=new SpecService({create} as unknown as NativeService,{} as PrismaService);
@@ -48,6 +68,24 @@ it('prevents patient record creation for another patient', async () => {
   expect(create).not.toHaveBeenCalled();
 });
 
+it('includes the account ID, year of birth, and career in the profile DTO', async () => {
+  const native = {
+    profile: vi.fn().mockResolvedValue({ id: '1', role_id: '2' }),
+    detail: vi.fn().mockResolvedValue({ ngay_sinh: '1998-04-01' }),
+  };
+  const db = { benhnhan: { findUnique: vi.fn().mockResolvedValue({ nghe_nghiep: 'Khac' }) } };
+  const service = new SpecService(native as unknown as NativeService, db as unknown as PrismaService);
+  const result = await service.execute({
+    endpoint: endpoints.find(e => e.action === 'profile')!,
+    actor: { accountId: '1', personId: '8', role: 'benh_nhan' },
+    params: {}, query: {}, body: undefined,
+  });
+  expect(result).toMatchObject({
+    ok: true,
+    data: { user_id: 1, year_of_birth: 1998, career: 'Khac' },
+  });
+});
+
 it('validates all permission IDs before opening an atomic grant transaction', async () => {
   const transaction=vi.fn();
   const service=new SpecService({} as NativeService,{$transaction:transaction} as unknown as PrismaService);
@@ -55,6 +93,48 @@ it('validates all permission IDs before opening an atomic grant transaction', as
   expect(result.ok).toBe(false);
   if(!result.ok)expect(result.error.getStatus()).toBe(400);
   expect(transaction).not.toHaveBeenCalled();
+});
+
+it('accepts the permissions list defined by the role grant contract', async () => {
+  const createMany = vi.fn();
+  const transaction = {
+    vaitro: { findUnique: vi.fn().mockResolvedValue({ ma_vai_tro: 3n }) },
+    quyenhan: { count: vi.fn().mockResolvedValue(1) },
+    vaitroquyenhan: { createMany },
+  };
+  const db = { $transaction: async (run: (tx: typeof transaction) => Promise<unknown>) => run(transaction) };
+  const service = new SpecService({} as NativeService, db as unknown as PrismaService);
+  const result = await service.execute({
+    endpoint: endpoints.find(e => e.action === 'grant')!,
+    actor: { accountId: '1', personId: '1', role: 'admin' },
+    params: {}, query: {}, body: { role_id: 3, permissions: [4] },
+  });
+  expect(result).toEqual({ ok: true, data: {} });
+  expect(createMany).toHaveBeenCalledWith({
+    data: [{ ma_vai_tro: 3n, ma_quyen_han: 4n, ma_nguoi_gan: 1n }],
+    skipDuplicates: true,
+  });
+});
+
+it('lists permissions as an array using permission_id', async () => {
+  const assigned = new Date('2026-01-01T00:00:00Z');
+  const db = {
+    vaitro: { findUnique: vi.fn().mockResolvedValue({ ma_vai_tro: 3n }) },
+    vaitroquyenhan: { findMany: vi.fn().mockResolvedValue([{
+      ma_quyen_han: 4n,
+      thoi_diem_gan: assigned,
+      quyenhan: { ma_quyen_han: 4n, ten_quyen_han: 'records:read', mo_ta: 'Read records' },
+    }]) },
+  };
+  const service = new SpecService({} as NativeService, db as unknown as PrismaService);
+  const result = await service.execute({
+    endpoint: endpoints.find(e => e.action === 'grants')!,
+    actor: { accountId: '1', personId: '1', role: 'admin' },
+    params: { role_id: '3' }, query: {}, body: undefined,
+  });
+  expect(result).toMatchObject({ ok: true, data: [{
+    permission_id: 4, name: 'records:read', description: 'Read records', assigned_at: assigned,
+  }] });
 });
 
 it('rejects a forged image MIME type before accessing a record or writing a file', async () => {

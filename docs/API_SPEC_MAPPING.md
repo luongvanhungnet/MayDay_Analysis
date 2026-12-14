@@ -7,7 +7,7 @@ Phạm vi: 92 chức năng được mô tả riêng trong docs/MayDay.md (gộp 
 ## Cách gọi
 
 - Tiền tố: /api/v1. Swagger: /api/docs khi không chạy production; JSON: /api/docs-json.
-- Tất cả API riêng tư dùng Authorization: Bearer <session token>; giữ phiên NativeService hiện có, không đổi sang JWT.
+- API riêng tư dùng Authorization: Bearer. Đăng nhập mới cấp JWT ký bằng JWT_SECRET và lưu phiên để thu hồi khi đăng xuất. Phiên cũ còn hiệu lực tiếp tục hoạt động.
 - Bigint trả dưới dạng chuỗi. API đặc tả dùng ID đơn trong đường dẫn; /data vẫn dùng khóa JSON như trước.
 - Envelope giữ nguyên {code,message,data}; danh sách có thể kèm meta (page, limit, total, total_pages).
 - POST tạo trả 201, login/logout trả 200; đổi mật khẩu PUT trả 200. Lỗi 400/401/403/404/409; thiếu khả năng lưu trữ trả HTTP 501, code 5010, data null.
@@ -16,7 +16,7 @@ Phạm vi: 92 chức năng được mô tả riêng trong docs/MayDay.md (gộp 
 
 ## Khác biệt cần biết
 
-- Mật khẩu mới giữ quy tắc dự án: tối thiểu 10 ký tự, tối đa 72 byte (khác yêu cầu 6 ký tự trong hình đặc tả cũ).
+- Mật khẩu mới yêu cầu ít nhất 6 ký tự và tối đa 72 byte UTF-8.
 - Giới tính lưu Nam/Nu; nhận thêm male/female; other không có giá trị CHECK tương ứng nên bị từ chối. Nghề nghiệp và các lựa chọn khác tuân theo CHECK của schema; GET /data/schema cung cấp danh sách.
 - signup tự chọn vai trò benh_nhan; không nhận role_id/is_active. username tùy chọn, mặc định phone. Đăng ký tạo nguoi, benhnhan/nhanvien và taikhoan trong cùng transaction.
 - Nhân viên cần branch_id. Không có phân công khoa/phòng trên nhanvien. Vai trò không có parent_role_id; display_name mặc định bằng name.
@@ -24,8 +24,8 @@ Phạm vi: 92 chức năng được mô tả riêng trong docs/MayDay.md (gộp 
 - Hồ sơ mới dùng patient_id, record_type CAP/MAN và trạng thái pending. Bệnh nhân bị cố định patient_id của chính mình. /accept tạo phienkham cùng subtype trong transaction, lưu bác sĩ tại ma_bac_si và chuyển in_progress. Hai yêu cầu tiếp nhận đồng thời chỉ một thành công. Chốt PUT chỉ nhận instructions, lưu vào dan_do của phiên khám, chuyển completed. Không có completed_at của schema cũ.
 - /doctor/patients tạo nguoi + benhnhan, không tự cấp tài khoản; cần tài khoản dùng signup hoặc admin/users. Bộ câu hỏi phân loại, template và answers động không tồn tại; không suy đoán quy tắc phân loại hoặc nhét JSON vào cột lâm sàng.
 - UAS dùng nhật ký ngày của bệnh án MAN; điểm HSS/ISS nguyên 0–3, điểm tổng do PostgreSQL tính. Chỉ bệnh nhân ghi ngày hiện tại theo Asia/Bangkok; chống trùng theo bệnh nhân/ngày trong transaction. cycle_id tùy chọn nhưng phải thuộc bệnh nhân và đúng ngày trong chu kỳ. Trạng thái pending/in_progress/completed được coi là bệnh án mạn hợp lệ; draft/cancelled không hợp lệ. Không tái tạo thuật toán UAS7 khác ngoài schema.
-- Upload multipart field image (JPEG/PNG/WebP, tối đa 8 MiB) và medical_record_id. File được kiểm tra signature, đặt tên UUID, lưu private local tại UPLOAD_DIR hoặc .data/uploads; metadata tepdinhkem. Không cài thêm MinIO/S3. Không trả đường dẫn filesystem.
-- Route hỗ trợ thêm GET /image-attachments/:id/content: Bearer + kiểm tra quyền bệnh án; không public static, Cache-Control private/no-store. Tệp import từ kho cũ chưa có bộ đọc tương ứng trả 501. Xóa tệp đang được tham chiếu trả 409. Nếu xóa nội dung local thất bại sau xóa metadata, trả storage_cleanup_pending: true.
+- Upload multipart field image (JPEG/PNG/WebP, tối đa 8 MiB) và medical_record_id. API kiểm tra signature và lưu ảnh với khóa UUID trong bucket Supabase S3 private. Bảng tepdinhkem lưu metadata.
+- GET /image-attachments/:id/content kiểm tra Bearer và quyền bệnh án rồi trả ảnh từ Supabase với Cache-Control private/no-store. Tệp thuộc kho cũ trả 501. Xóa tệp đang được tham chiếu trả 409. Nếu dọn đối tượng S3 thất bại sau khi xóa metadata, API trả storage_cleanup_pending: true.
 - Tạo ảnh tiến triển cần attachment_id, episode_id hoặc location_id, taken_at; ảnh và đợt tổn thương phải cùng bệnh nhân/bệnh án. milestone chỉ start/peak/normal như test case trong đặc tả.
 - Sửa lỗi copy tại lphoto02: GET /lesion-photos/location/:location_id, thay đường dẫn loc03 bị chép lặp trong tài liệu.
 - Bảng role_permissions dùng khóa ghép role_id + permission_id; không có role_permission_id. Không tạo cột thời gian hoặc trường mô tả chưa có trong schema; các trường không có ánh xạ sẽ báo lỗi.
@@ -40,7 +40,7 @@ Phạm vi: 92 chức năng được mô tả riêng trong docs/MayDay.md (gộp 
 | profile PUT | {"full_name":"Tên mới","occupation":"Khac"} |
 | tạo nhân viên | {"full_name":"Tên bác sĩ","phone":"0123456788","password":"MatKhauDuDai2026!","role_id":"2","branch_id":"1"} — ID lấy từ database, không hard-code |
 | tạo bệnh nhân tiếp nhận | {"person":{"full_name":"Tên bệnh nhân","phone":"0123456787"},"patient":{"occupation":"Khac"}} |
-| cấp quyền | {"role_id":"2","permission_ids":["1","2"]} |
+| cấp quyền | {"role_id":2,"permissions":[1,2]} |
 | tạo hồ sơ | {"patient_id":"10","record_type":"MAN"} — bệnh nhân có thể bỏ patient_id |
 | chốt hồ sơ | {"instructions":"Dặn dò của bác sĩ"} |
 | nhật ký UAS | {"medical_record_id":"10","hss_score":2,"iss_score":1} |
@@ -113,7 +113,7 @@ Các đường dẫn là hợp đồng thích nghi của lớp SpecController. �
 | 56 | create_prescription(rx01) | POST | /api/v1/prescriptions | Ánh xạ | Xử lý nghiệp vụ chuyên biệt |
 | 57 | create_lab_request(lab01) | POST | /api/v1/lab-requests | Chưa hỗ trợ (501) | Chỉ có bảng kết quả cận lâm sàng, không có bảng chỉ định xét nghiệm. Không tạo kết quả giả để thay chỉ định. |
 | 58 | get_lab_results (lab02) | GET | /api/v1/lab-results/:record_id | Ánh xạ | Xử lý nghiệp vụ chuyên biệt |
-| 59 | upload_image_attachment (img01) | POST | /api/v1/image-attachments/upload | Ánh xạ | Lưu file private local và metadata tepdinhkem; yêu cầu medical_record_id. Không tự cấu hình MinIO/S3. |
+| 59 | upload_image_attachment (img01) | POST | /api/v1/image-attachments/upload | Ánh xạ | Lưu ảnh trong bucket Supabase S3 private và metadata tepdinhkem; yêu cầu medical_record_id. |
 | 60 | get_image_attachments_user (img03) | GET | /api/v1/image-attachments/user/:user_id | Ánh xạ | Xử lý nghiệp vụ chuyên biệt |
 | 61 | delete_image_attachment (img05) | DELETE | /api/v1/image-attachments/:id | Ánh xạ | FK chặn tệp đang được ảnh tổn thương tham chiếu. |
 | 62 | set_answer_image (ansimg01) | POST | /api/v1/answer-images | Chưa hỗ trợ (501) | Schema hiện tại không có templates, sections, questions, options hoặc answers. Không lưu biểu mẫu/câu trả lời động vào bảng lâm sàng khác. |

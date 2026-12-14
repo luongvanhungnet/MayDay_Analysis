@@ -71,7 +71,7 @@ export const endpoints: readonly Endpoint[] = [
   e('create_prescription(rx01)','POST','prescriptions','prescribe'),
   absent('create_lab_request(lab01)','POST','lab-requests','Chỉ có bảng kết quả cận lâm sàng, không có bảng chỉ định xét nghiệm. Không tạo kết quả giả để thay chỉ định.'),
   e('get_lab_results (lab02)','GET','lab-results/:record_id','labs'),
-  e('upload_image_attachment (img01)','POST','image-attachments/upload','upload',undefined,'Lưu file private local và metadata tepdinhkem; yêu cầu medical_record_id. Không tự cấu hình MinIO/S3.'),
+  e('upload_image_attachment (img01)','POST','image-attachments/upload','upload',undefined,'Lưu ảnh trong bucket Supabase S3 private và metadata tepdinhkem; yêu cầu medical_record_id.'),
   e('get_image_attachments_user (img03)','GET','image-attachments/user/:user_id','files'),
   e('delete_image_attachment (img05)','DELETE','image-attachments/:id','fileDelete',undefined,'FK chặn tệp đang được ảnh tổn thương tham chiếu.'),
   absent('set_answer_image (ansimg01)','POST','answer-images',forms),

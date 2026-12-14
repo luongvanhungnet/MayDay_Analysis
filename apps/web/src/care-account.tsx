@@ -23,6 +23,16 @@ import {
   useSearch,
 } from "./care-ui";
 const { f } = fields;
+type RolePermissions = { role_id: string; permissions: Row[] };
+
+async function loadRolePermissions(path: string, options: RequestInit): Promise<RolePermissions> {
+  const result = await api<Row[] | RolePermissions>(path, options);
+  if (!Array.isArray(result)) return result;
+  return {
+    role_id: path.slice(path.lastIndexOf("/") + 1),
+    permissions: result.map((row) => ({ ...row, id: row.permission_id })),
+  };
+}
 export function Signup({
   close,
   saved,
@@ -36,7 +46,7 @@ export function Signup({
       fields={[
         f("full_name", "Họ và tên", { required: true }),
         f("phone", "Số điện thoại (10 chữ số)", { required: true }),
-        f("password", "Mật khẩu (ít nhất 10 ký tự)", {
+        f("password", "Mật khẩu (ít nhất 6 ký tự)", {
           type: "password",
           required: true,
         }),
@@ -199,7 +209,7 @@ export function UsersPage({ session }: { session: Session }) {
   const createFields = [
     f("full_name", "Họ và tên", { required: true }),
     f("phone", "Số điện thoại (10 chữ số)", { required: true }),
-    f("password", "Mật khẩu (ít nhất 10 ký tự)", {
+    f("password", "Mật khẩu (ít nhất 6 ký tự)", {
       type: "password",
       required: true,
     }),
@@ -300,7 +310,7 @@ export function UsersPage({ session }: { session: Session }) {
               required: true,
             }),
             f("username", "Tên đăng nhập", { required: true }),
-            f("password", "Mật khẩu (ít nhất 10 ký tự)", {
+            f("password", "Mật khẩu (ít nhất 6 ký tự)", {
               type: "password",
               required: true,
             }),
@@ -389,8 +399,9 @@ export function GrantsPage() {
     [error, setError] = useState(""),
     [success, setSuccess] = useState(""),
     [busy, setBusy] = useState(false);
-  const grants = useResource<{ role_id: string; permissions: Row[] }>(
+  const grants = useResource<RolePermissions>(
       roleId ? `/role_permissions/${roleId}` : null,
+      loadRolePermissions,
     ),
     permissions = usePagedResource<Row>(`/permissions?limit=25&page=${page}`);
   const ready =
@@ -423,7 +434,7 @@ export function GrantsPage() {
       if (added.length)
         await post("/role_permissions", {
           role_id: roleId,
-          permission_ids: added,
+          permissions: added,
         });
       for (const id of active)
         if (!chosen.has(id)) await remove(`/role_permissions/${roleId}/${id}`);

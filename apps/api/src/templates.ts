@@ -1,0 +1,205 @@
+import { Context, check, fail, id, one, required, sql, str, tx } from './core';
+
+const codePattern = /^[A-Z][A-Z0-9_]{2,49}$/;
+const flags = ['0','1'];
+const choices = ['radio','checkbox','select'];
+
+function text(value: unknown, valid: RegExp | string[]): string {
+  check(typeof value === 'string', 1003);
+  check(Array.isArray(valid) ? valid.includes(value) : valid.test(value));
+  return value;
+}
+function hasFields(body:any, fields:string[]) {
+  check(fields.some(f => Object.hasOwn(body,f)),1002);
+}
+function sortOrder(value:any) {
+  check(value != null,1002);
+  return Number(text(value,/^\d{1,4}$/));
+}
+function optionalText(value:any, max:number) {
+  return value == null || value === '' ? null : str(value,max);
+}
+
+export async function templateDetail(code:string) {
+  // One snapshot for the complete tree, including empty sections and option sets.
+  const result = await one(`
+    SELECT t.*, t.code_template AS template_id, COALESCE((
+      SELECT jsonb_agg(to_jsonb(s) || jsonb_build_object('questions', COALESCE((
+        SELECT jsonb_agg(to_jsonb(q) || jsonb_build_object('options', COALESCE((
+          SELECT jsonb_agg(o ORDER BY o."order", o.id)
+          FROM question_options o WHERE o.question_id=q.question_id
+        ), '[]'::jsonb)) ORDER BY q."order", q.question_id)
+        FROM questions q WHERE q.section_id=s.section_id
+      ), '[]'::jsonb)) ORDER BY s."order", s.section_id)
+      FROM template_sections s WHERE s.template_id=t.code_template
+    ), '[]'::jsonb) AS sections
+    FROM templates t WHERE t.code_template=$1`, [code]);
+  check(result,9992);
+  return result;
+}
+
+async function list(c:Context) {
+  const page=id(c.query.page ?? 1), limit=id(c.query.limit ?? 100);
+  check(limit<=100 && Number.isSafeInteger(page*limit));
+  const items=await sql('SELECT * FROM templates ORDER BY code_template');
+  items.sort((a,b)=>a.code_template.localeCompare(b.code_template));
+  c.extra.total=items.length;
+  return items.slice((page-1)*limit,page*limit);
+}
+
+// Lock the same template across all structural edits and reject edits once used.
+async function editable(code:string) {
+  check(await one('SELECT 1 FROM templates WHERE code_template=$1 FOR UPDATE',[code]),9992);
+  check(!await one('SELECT 1 FROM hosobenhan WHERE template_id=$1 LIMIT 1',[code]),1010);
+}
+
+async function saveTemplate(body:any,code?:string) {
+  const creating=code===undefined;
+  if(creating) required(body,'code_template','name');
+  else hasFields(body,['name','version','is_active','description','record_type']);
+  const existing=creating ? {version:'1.0',is_active:'1'} :
+    await one('SELECT * FROM templates WHERE code_template=$1 FOR UPDATE',[code]);
+  check(existing,9992);
+  const data={...existing,...body};
+  const params=[code ?? text(data.code_template,codePattern),str(data.name,100),
+    optionalText(data.description,500),text(data.version,/^\d+(?:\.\d+){0,2}$/),text(data.is_active,flags), data.record_type==null?null:text(data.record_type,['CAP','MAN'])];
+  return one(creating ?
+    'INSERT INTO templates(code_template,name,description,version,is_active,record_type) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *' :
+    'UPDATE templates SET name=$2,description=$3,version=$4,is_active=$5,record_type=$6,updated_at=now() WHERE code_template=$1 RETURNING *', params);
+}
+
+async function mutateSection(c:Context) {
+  const {parts,body,method}=c;
+  const creating=method==='POST';
+  const existing=creating?{template_id:text(parts[1],codePattern),is_required:'0',filled_by:'patient'}:
+    await one('SELECT * FROM template_sections WHERE section_id=$1',[id(parts[2])]);
+  check(existing,9992);
+  await editable(existing.template_id);
+  if(method==='DELETE'){
+    await sql('DELETE FROM template_sections WHERE section_id=$1',[existing.section_id]);
+    return {};
+  }
+  if(creating) required(body,'title');
+  else hasFields(body,['title','order','is_required','filled_by']);
+  const d={...existing,...body};
+  return one(creating ?
+    'INSERT INTO template_sections(template_id,title,"order",is_required,filled_by) VALUES ($1,$2,$3,$4,$5) RETURNING *' :
+    'UPDATE template_sections SET title=$2,"order"=$3,is_required=$4,filled_by=$5,updated_at=now() WHERE section_id=$1 RETURNING *',
+    [creating?existing.template_id:existing.section_id,str(d.title,200),
+      creating||body.order!==undefined?sortOrder(body.order):existing.order,
+      text(d.is_required,flags),text(d.filled_by,['doctor','patient','patdoc'])]);
+}
+
+async function saveOptions(questionId:string, type:string, options:any) {
+  if(options!==undefined){
+    check(Array.isArray(options),1003);
+    for(const o of options){
+      check(o && typeof o==='object' && !Array.isArray(o),1003);
+      for(const f of ['option_text','option_value','order']){
+        if(o[f]!=null)check(typeof o[f]==='string',1003);
+      }
+    }
+  }
+  if(!choices.includes(type)){
+    check(options===undefined);
+    return [];
+  }
+  check(options?.length>0 && options.length<=50);
+  const keys=new Set<string>(), ids=new Set<number>();
+  const rows=options.map((o:any)=>{
+    required(o,'option_text','option_value','order');
+    const value=str(o.option_value,200);
+    check(!keys.has(value));
+    keys.add(value);
+    if(o.id!=null){
+      const key=id(o.id);
+      check(!ids.has(key));
+      ids.add(key);
+    }
+    return [questionId,str(o.option_text,200),value,sortOrder(o.order),o.id];
+  });
+  // Validate ownership before replacing any options. The surrounding transaction
+  // rolls back the entire edit if another constraint prevents replacement.
+  const previous=await sql('SELECT id FROM question_options WHERE question_id=$1',[questionId]);
+  for(const key of ids) check(previous.some(r=>r.id===key),9992);
+  await sql('DELETE FROM question_options WHERE question_id=$1',[questionId]);
+  for(const row of rows){
+    if(row[4]==null)await sql('INSERT INTO question_options(question_id,option_text,option_value,"order") VALUES ($1,$2,$3,$4)',row.slice(0,4));
+    else await sql('INSERT INTO question_options(question_id,option_text,option_value,"order",id) VALUES ($1,$2,$3,$4,$5)',row);
+  }
+  return sql('SELECT * FROM question_options WHERE question_id=$1 ORDER BY "order",id',[questionId]);
+}
+
+async function mutateQuestion(c:Context) {
+  const {parts,method,body}=c;
+  const creating=method==='POST';
+  const old=creating?{section_id:id(parts[2]),is_required:'0',allow_image:'0',trigger_image_upload:'0'}:
+    await one('SELECT * FROM questions WHERE question_id=$1',[parts[2]]);
+  check(old,9992);
+  const section=await one('SELECT template_id FROM template_sections WHERE section_id=$1',[old.section_id]);
+  check(section,9992);
+  await editable(section.template_id);
+  if(method==='DELETE'){
+    await sql('DELETE FROM questions WHERE question_id=$1',[old.question_id]);
+    return {};
+  }
+  if(creating)required(body,'question_id','question_text','type_question');
+  else hasFields(body,['question_text','order','is_required','help_text','placeholder','show_if_answer','parent_question_id','allow_image','trigger_image_upload','options']);
+  const d={...old,...body};
+  const key=creating?text(body.question_id,codePattern):old.question_id;
+  const type=creating?text(body.type_question,['text','textarea','number','date',...choices]):old.type_question;
+  if(d.show_if_answer!=null){
+    check(typeof d.show_if_answer==='string',1003);
+    try{JSON.parse(d.show_if_answer)}catch{fail(1004)}
+  }
+  if(d.parent_question_id!=null){
+    check(typeof d.parent_question_id==='string',1003);
+    const parent=await one(`WITH RECURSIVE ancestors AS (
+        SELECT question_id,parent_question_id,section_id FROM questions WHERE question_id=$1
+        UNION SELECT q.question_id,q.parent_question_id,q.section_id FROM questions q
+        JOIN ancestors a ON q.question_id=a.parent_question_id)
+      SELECT s.template_id,EXISTS(SELECT 1 FROM ancestors WHERE question_id=$2) AS cycle
+      FROM ancestors a JOIN template_sections s USING(section_id) WHERE a.question_id=$1`,[d.parent_question_id,key]);
+    check(parent,9992);
+    check(!parent.cycle && parent.template_id===section.template_id);
+  }
+  const args=[key,str(d.question_text,500),creating||body.order!==undefined?sortOrder(body.order):old.order,
+    text(d.is_required,flags),text(d.allow_image,flags),text(d.trigger_image_upload,flags),
+    optionalText(d.help_text,500),optionalText(d.placeholder,500),d.parent_question_id,d.show_if_answer];
+  const result=creating?
+    await one(`INSERT INTO questions(question_id,question_text,"order",is_required,allow_image,trigger_image_upload,
+      help_text,placeholder,parent_question_id,show_if_answer,section_id,type_question)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,[...args,old.section_id,type]):
+    await one(`UPDATE questions SET question_text=$2,"order"=$3,is_required=$4,allow_image=$5,
+      trigger_image_upload=$6,help_text=$7,placeholder=$8,parent_question_id=$9,show_if_answer=$10,
+      updated_at=now() WHERE question_id=$1 RETURNING *`,args);
+  if(creating||body.options!==undefined) result.options=await saveOptions(key,type,body.options);
+  return result;
+}
+
+export async function templates(c:Context):Promise<any>{
+  const {method,parts:p,actor,body}=c;
+  if(method!=='GET') check(actor.role==='admin',1009);
+  if(method==='GET'&&p.length===2&&p[1]==='all')return list(c);
+  if(p.length===2){
+    if(/^\d+$/.test(p[1]))fail(9992);
+    const code=text(p[1],codePattern);
+    if(method==='GET')return templateDetail(code);
+    if(method==='PUT')return tx(()=>saveTemplate(body,code));
+    if(method==='DELETE')return tx(async()=>{
+      await editable(code);
+      await sql('DELETE FROM templates WHERE code_template=$1',[code]);
+      return {};
+    });
+  }
+  if(method==='POST'){
+    if(p.length===1)return saveTemplate(body);
+    if(p.length===3&&p[2]==='sections')return tx(()=>mutateSection(c));
+    if(p.length===4&&p[1]==='sections'&&p[3]==='questions')return tx(()=>mutateQuestion(c));
+  }
+  if((method==='PUT'||method==='DELETE')&&p.length===3){
+    if(p[1]==='sections')return tx(()=>mutateSection(c));
+    if(p[1]==='questions')return tx(()=>mutateQuestion(c));
+  }
+  fail(9992);
+}

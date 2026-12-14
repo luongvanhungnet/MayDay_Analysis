@@ -1,154 +1,60 @@
-import './config';
 import 'reflect-metadata';
-import { NestFactory } from '@nestjs/core';
-import { ExpressAdapter } from '@nestjs/platform-express';
-import { setupSwagger, swaggerEnabled } from './spec/swagger';
-import express from 'express';
+import {All, Catch, Controller, Module, Req, Res, ArgumentsHost, ExceptionFilter, UseInterceptors} from '@nestjs/common';
+import {NestFactory} from '@nestjs/core';
+import {AnyFilesInterceptor} from '@nestjs/platform-express';
+import {Request,Response} from 'express';
 import helmet from 'helmet';
-import { AppModule } from './app.module';
-import { ApiExceptionFilter, ApiResponseInterceptor } from './common/api-response';
+import {Context,testing,one,fail,ApiError,check} from './core';
+import {accounts,authenticate} from './accounts';
+import {organization} from './organization';
+import {templates} from './templates';
+import {clinical} from './clinical';
+import {late} from './late';
 
-const expressApp = express();
-let isAppReady = false;
-let appBootstrap: Promise<unknown> | undefined;
-
-function getSafeDbTarget(rawUrl?: string) {
-  if (!rawUrl) return { status: 'DATABASE_URL is not set' };
-  try {
-    const u = new URL(rawUrl.trim());
-    return {
-      protocol: u.protocol,
-      host: u.hostname,
-      port: u.port || '5432 (default)',
-      database: u.pathname.replace(/^\//, ''),
-      username: u.username || '(none)',
-    };
-  } catch {
-    return { status: 'Unable to parse URL format' };
-  }
+const messages:Record<number,string>={1000:'OK',1002:'Parameter is not enough',1003:'Parameter type is invalid',1004:'Parameter value is invalid',1006:'File size is too big',1007:'File upload failed',1008:'Maximum number exceeded',1009:'Not access',1010:'Action has been done previously',9992:'Post is not existed',9993:'Invalid code',9994:'No data',9995:'User is not validated',9996:'User existed',9998:'Token is invalid',9999:'Unable to process request'};
+@Catch()
+class Errors implements ExceptionFilter{
+ catch(err:any,host:ArgumentsHost){
+ const res=host.switchToHttp().getResponse<Response>();if(res.headersSent)return;
+ const code=err instanceof ApiError?err.code:err.code==='23505'?9996:err.code==='23503'?9992:/^(22|23)/.test(err.code)?1004:err.status===413?1006:err.status===400?1003:err.status===404?9992:9999;
+ if(code===9999&&testing)console.warn('API error',err.code,err.constraint,err.stack?.split('\n').slice(1,4));
+ res.status(200).json({code:String(code),message:messages[code]??'Request failed',data:{}});
+ }
 }
-
-// Root info endpoint for quick health and browser verification
-expressApp.get('/', (_req, res) => {
-  res.status(200).json({
-    status: 'ok',
-    service: 'MayDay API',
-    endpoints: {
-      health: '/api/v1/health',
-      ...(swaggerEnabled() ? { docs: '/api/docs', openapi: '/api/docs-json' } : {}),
-    },
-  });
-});
-
-// Middleware to normalize req.url when rewritten by Vercel or containing duplicate slashes, and auto-prefix /api/v1
-expressApp.use((req, _res, next) => {
-  const matchedPath = (req.headers['x-matched-path'] || req.headers['x-now-route-matches']) as string;
-  if (matchedPath && req.url === '/api') {
-    req.url = matchedPath;
-  }
-  if (req.url && req.url.includes('//')) {
-    req.url = req.url.replace(/\/+/g, '/');
-  }
-
-  // Handle requests sent to /auth/login or /api/auth/login instead of /api/v1/auth/login
-  if (req.url && req.url !== '/' && !req.url.startsWith('/api/docs')) {
-    if (req.url.startsWith('/api/v1')) {
-      // already has /api/v1 prefix
-    } else if (req.url.startsWith('/api/')) {
-      req.url = req.url.replace(/^\/api\//, '/api/v1/');
-    } else {
-      req.url = `/api/v1${req.url.startsWith('/') ? req.url : `/${req.url}`}`;
-    }
-  }
-
-  next();
-});
-
-export async function createNestApp(server = expressApp) {
-  const app = await NestFactory.create(AppModule, new ExpressAdapter(server), { bodyParser: false });
-  const helmetMiddleware = helmet();
-  app.use((req: express.Request, res: express.Response, next: express.NextFunction) => {
-    if (req.path.startsWith('/api/docs')) return next();
-    return helmetMiddleware(req, res, next);
-  });
-  app.use(express.json({ limit: '1mb' }));
-  app.setGlobalPrefix('api/v1');
-
-  const originEnv = process.env.WEB_ORIGIN;
-  const configuredOrigins = originEnv
-    ? originEnv.split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean)
-    : [];
-
-  app.enableCors({
-    origin: (
-      origin: string | undefined,
-      callback: (err: Error | null, allow?: boolean) => void,
-    ) => {
-      if (!origin) return callback(null, true);
-      if (!originEnv || originEnv === '*') return callback(null, true);
-
-      const cleanOrigin = origin.replace(/\/+$/, '');
-      if (
-        configuredOrigins.includes(cleanOrigin) ||
-        cleanOrigin.endsWith('.vercel.app') ||
-        cleanOrigin.includes('localhost') ||
-        cleanOrigin.includes('127.0.0.1')
-      ) {
-        return callback(null, true);
-      }
-
-      callback(new Error(`Origin ${origin} not allowed by CORS`));
-    },
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-Requested-With'],
-    credentials: true,
-  });
-
-  app.useGlobalFilters(new ApiExceptionFilter());
-  app.useGlobalInterceptors(new ApiResponseInterceptor());
-
-  setupSwagger(app);
-
-  app.enableShutdownHooks();
-  await app.init();
-  return app;
+@Controller('api')
+class ApiController {
+ @All('*route')
+ @UseInterceptors(AnyFilesInterceptor({limits:{fileSize:10*1024*1024,files:20}}))
+ async handle(@Req() req:Request,@Res() res:Response){
+ const path=req.path.slice(4).replace(/\/+$/,'');
+ const parts=path.slice(1).split('/').map(v=>decodeURIComponent(v));
+ const method=req.method;
+ if(req.headers['content-length']&&Number(req.headers['content-length'])>0&&!req.is('application/json')&&!req.is('multipart/form-data'))fail(1003);
+ if(method==='POST'&&['/image-attachments/upload','/image-attachments/upload-multiple'].includes(path)&&Number(req.headers['content-length'])>0&&!req.is('multipart/form-data'))fail(1003);
+ const actor=method==='POST'&&['/auth/signup','/auth/login','/auth/forgot-password','/auth/reset-password','/auth/refresh-token'].includes(path)||['/testing/identity','/v1/testing/identity','/health'].includes(path)?undefined:await authenticate(req.headers.authorization);
+ const ctx:Context={method,path,parts,actor:actor!,body:req.body??{},query:req.query,files:(req.files??[]) as Express.Multer.File[],res,extra:{}};
+ let data:any;
+ if(path==='/health')data=await one('select true as ok');
+ else if(path.endsWith('/testing/identity')){
+ check(testing&&process.env.MAYDAY_TEST_BACKEND_KEY&&req.get('x-mayday-test-key')===process.env.MAYDAY_TEST_BACKEND_KEY,9992);
+ const r=await one("select current_database() as name, shobj_description(oid,'pg_database') as marker from pg_database where datname=current_database()");
+ const marker=JSON.parse(r.marker??'{}');
+ check(r.name===process.env.MAYDAY_TEST_DB_NAME&&marker.owner==='mayday-upstream-contract'&&marker.runId===process.env.MAYDAY_TEST_RUN_ID,9992);
+ data={isTestDatabase:true,databaseName:r.name,runId:marker.runId}
+ }else if(['auth','admin','profile','doctor'].includes(parts[0])) data=await accounts(ctx);
+ else if(['roles','permissions','role_permissions','branches','departments','rooms'].includes(parts[0]))data=await organization(ctx);
+ else if(parts[0]==='templates')data=await templates(ctx);
+ else if(parts[0]==='medical_records')data=await clinical(ctx);
+ else data=await late(ctx);
+ if(!res.headersSent)res.status(200).json({code:'1000',message:'OK',data:data??{},...ctx.extra});
+ }
 }
-
-// Vercel Serverless Function Handler
-export default async function handler(req: any, res: any) {
-  if (!isAppReady) {
-    try {
-      await (appBootstrap ??= createNestApp(expressApp));
-      isAppReady = true;
-    } catch (err) {
-      appBootstrap = undefined;
-      console.error('[Vercel Bootstrap Error] Failed to bootstrap NestJS:', err);
-      const activeDb =
-        process.env.DATABASE_URL ||
-        process.env.CONNECTION_STRING ||
-        process.env.POSTGRES_URL;
-
-      return res.status(500).json({
-        statusCode: 500,
-        error: 'Bootstrap Error',
-        message: err instanceof Error ? err.message : String(err),
-        currentDatabaseTarget: getSafeDbTarget(activeDb),
-      });
-    }
-  }
-  return expressApp(req, res);
+@Module({controllers:[ApiController]})
+class AppModule{}
+async function start(){
+ if(!process.env.DATABASE_URL||!process.env.JWT_SECRET)throw new Error('Set DATABASE_URL and JWT_SECRET');
+ const app=await NestFactory.create(AppModule);
+ app.use(helmet());app.useGlobalFilters(new Errors());
+ await app.listen(Number(process.env.PORT??3000),process.env.HOST??'127.0.0.1')
 }
-
-// Standalone mode: for local development (`npm run dev`) or container run
-if (require.main === module && !process.env.VERCEL) {
-  (async () => {
-    await createNestApp(expressApp);
-    const port = Number(process.env.PORT ?? 3000);
-    expressApp.listen(port, '0.0.0.0', () => {
-      console.log(`MayDay API listening on http://0.0.0.0:${port}`);
-    });
-  })().catch((err) => {
-    console.error('Fatal startup error:', err);
-    process.exit(1);
-  });
-}
+void start()

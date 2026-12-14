@@ -152,7 +152,6 @@ export function RecordsPage({ session }: { session: Session }) {
           )}
           <Pagination meta={list.meta} page={page} onChange={setPage} />
         </div>
-      )}
       {creating && (
         <ActionForm
           title="Tạo hồ sơ bệnh án"
@@ -178,7 +177,6 @@ export function RecordsPage({ session }: { session: Session }) {
             list.reload();
           }}
           />
-        </Modal>
       )}
       {recordId && (
         <Modal
@@ -437,7 +435,6 @@ function RecordDetail({
             reload();
           }}
           />
-        </Modal>
       )}
       {action === "prescribe" && (
         <Prescription
@@ -450,7 +447,6 @@ function RecordDetail({
             reload();
           }}
           />
-        </Modal>
       )}
     </>
   );
@@ -695,7 +691,8 @@ export function PatientsPage() {
               );
           }}
           note="Hồ sơ tiếp nhận chưa bao gồm tài khoản đăng nhập. Bệnh nhân có thể đăng ký tài khoản hoặc nhờ quản trị viên cấp tài khoản."
-        />
+          />
+        </Modal>
       )}
       {patientId && (
         <PatientJourney
@@ -855,7 +852,6 @@ export function UasPage({ session }: { session: Session }) {
             todayScores.reload();
           }}
           />
-        </Modal>
       )}
     </section>
   );

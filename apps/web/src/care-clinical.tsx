@@ -39,6 +39,7 @@ export function RecordsPage({ session }: { session: Session }) {
     [urlPatientFilter] = useUrlState("patient", ""),
     [recordId] = useUrlState("record", ""),
     [creating, setCreating] = useState(false),
+    [search, setSearch] = useState(""),
     [success, setSuccess] = useState("");
   const createdId = useRef("");
   const patientFilter =
@@ -87,6 +88,14 @@ export function RecordsPage({ session }: { session: Session }) {
       {!recordId && (
         <div className="card">
           <div className="native-toolbar">
+            <Field label="Tìm kiếm">
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Mã hồ sơ, mã bệnh nhân, chẩn đoán..."
+              />
+            </Field>
             <Field label="Trạng thái">
               <select
                 value={status}
@@ -109,7 +118,15 @@ export function RecordsPage({ session }: { session: Session }) {
             <Loading />
           ) : list.data?.length ? (
             <Rows
-              rows={list.data}
+              rows={
+                search.trim()
+                  ? list.data.filter((r) => {
+                      const q = search.trim().toLowerCase();
+                      return [r.id, r.patient_id, r.record_type, r.initial_diagnosis, r.status]
+                        .some((v) => String(v ?? "").toLowerCase().includes(q));
+                    })
+                  : list.data
+              }
               columns={[
                 "id",
                 "patient_id",

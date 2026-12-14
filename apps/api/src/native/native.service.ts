@@ -340,21 +340,17 @@ export class NativeService {
         .filter((c) => c.pk)
         .map((c) => Prisma.sql`r.${identifier(c.name)}`),
     );
-    const [data, count] = await this.db.$transaction([
-      this.db.$queryRaw<Row[]>(
-        Prisma.sql`SELECT ${this.select(t)} FROM ${sqlTable(t)} r WHERE ${where} ORDER BY ${order} DESC LIMIT ${limit} OFFSET ${(page - 1) * limit}`,
-      ),
-      this.db.$queryRaw<{ total: bigint }[]>(
-        Prisma.sql`SELECT count(*) AS total FROM ${sqlTable(t)} r WHERE ${where}`,
-      ),
-    ]);
+    const data = await this.db.$queryRaw<(Row & { _total: bigint })[]>(
+      Prisma.sql`SELECT ${this.select(t)}, count(*) OVER() AS _total FROM ${sqlTable(t)} r WHERE ${where} ORDER BY ${order} DESC LIMIT ${limit} OFFSET ${(page - 1) * limit}`,
+    );
+    const total = Number(data[0]?._total ?? 0);
     return {
-      data: data.map((r) => this.view(t, r)),
+      data: data.map(({ _total, ...r }) => this.view(t, r)),
       meta: {
         page,
         limit,
-        total: Number(count[0].total),
-        total_pages: Math.ceil(Number(count[0].total) / limit),
+        total,
+        total_pages: Math.ceil(total / limit),
       },
     };
   }

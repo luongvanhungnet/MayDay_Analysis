@@ -178,7 +178,8 @@ export function RecordsPage({ session }: { session: Session }) {
             setSuccess("Đã tạo hồ sơ, chờ bác sĩ tiếp nhận.");
             list.reload();
           }}
-        />
+          />
+        </Modal>
       )}
       {recordId &&
         !selectedRecord.loading &&
@@ -424,7 +425,8 @@ function RecordDetail({
             setSuccess("Đã chốt bệnh án.");
             reload();
           }}
-        />
+          />
+        </Modal>
       )}
       {action === "prescribe" && (
         <Prescription
@@ -436,7 +438,8 @@ function RecordDetail({
             setTab("treatment");
             reload();
           }}
-        />
+          />
+        </Modal>
       )}
     </>
   );
@@ -649,8 +652,9 @@ export function PatientsPage() {
         </div>
       </div>
       {creating && (
-        <ActionForm
-          title="Tiếp nhận bệnh nhân"
+        <Modal title="Tiếp nhận bệnh nhân" onClose={() => setCreating(false)}>
+          <ActionForm
+            title="Tiếp nhận bệnh nhân"
           fields={[
             f("full_name", "Họ và tên", { required: true }),
             f("phone", "Số điện thoại (10 chữ số)", { required: true }),
@@ -839,7 +843,8 @@ export function UasPage({ session }: { session: Session }) {
             list.reload();
             todayScores.reload();
           }}
-        />
+          />
+        </Modal>
       )}
     </section>
   );

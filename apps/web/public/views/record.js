@@ -1,0 +1,1413 @@
+import {
+  apiRequest,
+  hydrateAuthImages,
+  escapeHtml,
+  formatTime,
+  formatRecordCode,
+  formatDateOffset,
+  statusLabel,
+  milestoneLabel,
+  showToast,
+  openDialog,
+  confirmDialog,
+  renderSkeleton,
+} from '../api.js';
+import {
+  appState,
+  goBackToOrigin,
+  getCurrentOrigin,
+  getDefaultFallbackOrigin,
+  setDirtyGuard,
+  clearDirtyGuard,
+  focusHeadingOrMain,
+} from '../router.js';
+import { buildUas7WeekModel, openAuthImageViewer } from './patient.js';
+
+function newIdempotencyKey(prefix) {
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  return `${prefix}:${rand}`;
+}
+
+export async function renderClinicalRecordView(root, recordId) {
+  clearDirtyGuard();
+  const origin = getCurrentOrigin() || getDefaultFallbackOrigin(appState.user.role);
+  const recKey = String(recordId);
+  let activeTab = appState.viewCache.recordTabs[recKey] || 'overview';
+
+  let record = null;
+  let summary = null;
+  let template = null;
+  let answers = [];
+  let answerImagesMap = new Map(); // answer_id -> array of links
+  let labResults = [];
+  let prescriptionFixture = null;
+  let prescriptionSubmittedLocal = null; // In-memory confirmation right after POST /api/prescriptions
+  let uas7WeekApi = null;
+  let lesionEpisodes = [];
+  let conflictBanner = '';
+  let subMode = null; // null | 'edit_answers' | 'rx_form' | 'rx_review' | 'lab_form' | 'lab_review'
+  let dirty = false;
+
+  const isOpenRecord = (r) => r && !['completed', 'cancelled'].includes(r.status);
+  const isAssignedDoctor = (r) =>
+    r && appState.user.role === 'doctor' && Number(r.assigned_doctor_id) === Number(appState.user.id);
+
+  const computePermissions = (r) => {
+    const role = appState.user.role;
+    const open = isOpenRecord(r);
+    const assigned = isAssignedDoctor(r);
+    return {
+      isAdminAuditOnly: role === 'admin',
+      canAccept: role === 'doctor' && r.status === 'pending',
+      canComplete: assigned && r.status === 'in_progress',
+      canOrder: assigned && r.status === 'in_progress',
+      canCancel:
+        (role === 'patient' && r.status === 'pending') ||
+        (assigned && r.status === 'in_progress') ||
+        (role === 'admin' && open),
+      canAdminDelete: role === 'admin',
+      canEditAnswers:
+        open &&
+        ((role === 'patient' && Number(r.patient_id) === Number(appState.user.id)) ||
+          (role === 'doctor' && (r.assigned_doctor_id == null || assigned))),
+      canAttachImage:
+        open &&
+        ((role === 'patient' && Number(r.patient_id) === Number(appState.user.id)) ||
+          role === 'doctor' ||
+          role === 'nurse'),
+    };
+  };
+
+  const loadRecordCore = async () => {
+    root.innerHTML = renderSkeleton(`Đang tải hồ sơ ${formatRecordCode(recordId)}...`);
+    const [recRes, sumRes] = await Promise.all([
+      apiRequest(`/api/medical_records/${encodeURIComponent(recordId)}`),
+      apiRequest(`/api/medical_records/${encodeURIComponent(recordId)}/summary`),
+    ]);
+
+    if (!recRes.ok) {
+      root.innerHTML = `
+        <div class="back-bar">
+          <button type="button" id="btn-rec-back-err" class="btn btn-outline btn-sm">← ${escapeHtml(origin.label)}</button>
+        </div>
+        <div class="card">
+          <h1 class="page-title">Không thể mở hồ sơ ${escapeHtml(formatRecordCode(recordId))}</h1>
+          <div class="inline-notice notice-danger" role="alert" style="margin-top:12px;">
+            ${escapeHtml(recRes.message)}
+          </div>
+          <p class="muted" style="margin-top:10px;">Chi tiết tài nguyên bị ẩn theo quy tắc phân quyền và trạng thái từ máy chủ.</p>
+        </div>
+      `;
+      focusHeadingOrMain();
+      root.querySelector('#btn-rec-back-err').addEventListener('click', () => goBackToOrigin(origin));
+      return false;
+    }
+
+    record = recRes.data;
+    summary = sumRes.ok ? sumRes.data : record;
+
+    if (appState.user.role !== 'admin') {
+      const [ansRes, tplRes] = await Promise.all([
+        apiRequest(`/api/medical_records/${encodeURIComponent(recordId)}/answers`),
+        record.template_id ? apiRequest(`/api/templates/${encodeURIComponent(record.template_id)}`) : Promise.resolve({ ok: false }),
+      ]);
+      answers = ansRes.ok && Array.isArray(ansRes.data) ? ansRes.data : [];
+      template = tplRes.ok ? tplRes.data : null;
+
+      // Load linked answer images via real GET /api/answer-images/:answer_id
+      answerImagesMap = new Map();
+      await Promise.all(
+        answers.map(async (a) => {
+          const aid = a.answer_id || a.id;
+          const imgRes = await apiRequest(`/api/answer-images/${encodeURIComponent(aid)}`);
+          answerImagesMap.set(String(aid), imgRes.ok && Array.isArray(imgRes.data) ? imgRes.data : []);
+        })
+      );
+    }
+    return true;
+  };
+
+  const loadTabData = async () => {
+    if (!record || appState.user.role === 'admin') return;
+    if (activeTab === 'uas7') {
+      const startDate = appState.viewCache.uas7.startDate || formatDateOffset(-3);
+      appState.viewCache.uas7.startDate = startDate;
+      const res = await apiRequest(
+        `/api/uas7-scores/week/${encodeURIComponent(record.patient_id)}?start_date=${encodeURIComponent(startDate)}`
+      );
+      uas7WeekApi = res.ok ? res.data : null;
+    } else if (activeTab === 'lesions') {
+      const epPath =
+        appState.user.role === 'patient'
+          ? `/api/lesion-episodes/my?medical_record_id=${encodeURIComponent(record.medical_record_id)}`
+          : `/api/lesion-episodes/record/${encodeURIComponent(record.medical_record_id)}`;
+      const res = await apiRequest(epPath);
+      const list = res.ok && Array.isArray(res.data) ? res.data : [];
+      lesionEpisodes = await Promise.all(
+        list.map(async (ep) => {
+          const det = await apiRequest(`/api/lesion-episodes/${encodeURIComponent(ep.episode_id)}`);
+          return det.ok ? det.data : { ...ep, locations: [] };
+        })
+      );
+    } else if (activeTab === 'orders') {
+      const labRes = await apiRequest(`/api/lab-results/${encodeURIComponent(record.medical_record_id)}`);
+      labResults = labRes.ok && Array.isArray(labRes.data) ? labRes.data : [];
+      if (appState.fixtureConfig.prescriptionReadbackFixture) {
+        const rxRes = await apiRequest(`/api/web-fixtures/prescriptions/${encodeURIComponent(record.medical_record_id)}`);
+        prescriptionFixture = rxRes.ok && rxRes.data ? rxRes.data : null;
+      }
+    }
+  };
+
+  const allTemplateQuestions = () => (template?.sections || []).flatMap((s) => s.questions || []);
+  const questionMeta = (qid) => {
+    for (const s of template?.sections || []) {
+      const q = (s.questions || []).find((x) => x.question_id === qid);
+      if (q) return { sectionTitle: s.title, question: q };
+    }
+    return { sectionTitle: 'Câu trả lời', question: null };
+  };
+
+  const render = async () => {
+    const perms = computePermissions(record);
+    setDirtyGuard(() => Boolean(subMode && dirty));
+    appState.viewCache.recordTabs[recKey] = activeTab;
+
+    // ---- SUBMODE: PRESCRIPTION FORM / REVIEW (POST /api/prescriptions) ----
+    if (subMode === 'rx_form' || subMode === 'rx_review') {
+      if (!appState.drafts.prescription[recKey]) {
+        appState.drafts.prescription[recKey] = {
+          note: '',
+          submitIdempotencyKey: null,
+          items: [
+            {
+              medicine_name: '',
+              dosage: '',
+              frequency: '',
+              duration: '',
+              instruction: '',
+            },
+          ],
+        };
+      }
+      const rxDraft = appState.drafts.prescription[recKey];
+
+      if (subMode === 'rx_form') {
+        root.innerHTML = `
+          <div class="back-bar">
+            <button type="button" id="btn-rx-cancel-top" class="btn btn-outline btn-sm">← Quay lại Toa thuốc &amp; xét nghiệm</button>
+            <span class="badge badge-info">Tạo toa · ${escapeHtml(formatRecordCode(record.medical_record_id))}</span>
+          </div>
+          <div class="page-header">
+            <div class="page-header-left">
+              <h1 class="page-title">Tạo toa thuốc (${rxDraft.items.length}/30 dòng)</h1>
+              <p class="page-subtitle">Gửi qua <code>POST /api/prescriptions</code> (mỗi hồ sơ tạo 1 toa theo handler hiện tại).</p>
+            </div>
+            <button type="button" id="btn-rx-add-row" class="btn btn-outline btn-sm" ${rxDraft.items.length >= 30 ? 'disabled' : ''}>+ Thêm dòng thuốc</button>
+          </div>
+          <div class="card">
+            <div id="rx-err" class="inline-notice notice-danger" role="alert" style="margin-bottom:10px;" hidden></div>
+            <form id="rx-form" class="form-stack" novalidate>
+              ${rxDraft.items
+                .map(
+                  (it, idx) => `
+                <div class="dynamic-row" data-rx-row="${idx}">
+                  <div class="list-card-row">
+                    <strong>Dòng thuốc #${idx + 1}</strong>
+                    <button type="button" class="btn btn-danger-soft btn-sm" data-rx-del="${idx}" ${rxDraft.items.length <= 1 ? 'disabled' : ''}>Xóa dòng</button>
+                  </div>
+                  <div class="two-col-grid">
+                    <div class="field"><label for="rx-name-${idx}">Tên thuốc <span class="req-mark">*</span></label><input id="rx-name-${idx}" type="text" data-rx-f="medicine_name" data-idx="${idx}" value="${escapeHtml(it.medicine_name)}" placeholder="VD: Sản phẩm mẫu A (fixture)" required /></div>
+                    <div class="field"><label for="rx-dose-${idx}">Liều dùng</label><input id="rx-dose-${idx}" type="text" data-rx-f="dosage" data-idx="${idx}" value="${escapeHtml(it.dosage)}" placeholder="VD: 1 đơn vị mẫu" /></div>
+                    <div class="field"><label for="rx-freq-${idx}">Tần suất</label><input id="rx-freq-${idx}" type="text" data-rx-f="frequency" data-idx="${idx}" value="${escapeHtml(it.frequency)}" placeholder="VD: 1 lần/ngày" /></div>
+                    <div class="field"><label for="rx-dur-${idx}">Thời gian dùng</label><input id="rx-dur-${idx}" type="text" data-rx-f="duration" data-idx="${idx}" value="${escapeHtml(it.duration)}" placeholder="VD: 7 ngày" /></div>
+                  </div>
+                  <div class="field"><label for="rx-inst-${idx}">Hướng dẫn sử dụng</label><input id="rx-inst-${idx}" type="text" data-rx-f="instruction" data-idx="${idx}" value="${escapeHtml(it.instruction)}" placeholder="Chỉ dẫn mẫu..." /></div>
+                </div>
+              `
+                )
+                .join('')}
+              <div class="field">
+                <label for="rx-note">Ghi chú toa thuốc</label>
+                <textarea id="rx-note" placeholder="Ghi chú chung...">${escapeHtml(rxDraft.note)}</textarea>
+              </div>
+              <div class="form-actions">
+                <button type="button" id="btn-rx-cancel" class="btn btn-outline">Hủy</button>
+                <button type="submit" id="btn-rx-review" class="btn btn-primary">Xem lại</button>
+              </div>
+            </form>
+          </div>
+        `;
+        focusHeadingOrMain();
+
+        const syncDraft = () => {
+          root.querySelectorAll('[data-rx-f]').forEach((el) => {
+            rxDraft.items[Number(el.dataset.idx)][el.dataset.rxF] = el.value;
+          });
+          rxDraft.note = root.querySelector('#rx-note').value;
+        };
+
+        root.querySelector('#rx-form').addEventListener('input', () => {
+          dirty = true;
+          rxDraft.submitIdempotencyKey = null;
+          syncDraft();
+        });
+
+        root.querySelector('#btn-rx-add-row').addEventListener('click', () => {
+          syncDraft();
+          if (rxDraft.items.length >= 30) return;
+          rxDraft.items.push({ medicine_name: '', dosage: '', frequency: '', duration: '', instruction: '' });
+          rxDraft.submitIdempotencyKey = null;
+          dirty = true;
+          render();
+          root.querySelector(`#rx-name-${rxDraft.items.length - 1}`)?.focus();
+        });
+
+        root.querySelectorAll('[data-rx-del]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            syncDraft();
+            if (rxDraft.items.length <= 1) return;
+            rxDraft.items.splice(Number(btn.dataset.rxDel), 1);
+            rxDraft.submitIdempotencyKey = null;
+            dirty = true;
+            render();
+          });
+        });
+
+        const cancelRx = async () => {
+          if (dirty) {
+            const ok = await confirmDialog({
+              title: 'Hủy tạo toa?',
+              message: 'Các dòng thuốc đang nhập sẽ không được gửi.',
+              confirmLabel: 'Bỏ thay đổi',
+              cancelLabel: 'Tiếp tục chỉnh sửa',
+              danger: true,
+            });
+            if (!ok) return;
+          }
+          delete appState.drafts.prescription[recKey];
+          subMode = null;
+          dirty = false;
+          render();
+        };
+        root.querySelector('#btn-rx-cancel-top').addEventListener('click', cancelRx);
+        root.querySelector('#btn-rx-cancel').addEventListener('click', cancelRx);
+
+        root.querySelector('#rx-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          syncDraft();
+          const err = root.querySelector('#rx-err');
+          err.hidden = true;
+          const emptyIdx = rxDraft.items.findIndex((i) => !i.medicine_name.trim());
+          if (emptyIdx >= 0) {
+            err.textContent = `Vui lòng nhập Tên thuốc ở dòng #${emptyIdx + 1}.`;
+            err.hidden = false;
+            root.querySelector(`#rx-name-${emptyIdx}`)?.focus();
+            return;
+          }
+          subMode = 'rx_review';
+          render();
+        });
+        return;
+      }
+
+      // rx_review
+      root.innerHTML = `
+        <div class="back-bar">
+          <button type="button" id="btn-rx-back-edit" class="btn btn-outline btn-sm">← Quay lại chỉnh sửa</button>
+          <span class="badge badge-info">Xem lại toa · ${escapeHtml(formatRecordCode(record.medical_record_id))}</span>
+        </div>
+        <div class="page-header">
+          <div class="page-header-left">
+            <h1 class="page-title">Xem lại toa thuốc trước khi gửi</h1>
+          </div>
+        </div>
+        <div class="card">
+          <div id="rx-rev-err" class="inline-notice notice-danger" role="alert" style="margin-bottom:10px;" hidden></div>
+          <div class="card-list">
+            ${rxDraft.items
+              .map(
+                (it, idx) => `
+              <div class="list-card">
+                <strong>${idx + 1}. ${escapeHtml(it.medicine_name)}</strong>
+                <div class="muted">Liều: ${escapeHtml(it.dosage || '—')} · Tần suất: ${escapeHtml(it.frequency || '—')} · Thời gian: ${escapeHtml(it.duration || '—')}</div>
+                ${it.instruction ? `<div class="muted">Hướng dẫn: ${escapeHtml(it.instruction)}</div>` : ''}
+              </div>
+            `
+              )
+              .join('')}
+          </div>
+          ${rxDraft.note ? `<p style="margin-top:10px;"><strong>Ghi chú:</strong> ${escapeHtml(rxDraft.note)}</p>` : ''}
+          <div class="form-actions" style="margin-top:12px;">
+            <button type="button" id="btn-rx-back-edit-2" class="btn btn-outline">Quay lại chỉnh sửa</button>
+            <button type="button" id="btn-rx-submit" class="btn btn-primary">Gửi toa</button>
+          </div>
+        </div>
+      `;
+      focusHeadingOrMain();
+
+      const backEdit = () => {
+        subMode = 'rx_form';
+        render();
+      };
+      root.querySelector('#btn-rx-back-edit').addEventListener('click', backEdit);
+      root.querySelector('#btn-rx-back-edit-2').addEventListener('click', backEdit);
+
+      root.querySelector('#btn-rx-submit').addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        if (btn.disabled) return;
+        btn.disabled = true;
+        btn.textContent = 'Đang gửi...';
+        const err = root.querySelector('#rx-rev-err');
+        err.hidden = true;
+
+        const cleanItems = rxDraft.items.map((it) => ({
+          medicine_name: it.medicine_name.trim(),
+          dosage: it.dosage.trim() || undefined,
+          frequency: it.frequency.trim() || undefined,
+          duration: it.duration.trim() || undefined,
+          instruction: it.instruction.trim() || undefined,
+        }));
+
+        if (!rxDraft.submitIdempotencyKey) {
+          rxDraft.submitIdempotencyKey = newIdempotencyKey('rx');
+        }
+        const res = await apiRequest('/api/prescriptions', {
+          method: 'POST',
+          headers: { 'Idempotency-Key': rxDraft.submitIdempotencyKey },
+          body: {
+            medical_record_id: Number(record.medical_record_id),
+            note: rxDraft.note.trim() || undefined,
+            items: cleanItems,
+          },
+        });
+        if (!res.ok) {
+          btn.disabled = false;
+          btn.textContent = 'Gửi toa';
+          err.textContent = res.code === 1010 ? 'Hồ sơ này đã được kê toa trước đó (Mã 1010).' : res.message;
+          err.hidden = false;
+          return;
+        }
+
+        prescriptionSubmittedLocal = {
+          prescription_id: res.data.prescription_id,
+          medical_record_id: record.medical_record_id,
+          doctor_name: appState.user.name,
+          note: rxDraft.note.trim(),
+          items: cleanItems,
+          created_at: new Date().toISOString(),
+        };
+
+        // Record in isolated fixture readback store ONLY after real POST /api/prescriptions succeeded
+        if (appState.fixtureConfig.prescriptionReadbackFixture) {
+          await apiRequest('/api/web-fixtures/prescriptions/record', {
+            method: 'POST',
+            body: {
+              medical_record_id: Number(record.medical_record_id),
+              prescription_id: res.data.prescription_id,
+              note: rxDraft.note.trim(),
+              items: cleanItems,
+            },
+          });
+        }
+
+        delete appState.drafts.prescription[recKey];
+        subMode = null;
+        dirty = false;
+        showToast(`Đã gửi toa thuốc #${res.data.prescription_id}`, 'success');
+        await loadTabData();
+        await render();
+      });
+      return;
+    }
+
+    // ---- SUBMODE: LAB ORDER FORM / REVIEW (POST /api/lab-requests) ----
+    if (subMode === 'lab_form' || subMode === 'lab_review') {
+      if (!appState.drafts.labOrder[recKey]) {
+        appState.drafts.labOrder[recKey] = {
+          note: '',
+          submitIdempotencyKey: null,
+          items: [{ test_name: '', description: '' }],
+        };
+      }
+      const labDraft = appState.drafts.labOrder[recKey];
+
+      if (subMode === 'lab_form') {
+        root.innerHTML = `
+          <div class="back-bar">
+            <button type="button" id="btn-lab-cancel-top" class="btn btn-outline btn-sm">← Quay lại Toa thuốc &amp; xét nghiệm</button>
+            <span class="badge badge-info">Chỉ định xét nghiệm · ${escapeHtml(formatRecordCode(record.medical_record_id))}</span>
+          </div>
+          <div class="page-header">
+            <div class="page-header-left">
+              <h1 class="page-title">Chỉ định xét nghiệm (${labDraft.items.length}/20 dòng)</h1>
+              <p class="page-subtitle">Gửi qua <code>POST /api/lab-requests</code>; các mục mới tạo sẽ ở trạng thái <strong>Chờ kết quả</strong>.</p>
+            </div>
+            <button type="button" id="btn-lab-add-row" class="btn btn-outline btn-sm" ${labDraft.items.length >= 20 ? 'disabled' : ''}>+ Thêm xét nghiệm</button>
+          </div>
+          <div class="card">
+            <div id="lab-err" class="inline-notice notice-danger" role="alert" style="margin-bottom:10px;" hidden></div>
+            <form id="lab-form" class="form-stack" novalidate>
+              ${labDraft.items
+                .map(
+                  (it, idx) => `
+                <div class="dynamic-row" data-lab-row="${idx}">
+                  <div class="list-card-row">
+                    <strong>Chỉ định #${idx + 1}</strong>
+                    <button type="button" class="btn btn-danger-soft btn-sm" data-lab-del="${idx}" ${labDraft.items.length <= 1 ? 'disabled' : ''}>Xóa dòng</button>
+                  </div>
+                  <div class="field"><label for="lab-name-${idx}">Tên xét nghiệm <span class="req-mark">*</span></label><input id="lab-name-${idx}" type="text" data-lab-f="test_name" data-idx="${idx}" value="${escapeHtml(it.test_name)}" placeholder="VD: Xét nghiệm mẫu XN-01" required /></div>
+                  <div class="field"><label for="lab-desc-${idx}">Mô tả / Ghi chú mục</label><input id="lab-desc-${idx}" type="text" data-lab-f="description" data-idx="${idx}" value="${escapeHtml(it.description)}" placeholder="Mô tả mẫu..." /></div>
+                </div>
+              `
+                )
+                .join('')}
+              <div class="field">
+                <label for="lab-note">Ghi chú chỉ định chung</label>
+                <textarea id="lab-note">${escapeHtml(labDraft.note)}</textarea>
+              </div>
+              <div class="form-actions">
+                <button type="button" id="btn-lab-cancel" class="btn btn-outline">Hủy</button>
+                <button type="submit" id="btn-lab-review" class="btn btn-primary">Xem lại</button>
+              </div>
+            </form>
+          </div>
+        `;
+        focusHeadingOrMain();
+
+        const syncLab = () => {
+          root.querySelectorAll('[data-lab-f]').forEach((el) => {
+            labDraft.items[Number(el.dataset.idx)][el.dataset.labF] = el.value;
+          });
+          labDraft.note = root.querySelector('#lab-note').value;
+        };
+
+        root.querySelector('#lab-form').addEventListener('input', () => {
+          dirty = true;
+          labDraft.submitIdempotencyKey = null;
+          syncLab();
+        });
+        root.querySelector('#btn-lab-add-row').addEventListener('click', () => {
+          syncLab();
+          if (labDraft.items.length >= 20) return;
+          labDraft.items.push({ test_name: '', description: '' });
+          labDraft.submitIdempotencyKey = null;
+          dirty = true;
+          render();
+          root.querySelector(`#lab-name-${labDraft.items.length - 1}`)?.focus();
+        });
+        root.querySelectorAll('[data-lab-del]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            syncLab();
+            if (labDraft.items.length <= 1) return;
+            labDraft.items.splice(Number(btn.dataset.labDel), 1);
+            labDraft.submitIdempotencyKey = null;
+            dirty = true;
+            render();
+          });
+        });
+
+        const cancelLab = async () => {
+          if (dirty) {
+            const ok = await confirmDialog({
+              title: 'Hủy chỉ định xét nghiệm?',
+              message: 'Các dòng chỉ định đang nhập sẽ bị bỏ.',
+              confirmLabel: 'Bỏ thay đổi',
+              cancelLabel: 'Tiếp tục chỉnh sửa',
+              danger: true,
+            });
+            if (!ok) return;
+          }
+          delete appState.drafts.labOrder[recKey];
+          subMode = null;
+          dirty = false;
+          render();
+        };
+        root.querySelector('#btn-lab-cancel-top').addEventListener('click', cancelLab);
+        root.querySelector('#btn-lab-cancel').addEventListener('click', cancelLab);
+
+        root.querySelector('#lab-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          syncLab();
+          const err = root.querySelector('#lab-err');
+          err.hidden = true;
+          const emptyIdx = labDraft.items.findIndex((i) => !i.test_name.trim());
+          if (emptyIdx >= 0) {
+            err.textContent = `Vui lòng nhập Tên xét nghiệm ở dòng #${emptyIdx + 1}.`;
+            err.hidden = false;
+            root.querySelector(`#lab-name-${emptyIdx}`)?.focus();
+            return;
+          }
+          subMode = 'lab_review';
+          render();
+        });
+        return;
+      }
+
+      // lab_review
+      root.innerHTML = `
+        <div class="back-bar">
+          <button type="button" id="btn-lab-back-edit" class="btn btn-outline btn-sm">← Quay lại chỉnh sửa</button>
+          <span class="badge badge-info">Xem lại chỉ định · ${escapeHtml(formatRecordCode(record.medical_record_id))}</span>
+        </div>
+        <div class="page-header">
+          <div class="page-header-left">
+            <h1 class="page-title">Xem lại chỉ định xét nghiệm</h1>
+          </div>
+        </div>
+        <div class="card">
+          <div id="lab-rev-err" class="inline-notice notice-danger" role="alert" style="margin-bottom:10px;" hidden></div>
+          <div class="card-list">
+            ${labDraft.items
+              .map(
+                (it, idx) => `
+              <div class="list-card">
+                <strong>${idx + 1}. ${escapeHtml(it.test_name)}</strong>
+                <div class="muted">${escapeHtml(it.description || '—')}</div>
+              </div>
+            `
+              )
+              .join('')}
+          </div>
+          ${labDraft.note ? `<p style="margin-top:10px;"><strong>Ghi chú:</strong> ${escapeHtml(labDraft.note)}</p>` : ''}
+          <div class="form-actions" style="margin-top:12px;">
+            <button type="button" id="btn-lab-back-edit-2" class="btn btn-outline">Quay lại chỉnh sửa</button>
+            <button type="button" id="btn-lab-submit" class="btn btn-primary">Gửi chỉ định</button>
+          </div>
+        </div>
+      `;
+      focusHeadingOrMain();
+
+      const backLabEdit = () => {
+        subMode = 'lab_form';
+        render();
+      };
+      root.querySelector('#btn-lab-back-edit').addEventListener('click', backLabEdit);
+      root.querySelector('#btn-lab-back-edit-2').addEventListener('click', backLabEdit);
+
+      root.querySelector('#btn-lab-submit').addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        if (btn.disabled) return;
+        btn.disabled = true;
+        btn.textContent = 'Đang gửi...';
+        const err = root.querySelector('#lab-rev-err');
+        err.hidden = true;
+
+        if (!labDraft.submitIdempotencyKey) {
+          labDraft.submitIdempotencyKey = newIdempotencyKey('lab');
+        }
+        const res = await apiRequest('/api/lab-requests', {
+          method: 'POST',
+          headers: { 'Idempotency-Key': labDraft.submitIdempotencyKey },
+          body: {
+            medical_record_id: Number(record.medical_record_id),
+            note: labDraft.note.trim() || undefined,
+            items: labDraft.items.map((it) => ({
+              test_name: it.test_name.trim(),
+              description: it.description.trim() || undefined,
+            })),
+          },
+        });
+        if (!res.ok) {
+          btn.disabled = false;
+          btn.textContent = 'Gửi chỉ định';
+          err.textContent = res.message;
+          err.hidden = false;
+          return;
+        }
+        delete appState.drafts.labOrder[recKey];
+        subMode = null;
+        dirty = false;
+        showToast('Đã gửi chỉ định xét nghiệm (Chờ kết quả)', 'success');
+        await loadTabData();
+        await render();
+      });
+      return;
+    }
+
+    // ---- MAIN CLINICAL RECORD WORKSPACE ----
+    const allLinkedImages = [];
+    for (const ans of answers) {
+      const aid = String(ans.answer_id || ans.id);
+      const meta = questionMeta(ans.question_id);
+      for (const lnk of answerImagesMap.get(aid) || []) {
+        allLinkedImages.push({
+          ...lnk,
+          answerId: aid,
+          questionLabel: meta.question?.question_text || ans.question_id,
+        });
+      }
+    }
+
+    const tabs = perms.isAdminAuditOnly
+      ? [{ id: 'overview', label: 'Tổng quan (Dấu vết quản trị)' }]
+      : [
+          { id: 'overview', label: 'Tổng quan' },
+          { id: 'answers', label: `Câu trả lời (${answers.length})` },
+          { id: 'images', label: `Ảnh (${allLinkedImages.length})` },
+          { id: 'uas7', label: 'UAS7' },
+          { id: 'lesions', label: 'Tổn thương' },
+          { id: 'orders', label: 'Toa thuốc & xét nghiệm' },
+        ];
+
+    if (!tabs.some((t) => t.id === activeTab)) activeTab = 'overview';
+
+    let tabBodyHtml = '';
+
+    if (activeTab === 'overview') {
+      tabBodyHtml = `
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Tóm tắt hồ sơ ${escapeHtml(formatRecordCode(record.medical_record_id))}</h2>
+            <span class="badge badge-${escapeHtml(record.status)}">${escapeHtml(statusLabel(record.status))}</span>
+          </div>
+          <div class="kv-grid">
+            <div class="kv-item"><div class="kv-label">Bệnh nhân</div><div class="kv-value">${escapeHtml(summary.patient_name || record.patient_name)} (#${escapeHtml(record.patient_id)})</div></div>
+            <div class="kv-item"><div class="kv-label">Bác sĩ phụ trách</div><div class="kv-value" id="rec-assigned-doctor">${record.assigned_doctor_id ? `Bác sĩ #${escapeHtml(record.assigned_doctor_id)}` : 'Chưa phân công'}</div></div>
+            <div class="kv-item"><div class="kv-label">Mẫu phiếu</div><div class="kv-value mono">${escapeHtml(record.template_id || '—')}</div></div>
+            <div class="kv-item"><div class="kv-label">Tạo lúc</div><div class="kv-value">${formatTime(record.created_at)}</div></div>
+            <div class="kv-item"><div class="kv-label">Cập nhật gần nhất</div><div class="kv-value">${formatTime(record.updated_at)}</div></div>
+            ${record.completed_at ? `<div class="kv-item"><div class="kv-label">Hoàn tất lúc</div><div class="kv-value">${formatTime(record.completed_at)}</div></div>` : ''}
+          </div>
+
+          ${
+            record.instructions
+              ? `<div class="inline-notice notice-success" style="margin-top:14px;">
+                  <strong>Hướng dẫn sau khám:</strong><br/>
+                  ${escapeHtml(record.instructions)}
+                </div>`
+              : ''
+          }
+          ${
+            perms.isAdminAuditOnly
+              ? `<div class="inline-notice notice-info" style="margin-top:14px;">Tài khoản Quản trị xem trạng thái và thực hiện hủy/xóa quản trị khi cần; không mở các tab nội dung lâm sàng trong ca thường quy.</div>`
+              : ''
+          }
+        </div>
+      `;
+    } else if (activeTab === 'answers') {
+      if (subMode === 'edit_answers') {
+        tabBodyHtml = `
+          <div class="card">
+            <h2 class="card-title" style="margin-bottom:10px;">Chỉnh sửa câu trả lời (${escapeHtml(formatRecordCode(record.medical_record_id))})</h2>
+            <p class="muted" style="margin-top:0;">Gửi qua <code>PUT /api/medical_records/${escapeHtml(record.medical_record_id)}/answers</code> (handler dùng cơ chế upsert theo câu trả lời).</p>
+            <div id="ea-err" class="inline-notice notice-danger" role="alert" style="margin-bottom:10px;" hidden></div>
+            <form id="edit-ans-form" class="form-stack">
+              ${answers
+                .map((a) => {
+                  const meta = questionMeta(a.question_id);
+                  const q = meta.question;
+                  const opts = q?.options || [];
+                  if (q && ['radio', 'select'].includes(q.type_question) && opts.length) {
+                    return `
+                      <div class="field">
+                        <label for="ea-${escapeHtml(a.question_id)}">${escapeHtml(q.question_text)}</label>
+                        <select id="ea-${escapeHtml(a.question_id)}" data-ea-qid="${escapeHtml(a.question_id)}" data-ea-kind="option">
+                          ${opts
+                            .map(
+                              (o) =>
+                                `<option value="${escapeHtml(o.id)}" data-opt-text="${escapeHtml(o.option_text)}" ${
+                                  Number(a.question_option_id) === Number(o.id) ? 'selected' : ''
+                                }>${escapeHtml(o.option_text)}</option>`
+                            )
+                            .join('')}
+                        </select>
+                      </div>
+                    `;
+                  }
+                  return `
+                    <div class="field">
+                      <label for="ea-${escapeHtml(a.question_id)}">${escapeHtml(q?.question_text || a.question_id)}</label>
+                      <textarea id="ea-${escapeHtml(a.question_id)}" data-ea-qid="${escapeHtml(a.question_id)}" data-ea-kind="text">${escapeHtml(a.answer_text || '')}</textarea>
+                    </div>
+                  `;
+                })
+                .join('')}
+              <div class="form-actions">
+                <button type="button" id="btn-ea-cancel" class="btn btn-outline">Hủy</button>
+                <button type="submit" id="btn-ea-save" class="btn btn-primary">Lưu thay đổi</button>
+              </div>
+            </form>
+          </div>
+        `;
+      } else {
+        tabBodyHtml = `
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">Câu trả lời đã lưu</h2>
+              ${
+                perms.canEditAnswers && answers.length > 0
+                  ? `<button type="button" id="btn-start-edit-answers" class="btn btn-outline btn-sm">Sửa câu trả lời</button>`
+                  : `<span class="muted">Chỉ đọc theo trạng thái/quyền</span>`
+              }
+            </div>
+            ${
+              answers.length === 0
+                ? `<div class="empty-state">Chưa có câu trả lời nào.</div>`
+                : `<div class="card-list">
+                    ${answers
+                      .map((a) => {
+                        const aid = String(a.answer_id || a.id);
+                        const meta = questionMeta(a.question_id);
+                        const imgs = answerImagesMap.get(aid) || [];
+                        const optLabel =
+                          a.question_option_id && meta.question?.options
+                            ? meta.question.options.find((o) => Number(o.id) === Number(a.question_option_id))?.option_text
+                            : '';
+                        const valText =
+                          a.answer_text ||
+                          optLabel ||
+                          (a.answer_value ? JSON.stringify(a.answer_value) : '—');
+                        return `
+                          <div class="list-card">
+                            <div class="muted">${escapeHtml(meta.sectionTitle)} · <code class="mono">${escapeHtml(a.question_id)}</code></div>
+                            <strong>${escapeHtml(meta.question?.question_text || a.question_id)}</strong>
+                            <div>${escapeHtml(valText)}</div>
+                            ${
+                              imgs.length
+                                ? `<div class="image-grid" style="margin-top:8px;">
+                                    ${imgs
+                                      .map(
+                                        (im) => `
+                                      <div class="image-tile">
+                                        <button type="button" class="image-thumb-btn" data-view-img="${escapeHtml(im.attachment_id)}" data-view-cap="${escapeHtml(im.option_value || `Ảnh #${im.attachment_id}`)}" aria-label="Xem ảnh #${escapeHtml(im.attachment_id)}">
+                                          <img data-auth-img="${escapeHtml(im.attachment_id)}" alt="Ảnh #${escapeHtml(im.attachment_id)}" />
+                                        </button>
+                                        <div class="image-tile-body">
+                                          <span class="mono">Tệp #${escapeHtml(im.attachment_id)}</span>
+                                          <span class="badge badge-ok">Đã gắn</span>
+                                        </div>
+                                      </div>
+                                    `
+                                      )
+                                      .join('')}
+                                  </div>`
+                                : ''
+                            }
+                          </div>
+                        `;
+                      })
+                      .join('')}
+                  </div>`
+            }
+          </div>
+        `;
+      }
+    } else if (activeTab === 'images') {
+      tabBodyHtml = `
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Ảnh gắn trong hồ sơ ${escapeHtml(formatRecordCode(record.medical_record_id))}</h2>
+            ${
+              perms.canAttachImage && answers.length > 0
+                ? `<button type="button" id="btn-quick-attach-img" class="btn btn-primary btn-sm">+ Tải &amp; Gắn ảnh</button>`
+                : ''
+            }
+          </div>
+          ${
+            allLinkedImages.length === 0
+              ? `<div class="empty-state">Chưa có ảnh nào gắn vào câu trả lời của hồ sơ này.</div>`
+              : `<div class="image-grid">
+                  ${allLinkedImages
+                    .map(
+                      (im) => `
+                    <div class="image-tile">
+                      <button type="button" class="image-thumb-btn" data-view-img="${escapeHtml(im.attachment_id)}" data-view-cap="${escapeHtml(im.questionLabel)}" aria-label="Mở trình xem ảnh #${escapeHtml(im.attachment_id)}">
+                        <img data-auth-img="${escapeHtml(im.attachment_id)}" alt="Ảnh #${escapeHtml(im.attachment_id)}" />
+                      </button>
+                      <div class="image-tile-body">
+                        <strong>Tệp #${escapeHtml(im.attachment_id)}</strong>
+                        <span class="muted">Câu: ${escapeHtml(im.questionLabel)}</span>
+                        <span class="badge badge-ok">Đã gắn vào câu trả lời</span>
+                        ${
+                          perms.canAttachImage
+                            ? `<button type="button" class="btn btn-danger-soft btn-sm" data-unlink-img="${escapeHtml(im.id)}" data-img-label="Tệp #${escapeHtml(im.attachment_id)}">Gỡ ảnh khỏi câu trả lời</button>`
+                            : ''
+                        }
+                      </div>
+                    </div>
+                  `
+                    )
+                    .join('')}
+                </div>`
+          }
+        </div>
+      `;
+    } else if (activeTab === 'uas7') {
+      const startDate = appState.viewCache.uas7.startDate || formatDateOffset(-3);
+      if (!uas7WeekApi) {
+        tabBodyHtml = `<div class="card"><div class="empty-state">Không thể tải hoặc chưa có dữ liệu UAS7 cho bệnh nhân này.</div></div>`;
+      } else {
+        const w = buildUas7WeekModel(startDate, uas7WeekApi);
+        tabBodyHtml = `
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">UAS7 của ${escapeHtml(record.patient_name)} (Ngữ cảnh hồ sơ ${escapeHtml(formatRecordCode(record.medical_record_id))})</h2>
+              <span class="badge badge-info">Chỉ đọc</span>
+            </div>
+            <div class="filter-bar" style="margin-bottom:12px;">
+              <div class="field">
+                <label for="rec-uas-start">Ngày đầu tuần</label>
+                <input id="rec-uas-start" type="date" value="${escapeHtml(w.startDate)}" />
+              </div>
+              <button type="button" id="btn-rec-uas-load" class="btn btn-outline btn-sm">Xem tuần</button>
+            </div>
+            <div class="inline-notice ${w.isCompleteWeek ? 'notice-success' : 'notice-warn'}" style="margin-bottom:12px;">
+              <strong>${escapeHtml(w.summaryBanner)}</strong>
+              ${
+                !w.isCompleteWeek
+                  ? `<div class="muted" style="margin-top:4px; color:inherit;">Khoảng ${escapeHtml(w.startDate)} → ${escapeHtml(w.endDate)} thiếu ${w.missingDays} ngày (đánh dấu <strong>Chưa ghi</strong>).</div>`
+                  : ''
+              }
+            </div>
+            <div class="week-grid">
+              ${w.days
+                .map(
+                  (d) => `
+                <div class="day-card ${d.recorded ? '' : 'missing'}">
+                  <strong class="mono">${escapeHtml(d.date)}</strong>
+                  ${
+                    d.recorded
+                      ? `<div>Tổng: <strong>${d.total}</strong></div><div class="muted">Ngứa: ${d.iss} · Sẩn phù: ${d.hss}</div>`
+                      : `<span class="badge badge-warn">Chưa ghi</span>`
+                  }
+                </div>
+              `
+                )
+                .join('')}
+            </div>
+          </div>
+        `;
+      }
+    } else if (activeTab === 'lesions') {
+      tabBodyHtml = `
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Đợt tổn thương gắn với ${escapeHtml(formatRecordCode(record.medical_record_id))} (${lesionEpisodes.length})</h2>
+          </div>
+          ${
+            lesionEpisodes.length === 0
+              ? `<div class="empty-state">Chưa có đợt tổn thương nào gắn với hồ sơ này.</div>`
+              : `<div class="card-list">
+                  ${lesionEpisodes
+                    .map(
+                      (ep) => `
+                    <div class="list-card">
+                      <strong>${escapeHtml(ep.name)}</strong>
+                      <div class="muted">${escapeHtml(ep.description || '—')} · Tạo lúc ${formatTime(ep.created_at)}</div>
+                      ${
+                        (ep.locations || []).length === 0
+                          ? `<div class="muted">Chưa có vị trí cơ thể.</div>`
+                          : ep.locations
+                              .map(
+                                (loc) => `
+                            <div style="margin-top:8px; padding-left:10px; border-left:3px solid var(--color-primary);">
+                              <strong>Vị trí: ${escapeHtml(loc.body_part)}</strong> (${(loc.photos || []).length} ảnh)
+                              <div class="image-grid" style="margin-top:6px;">
+                                ${(loc.photos || [])
+                                  .map(
+                                    (p) => `
+                                  <div class="image-tile">
+                                    <button type="button" class="image-thumb-btn" data-view-img="${escapeHtml(p.attachment_id)}" data-view-cap="${escapeHtml(ep.name + ' → ' + loc.body_part + ' → ' + milestoneLabel(p.milestone))}" aria-label="Xem ảnh tổn thương ${escapeHtml(milestoneLabel(p.milestone))}">
+                                      <img data-auth-img="${escapeHtml(p.attachment_id)}" alt="${escapeHtml(milestoneLabel(p.milestone))}" />
+                                    </button>
+                                    <div class="image-tile-body">
+                                      <strong>${escapeHtml(milestoneLabel(p.milestone))}</strong>
+                                      <span class="muted">${formatTime(p.taken_at)}</span>
+                                    </div>
+                                  </div>
+                                `
+                                  )
+                                  .join('')}
+                              </div>
+                            </div>
+                          `
+                              )
+                              .join('')
+                      }
+                    </div>
+                  `
+                    )
+                    .join('')}
+                </div>`
+          }
+        </div>
+      `;
+    } else if (activeTab === 'orders') {
+      const rxView = prescriptionSubmittedLocal || prescriptionFixture;
+      tabBodyHtml = `
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Toa thuốc</h2>
+            <div class="page-actions">
+              ${
+                perms.canOrder && !rxView
+                  ? `<button type="button" id="btn-open-rx-form" class="btn btn-primary btn-sm">Tạo toa</button>`
+                  : ''
+              }
+            </div>
+          </div>
+          ${
+            rxView
+              ? `
+            <div class="inline-notice notice-info" style="margin-bottom:10px;">
+              <strong>Toa #${escapeHtml(rxView.prescription_id)}</strong> · Người kê: ${escapeHtml(rxView.doctor_name)} · ${formatTime(rxView.created_at)}
+              ${
+                rxView.source === 'fixture_readback'
+                  ? `<br/><span class="badge badge-warn" style="margin-top:4px;">Đọc lại qua fixture cô lập (API chưa có GET toa)</span>`
+                  : ''
+              }
+            </div>
+            <div class="card-list">
+              ${rxView.items
+                .map(
+                  (it, idx) => `
+                <div class="list-card">
+                  <strong>${idx + 1}. ${escapeHtml(it.medicine_name)}</strong>
+                  <div class="muted">Liều: ${escapeHtml(it.dosage || '—')} · Tần suất: ${escapeHtml(it.frequency || '—')} · Thời gian: ${escapeHtml(it.duration || '—')}</div>
+                  ${it.instruction ? `<div class="muted">Hướng dẫn: ${escapeHtml(it.instruction)}</div>` : ''}
+                </div>
+              `
+                )
+                .join('')}
+            </div>
+            ${rxView.note ? `<p style="margin-top:8px;"><strong>Ghi chú:</strong> ${escapeHtml(rxView.note)}</p>` : ''}
+          `
+              : `<div class="empty-state">Chưa có dữ liệu toa thuốc hiển thị cho hồ sơ này. <div class="muted" style="margin-top:4px;">(Lưu ý: API hiện có <code>POST /api/prescriptions</code> để tạo toa, chưa có endpoint <code>GET</code> để tải lại toa từ backend.)</div></div>`
+          }
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Chỉ định &amp; Kết quả xét nghiệm (${labResults.length})</h2>
+            <div class="page-actions">
+              <button type="button" id="btn-orders-reload" class="btn btn-outline btn-sm">Tải lại</button>
+              ${
+                perms.canOrder
+                  ? `<button type="button" id="btn-open-lab-form" class="btn btn-primary btn-sm">Chỉ định xét nghiệm</button>`
+                  : ''
+              }
+            </div>
+          </div>
+          ${
+            labResults.length === 0
+              ? `<div class="empty-state">Chưa có chỉ định xét nghiệm nào.</div>`
+              : `<div class="card-list">
+                  ${labResults
+                    .map((lab) => {
+                      const hasResult = lab.result_value != null && String(lab.result_value).trim() !== '';
+                      return `
+                        <div class="list-card">
+                          <div class="list-card-row">
+                            <strong>${escapeHtml(lab.test_name)}</strong>
+                            <span class="badge ${hasResult ? 'badge-ok' : 'badge-warn'}">${
+                              hasResult ? 'Đã có kết quả' : 'Chờ kết quả'
+                            }</span>
+                          </div>
+                          ${
+                            hasResult
+                              ? `<div class="inline-notice notice-success" style="margin-top:6px;">
+                                  <strong>Giá trị:</strong> ${escapeHtml(lab.result_value)} ${escapeHtml(lab.unit || '')}
+                                  ${lab.reference_range ? `· <strong>Khoảng tham chiếu:</strong> ${escapeHtml(lab.reference_range)}` : ''}
+                                  ${lab.note ? `<div class="muted" style="color:inherit; margin-top:2px;">${escapeHtml(lab.note)}</div>` : ''}
+                                </div>`
+                              : `<div class="muted">Đang chờ đơn vị xét nghiệm trả kết quả (<code>GET /api/lab-results/${escapeHtml(record.medical_record_id)}</code>).</div>`
+                          }
+                        </div>
+                      `;
+                    })
+                    .join('')}
+                </div>`
+          }
+        </div>
+      `;
+    }
+
+    root.innerHTML = `
+      <div class="back-bar">
+        <button type="button" id="btn-record-back" class="btn btn-outline btn-sm">← ${escapeHtml(origin.label)}</button>
+        <div class="page-actions">
+          <button type="button" id="btn-record-reload" class="btn btn-outline btn-sm">Tải lại hồ sơ</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="page-header">
+          <div class="page-header-left">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <h1 class="page-title">Hồ sơ <span class="mono">${escapeHtml(formatRecordCode(record.medical_record_id))}</span></h1>
+              <span class="badge badge-${escapeHtml(record.status)}" id="rec-status-badge">${escapeHtml(statusLabel(record.status))}</span>
+            </div>
+            <p class="page-subtitle">
+              Bệnh nhân: <strong>${escapeHtml(record.patient_name)}</strong> · Phụ trách: <strong id="rec-header-doctor">${
+                record.assigned_doctor_id ? `Bác sĩ #${escapeHtml(record.assigned_doctor_id)}` : 'Chưa phân công'
+              }</strong>
+            </p>
+          </div>
+          <div class="page-actions">
+            ${perms.canAccept ? `<button type="button" id="btn-rec-accept" class="btn btn-primary">Tiếp nhận</button>` : ''}
+            ${perms.canComplete ? `<button type="button" id="btn-rec-complete" class="btn btn-primary">Hoàn tất</button>` : ''}
+            ${perms.canCancel ? `<button type="button" id="btn-rec-cancel" class="btn btn-outline">Hủy hồ sơ</button>` : ''}
+            ${perms.canAdminDelete ? `<button type="button" id="btn-rec-admin-del" class="btn btn-danger-soft btn-sm">Xóa quản trị</button>` : ''}
+          </div>
+        </div>
+      </div>
+
+      ${conflictBanner ? `<div class="inline-notice notice-warn" role="alert">${escapeHtml(conflictBanner)}</div>` : ''}
+
+      <div class="tabs-bar" role="tablist">
+        ${tabs
+          .map(
+            (t) => `
+          <button type="button" role="tab" aria-selected="${t.id === activeTab}" class="tab-btn ${t.id === activeTab ? 'active' : ''}" data-rec-tab="${t.id}">
+            ${escapeHtml(t.label)}
+          </button>
+        `
+          )
+          .join('')}
+      </div>
+
+      <div class="mobile-tab-select">
+        <label for="mob-rec-tab" class="field-label">Mục hồ sơ</label>
+        <select id="mob-rec-tab">
+          ${tabs.map((t) => `<option value="${t.id}" ${t.id === activeTab ? 'selected' : ''}>${escapeHtml(t.label)}</option>`).join('')}
+        </select>
+      </div>
+
+      <div id="record-tab-content" data-active-tab="${escapeHtml(activeTab)}">${tabBodyHtml}</div>
+    `;
+
+    focusHeadingOrMain();
+    hydrateAuthImages(root);
+
+    root.querySelector('#btn-record-back').addEventListener('click', () => goBackToOrigin(origin));
+    root.querySelector('#btn-record-reload').addEventListener('click', async () => {
+      conflictBanner = '';
+      if (await loadRecordCore()) {
+        await loadTabData();
+        await render();
+        showToast(`Đã tải lại ${formatRecordCode(record.medical_record_id)}`, 'success');
+      }
+    });
+
+    const switchTab = async (newTab) => {
+      activeTab = newTab;
+      subMode = null;
+      dirty = false;
+      await loadTabData();
+      await render();
+    };
+    root.querySelectorAll('[data-rec-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.recTab));
+    });
+    root.querySelector('#mob-rec-tab')?.addEventListener('change', (e) => switchTab(e.target.value));
+
+    // Accept (POST /api/medical_records/:id/accept) with 1010 concurrency handling
+    root.querySelector('#btn-rec-accept')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      if (btn.disabled) return;
+      btn.disabled = true;
+      btn.textContent = 'Đang tiếp nhận...';
+      const res = await apiRequest(`/api/medical_records/${encodeURIComponent(record.medical_record_id)}/accept`, {
+        method: 'POST',
+        body: {},
+      });
+      if (!res.ok) {
+        await loadRecordCore();
+        conflictBanner =
+          res.code === 1010
+            ? `Hồ sơ đã được bác sĩ khác tiếp nhận trước đó (Mã 1010). Trạng thái mới: ${statusLabel(record.status)} · Phụ trách: ${
+                record.assigned_doctor_id ? `Bác sĩ #${record.assigned_doctor_id}` : '—'
+              }. Các nút kê toa/chỉ định/hoàn tất đã bị khóa.`
+            : res.message;
+        showToast(conflictBanner, 'error');
+        await render();
+        return;
+      }
+      conflictBanner = '';
+      activeTab = 'overview';
+      showToast('Đã tiếp nhận hồ sơ thành công', 'success');
+      if (await loadRecordCore()) await render();
+    });
+
+    // Complete (PUT /api/medical_records/:id)
+    root.querySelector('#btn-rec-complete')?.addEventListener('click', (e) => {
+      openDialog({
+        title: `Hoàn tất hồ sơ ${formatRecordCode(record.medical_record_id)}`,
+        opener: e.currentTarget,
+        bodyHtml: `
+          <div id="cmp-err" class="inline-notice notice-danger" role="alert" hidden></div>
+          <p class="muted" style="margin:0;">Sau khi hoàn tất, các thao tác kê toa, chỉ định, sửa đáp án và ghi theo dõi mới trên hồ sơ này sẽ bị khóa.</p>
+          <div class="field">
+            <label for="cmp-guidance">Hướng dẫn sau khám <span class="req-mark">*</span></label>
+            <textarea id="cmp-guidance" placeholder="Nhập hướng dẫn theo dõi sau khám..."></textarea>
+          </div>
+        `,
+        footerButtons: [
+          { label: 'Hủy', variant: 'btn-outline' },
+          {
+            label: 'Xác nhận hoàn tất',
+            variant: 'btn-primary',
+            onClick: async (dlg) => {
+              const instructions = dlg.querySelector('#cmp-guidance').value.trim();
+              const err = dlg.querySelector('#cmp-err');
+              err.hidden = true;
+              if (!instructions) {
+                err.textContent = 'Vui lòng nhập hướng dẫn sau khám trước khi hoàn tất.';
+                err.hidden = false;
+                return true;
+              }
+              const res = await apiRequest(`/api/medical_records/${encodeURIComponent(record.medical_record_id)}`, {
+                method: 'PUT',
+                body: { status: 'completed', instructions },
+              });
+              if (!res.ok) {
+                err.textContent = res.message;
+                err.hidden = false;
+                return true;
+              }
+              window.history.replaceState(window.history.state, '', `/records/${encodeURIComponent(record.medical_record_id)}`);
+              showToast('Đã hoàn tất hồ sơ khám', 'success');
+              if (await loadRecordCore()) await render();
+            },
+          },
+        ],
+      });
+    });
+
+    // Cancel (PATCH /api/medical_records/:id/status)
+    root.querySelector('#btn-rec-cancel')?.addEventListener('click', (e) => {
+      openDialog({
+        title: `Hủy hồ sơ ${formatRecordCode(record.medical_record_id)}?`,
+        opener: e.currentTarget,
+        bodyHtml: `
+          <div id="can-err" class="inline-notice notice-danger" role="alert" hidden></div>
+          <div class="field">
+            <label for="can-reason">Lý do hủy <span class="req-mark">*</span></label>
+            <input id="can-reason" type="text" placeholder="Nhập lý do hủy hồ sơ..." />
+          </div>
+        `,
+        footerButtons: [
+          { label: 'Đóng', variant: 'btn-outline' },
+          {
+            label: 'Xác nhận hủy',
+            variant: 'btn-danger',
+            onClick: async (dlg) => {
+              const reason = dlg.querySelector('#can-reason').value.trim();
+              const res = await apiRequest(`/api/medical_records/${encodeURIComponent(record.medical_record_id)}/status`, {
+                method: 'PATCH',
+                body: { status: 'cancelled', reason: reason || undefined },
+              });
+              if (!res.ok) {
+                const err = dlg.querySelector('#can-err');
+                err.textContent = res.message;
+                err.hidden = false;
+                return true;
+              }
+              showToast('Đã hủy hồ sơ khám', 'success');
+              if (await loadRecordCore()) await render();
+            },
+          },
+        ],
+      });
+    });
+
+    // Admin Soft Delete (DELETE /api/medical_records/:id)
+    root.querySelector('#btn-rec-admin-del')?.addEventListener('click', async (e) => {
+      const ok = await confirmDialog({
+        title: `Xóa mềm hồ sơ ${formatRecordCode(record.medical_record_id)}?`,
+        message: `Hồ sơ ${formatRecordCode(record.medical_record_id)} sẽ bị ẩn khỏi hàng đợi và danh sách bệnh nhân (tệp ảnh giữ lại trong thư viện).`,
+        confirmLabel: 'Xóa quản trị',
+        danger: true,
+        opener: e.currentTarget,
+      });
+      if (!ok) return;
+      const res = await apiRequest(`/api/medical_records/${encodeURIComponent(record.medical_record_id)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) {
+        showToast(res.message, 'error');
+        return;
+      }
+      showToast('Đã xóa mềm hồ sơ (quản trị)', 'success');
+      await goBackToOrigin(origin, { skipDirtyCheck: true });
+    });
+
+    // Answers Edit
+    root.querySelector('#btn-start-edit-answers')?.addEventListener('click', () => {
+      subMode = 'edit_answers';
+      dirty = false;
+      render();
+    });
+    root.querySelector('#edit-ans-form')?.addEventListener('input', () => {
+      dirty = true;
+    });
+    root.querySelector('#btn-ea-cancel')?.addEventListener('click', () => {
+      subMode = null;
+      dirty = false;
+      render();
+    });
+    root.querySelector('#edit-ans-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const err = root.querySelector('#ea-err');
+      err.hidden = true;
+      const updatedAnswers = [];
+      root.querySelectorAll('[data-ea-qid]').forEach((el) => {
+        const qid = el.dataset.eaQid;
+        if (el.dataset.eaKind === 'option') {
+          const optText = el.selectedOptions?.[0]?.dataset?.optText || '';
+          updatedAnswers.push({
+            question_id: qid,
+            question_option_id: Number(el.value),
+            answer_text: optText || undefined,
+          });
+        } else {
+          const val = el.value.trim();
+          if (val) updatedAnswers.push({ question_id: qid, answer_text: val });
+        }
+      });
+      const res = await apiRequest(`/api/medical_records/${encodeURIComponent(record.medical_record_id)}/answers`, {
+        method: 'PUT',
+        body: { answers: updatedAnswers },
+      });
+      if (!res.ok) {
+        err.textContent = res.message;
+        err.hidden = false;
+        return;
+      }
+      subMode = null;
+      dirty = false;
+      showToast('Đã lưu chỉnh sửa câu trả lời', 'success');
+      if (await loadRecordCore()) await render();
+    });
+
+    // Image viewer & quick upload/attach + unlink
+    root.querySelectorAll('[data-view-img]').forEach((btn) => {
+      btn.addEventListener('click', () => openAuthImageViewer(btn.dataset.viewImg, btn.dataset.viewCap, btn));
+    });
+
+    root.querySelector('#btn-quick-attach-img')?.addEventListener('click', (e) => {
+      openDialog({
+        title: 'Tải lên & Gắn ảnh vào câu trả lời',
+        opener: e.currentTarget,
+        bodyHtml: `
+          <div id="qa-err" class="inline-notice notice-danger" role="alert" hidden></div>
+          <div class="form-stack">
+            <div class="field">
+              <label for="qa-ans">Câu trả lời đích</label>
+              <select id="qa-ans">
+                ${answers
+                  .map((a) => {
+                    const aid = a.answer_id || a.id;
+                    const meta = questionMeta(a.question_id);
+                    return `<option value="${escapeHtml(aid)}">${escapeHtml(meta.question?.question_text || a.question_id)}</option>`;
+                  })
+                  .join('')}
+              </select>
+            </div>
+            <div class="field">
+              <label for="qa-file">Chọn tệp ảnh (JPEG/PNG/WebP ≤ 10 MiB) <span class="req-mark">*</span></label>
+              <input id="qa-file" type="file" accept="image/png,image/jpeg,image/webp" required />
+            </div>
+          </div>
+        `,
+        footerButtons: [
+          { label: 'Hủy', variant: 'btn-outline' },
+          {
+            label: 'Tải lên & Gắn',
+            variant: 'btn-primary',
+            onClick: async (dlg) => {
+              const err = dlg.querySelector('#qa-err');
+              err.hidden = true;
+              const file = dlg.querySelector('#qa-file').files?.[0];
+              if (!file) {
+                err.textContent = 'Vui lòng chọn một tệp ảnh.';
+                err.hidden = false;
+                return true;
+              }
+              const fd = new FormData();
+              fd.append('file', file, file.name);
+              fd.append('medical_record_id', String(record.medical_record_id));
+              fd.append('media_type', 'image');
+              const upRes = await apiRequest('/api/image-attachments/upload', { method: 'POST', body: fd });
+              if (!upRes.ok) {
+                err.textContent = upRes.message;
+                err.hidden = false;
+                return true;
+              }
+              const attRes = await apiRequest('/api/answer-images', {
+                method: 'POST',
+                body: {
+                  answer_id: Number(dlg.querySelector('#qa-ans').value),
+                  attachment_id: Number(upRes.data.attachment_id),
+                },
+              });
+              if (!attRes.ok) {
+                err.textContent = `Tệp đã tải lên (#${upRes.data.attachment_id}) nhưng gắn lỗi: ${attRes.message}`;
+                err.hidden = false;
+                return true;
+              }
+              showToast('Đã tải lên và gắn ảnh vào câu trả lời', 'success');
+              if (await loadRecordCore()) await render();
+            },
+          },
+        ],
+      });
+    });
+
+    root.querySelectorAll('[data-unlink-img]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const ok = await confirmDialog({
+          title: 'Gỡ ảnh khỏi câu trả lời?',
+          message: `Gỡ "${btn.dataset.imgLabel}" khỏi câu trả lời? Tệp ảnh gốc vẫn được giữ trong thư viện ảnh.`,
+          confirmLabel: 'Gỡ ảnh',
+          danger: true,
+          opener: btn,
+        });
+        if (!ok) return;
+        const res = await apiRequest(`/api/answer-images/${encodeURIComponent(btn.dataset.unlinkImg)}`, {
+          method: 'DELETE',
+        });
+        if (!res.ok) {
+          showToast(res.message, 'error');
+          return;
+        }
+        showToast('Đã gỡ ảnh khỏi câu trả lời', 'success');
+        if (await loadRecordCore()) await render();
+      });
+    });
+
+    root.querySelector('#btn-rec-uas-load')?.addEventListener('click', async () => {
+      const val = root.querySelector('#rec-uas-start').value;
+      if (val) {
+        appState.viewCache.uas7.startDate = val;
+        await loadTabData();
+        await render();
+      }
+    });
+
+    root.querySelector('#btn-open-rx-form')?.addEventListener('click', () => {
+      subMode = 'rx_form';
+      dirty = false;
+      render();
+    });
+    root.querySelector('#btn-open-lab-form')?.addEventListener('click', () => {
+      subMode = 'lab_form';
+      dirty = false;
+      render();
+    });
+    root.querySelector('#btn-orders-reload')?.addEventListener('click', async () => {
+      await loadTabData();
+      await render();
+      showToast('Đã tải lại danh sách toa thuốc và xét nghiệm', 'success');
+    });
+  };
+
+  if (await loadRecordCore()) {
+    await loadTabData();
+    await render();
+  }
+}

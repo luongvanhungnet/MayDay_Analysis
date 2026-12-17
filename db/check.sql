@@ -10,8 +10,8 @@ INSERT INTO taikhoan(ma_tai_khoan,ma_nguoi,ma_vai_tro,ten_dang_nhap,mat_khau_ma_
 INSERT INTO benhnhan(ma_benh_nhan) VALUES(-1);
 INSERT INTO refreshtoken(ma_tai_khoan,token_hash,otp_nonce,thoi_diem_het_han) VALUES(-1,sha256('test'::bytea),decode(repeat('01',16),'hex'),now()+interval '5 minutes');
 INSERT INTO templates(code_template,name,record_type) VALUES('QA','Test','MAN');
-INSERT INTO template_sections(section_id,template_id,title) VALUES(-1,'QA','Test');
-INSERT INTO questions(question_id,section_id,question_text,type_question) VALUES('QA1',-1,'Test','text');
+WITH section AS (INSERT INTO template_sections(template_id,title) VALUES('QA','Test') RETURNING section_id)
+INSERT INTO questions(question_id,section_id,question_text,type_question) SELECT 'QA1',section_id,'Test','text' FROM section;
 INSERT INTO hosobenhan(ma_ho_so,ma_benh_nhan,loai_benh_an,template_id,trang_thai,created_by) OVERRIDING SYSTEM VALUE VALUES(-1,-1,'MAN','QA','pending',-1);
 INSERT INTO benhanmaydayman(ma_ho_so) VALUES(-1);
 INSERT INTO answers(medical_record_id,question_id,answer_text) VALUES(-1,'QA1','First');

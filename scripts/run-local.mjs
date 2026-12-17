@@ -32,7 +32,9 @@ let server
 console.log('Run:',folder)
 db('createdb',name)
 try{
- psql('-c','drop schema public','-f','db/cloud-schema.sql','-f','db/migration.sql','-f','db/migration.sql')
+ const cloudSnapshot=process.env.MAYDAY_CLOUD_SCHEMA
+ const migration=cloudSnapshot?'db/cloud-to-local.sql':'db/migration.sql'
+ psql('-c','drop schema public','-f',cloudSnapshot||'db/cloud-schema.sql','-f',migration,'-f',migration)
  if(existsSync('db/check.sql'))psql('-f','db/check.sql')
  if(schemaOnly)console.log('Schema verified')
  else{

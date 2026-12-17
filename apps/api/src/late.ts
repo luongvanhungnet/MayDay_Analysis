@@ -1,4 +1,4 @@
-import {Context,fail,check,id,required,str,sql,one,tx,testFile} from './core'
+import {Context,fail,check,id,required,str,sql,one,tx,testFile,withIdempotency,assertRecordScope,assertPatientScope,assertAttachmentScope,isRecordIdInStaffScope,isAttachmentInScope} from './core'
 import {mkdir,readFile,writeFile,unlink} from 'node:fs/promises'
 import {existsSync} from 'node:fs'
 import {randomUUID} from 'node:crypto'
@@ -9,8 +9,7 @@ const recordSql='select h.*,a.ma_tai_khoan as owner from hosobenhan h join taikh
 async function record(c:Context,value:any,write=false){
  const r=await one(recordSql,[id(value)])
  check(r,9992)
- if(c.actor.role==='patient')check(r.owner===c.actor.id,1009)
- else check(['doctor','nurse','admin'].includes(c.actor.role),1009)
+ await assertRecordScope(c.actor,r)
  if(write){
  check(c.actor.role!=='admin',1009)
  check(!['completed','cancelled'].includes(r.trang_thai),1010)
@@ -53,7 +52,7 @@ async function orders(c:Context){
  const rx=key==='prescriptions'
  check(Array.isArray(b.items),1003);check(b.items.length>0,1002);check(b.items.length<=(rx?30:20))
  const note=optional(b.note,1000)
- return tx(async()=>{
+ return withIdempotency(c,rx?'POST /prescriptions':'POST /lab-requests',async()=>{
  const ridToLock=id(b.medical_record_id)
  await one('select ma_ho_so from hosobenhan where ma_ho_so=$1 for update',[ridToLock])
  const r=await record(c,ridToLock,true)
@@ -98,9 +97,17 @@ async function scores(c:Context){
  }
  check(m==='GET'&&['week','patient'].includes(k),9992)
  const owner=await one('select ma_nguoi from taikhoan where ma_tai_khoan=$1 and deleted_at is null',[id(v)])
- check(owner,9992);check(a.id===Number(v)||['admin','doctor','nurse'].includes(a.role),1009)
+ check(owner,9992);await assertPatientScope(c.actor,Number(v))
  const start=q.start_date?dateString(q.start_date):null
- const items=(await sql('select '+fields+' from nhatkyuashangngay where ma_benh_nhan=$1 and archived_at is null '+(k==='week'?'and ngay_cham_diem between coalesce($2::date,current_date-6) and coalesce($2::date+6,current_date)':'')+' order by ngay_cham_diem desc',k==='week'?[owner.ma_nguoi,start]:[owner.ma_nguoi])).map(row=>({...row,patient_id:String(v)}))
+ const rawItems=(await sql('select '+fields+' from nhatkyuashangngay where ma_benh_nhan=$1 and archived_at is null '+(k==='week'?'and ngay_cham_diem between coalesce($2::date,current_date-6) and coalesce($2::date+6,current_date)':'')+' order by ngay_cham_diem desc',k==='week'?[owner.ma_nguoi,start]:[owner.ma_nguoi])).map(row=>({...row,patient_id:String(v)}))
+ let items=rawItems
+ if(a.role==='doctor'||a.role==='nurse'){
+  const scoped:any[]=[]
+  for(const row of rawItems){
+   if(await isRecordIdInStaffScope(a,row.medical_record_id,owner.ma_nguoi))scoped.push(row)
+  }
+  items=scoped
+ }
  if(k==='patient')return items
  const total=items.reduce((s,x)=>s+Number(x.daily_score),0)
  return {patient_id:String(v),week_score:String(total),severity_label:total===0?'Không có':total<=15?'Nhẹ':total<=27?'Trung bình':'Nặng',completed_days:String(items.length),items}
@@ -142,11 +149,21 @@ async function attachments(c:Context){
  if(m==='GET'&&k==='user'){
  const uid=id(v);mayRead(c,uid)
  check(await one('select 1 from taikhoan where ma_tai_khoan=$1 and deleted_at is null',[uid]),9992)
- return sql('select '+fileCols+' from tepdinhkem where ma_tai_khoan=$1 order by ma_tep_dinh_kem desc',[uid])
+ await assertPatientScope(c.actor,uid)
+ const rows=await sql('select ma_tep_dinh_kem,ma_tai_khoan,ma_ho_so,'+fileCols+' from tepdinhkem where ma_tai_khoan=$1 order by ma_tep_dinh_kem desc',[uid])
+ const out:any[]=[]
+ for(const row of rows){
+  if(a.role==='doctor'||a.role==='nurse'){
+   if(!await isAttachmentInScope(a,row))continue
+  }
+  const {ma_tep_dinh_kem,ma_tai_khoan,ma_ho_so,...clean}=row
+  out.push(clean)
+ }
+ return out
  }
  check((m==='GET'&&k==='view')||(m==='DELETE'&&!v),9992)
  const file=await one('select * from tepdinhkem where ma_tep_dinh_kem=$1',[id(v||k)])
- check(file,9992);mayRead(c,file.ma_tai_khoan)
+ check(file,9992);await assertAttachmentScope(c.actor,file)
  const key=file.duong_dan_luu_tru
  check(/^[\w.-]+$/.test(key)&&!key.startsWith('.'),9992)
  if(m==='GET'){

@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DrMayDay · Bộ thiết kế giao diện chi tiết (Bước 2)</title>
+  <link rel="stylesheet" href="./tokens.css" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Chuyển đến nội dung chính</a>
+
+  <div id="design-shell" class="design-shell">
+    <!-- Top Global Bar -->
+    <header id="app-header" class="app-header" aria-label="Thanh đầu trang hệ thống thiết kế">
+      <div class="header-left">
+        <button type="button" id="btn-mobile-menu" class="icon-btn mobile-only" aria-label="Mở menu điều hướng" aria-controls="sidebar-nav" aria-expanded="false">
+          ☰ Menu
+        </button>
+        <div class="brand-mark">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <span class="brand-title">DrMayDay · Thiết kế Bước 2</span>
+          <span class="env-pill">Dữ liệu giả · Chờ chủ repo chốt</span>
+        </div>
+      </div>
+      <div class="header-right">
+        <div class="role-lens-bar">
+          <label for="role-lens-select" class="role-lens-label">Vai trò:</label>
+          <select id="role-lens-select" class="role-lens-select" aria-label="Chọn góc nhìn vai trò">
+            <option value="ALL">Tất cả (4 vai trò)</option>
+            <option value="QT">QT Mai · Quản trị</option>
+            <option value="BN">BN An · Bệnh nhân</option>
+            <option value="DD">ĐD Linh · Điều dưỡng</option>
+            <option value="BS">BS Minh / BS Vy · Bác sĩ</option>
+          </select>
+        </div>
+        <button type="button" id="btn-header-matrix" class="btn btn-outline btn-sm desktop-only">Ma trận 100 API</button>
+      </div>
+    </header>
+
+    <div class="shell-body">
+      <!-- Role & Design Group Sidebar / Mobile Drawer -->
+      <aside id="sidebar-nav" class="sidebar-nav" aria-label="Điều hướng bộ thiết kế">
+        <div class="sidebar-head">
+          <strong id="sidebar-drawer-title" style="font-size:14px;">Danh mục thiết kế</strong>
+          <button type="button" id="btn-close-mobile-menu" class="icon-btn mobile-only" aria-label="Đóng menu điều hướng">✕</button>
+        </div>
+
+        <nav aria-label="Tổng quan và tài liệu thiết kế">
+          <div class="sidebar-section-label">Tổng quan &amp; Đặc tả</div>
+          <div class="nav-group" id="nav-overview"></div>
+        </nav>
+
+        <nav aria-label="10 nhóm màn hình theo ma trận">
+          <div class="sidebar-section-label">10 Nhóm ma trận (100 API)</div>
+          <div class="nav-group" id="nav-groups"></div>
+        </nav>
+
+        <div class="sidebar-footer">
+          <div><strong>Nguồn sự thật:</strong> <code>docs/SCREEN_FLOW.md</code>, <code>WORKFLOW_WALKTHROUGH.md</code>, <code>API_SPEC.md</code></div>
+          <div>Mở cục bộ qua URL hoặc tệp <code>index.html</code>. Không dữ liệu thật.</div>
+        </div>
+      </aside>
+      <div id="mobile-nav-backdrop" class="nav-backdrop" hidden></div>
+
+      <!-- Main Workspace -->
+      <main id="main-content" class="main-content" tabindex="-1">
+        <div id="view-root" class="view-stack"></div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Accessible Modal / Sheet Overlay Root -->
+  <div id="overlay-root" class="modal-backdrop" hidden></div>
+
+  <!-- Accessible Live Region & Toast -->
+  <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="./data/matrix-data.js"></script>
+  <script src="./data/screens-data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,365 @@
+import {
+  apiRequest,
+  getSessionId,
+  setSessionId,
+  escapeHtml,
+  showToast,
+} from './api.js';
+import {
+  appState,
+  navigate,
+  registerRenderCallback,
+  initHistoryListener,
+  getDefaultHomeForRole,
+  clearSessionMemory,
+} from './router.js';
+import {
+  renderLoginView,
+  renderSignupView,
+  renderForgotPasswordView,
+  renderProfileView,
+  renderNotificationsView,
+} from './views/auth.js';
+import {
+  renderAdminFacilitiesView,
+  renderAdminUsersView,
+  renderAdminRolesView,
+  renderAdminTemplatesListView,
+  renderAdminTemplateDetailView,
+} from './views/admin.js';
+import {
+  renderPatientRecordsView,
+  renderIntakeFlowView,
+  renderPatientUas7View,
+  renderPatientLesionsView,
+} from './views/patient.js';
+import {
+  renderStaffQueueView,
+  renderPatientSearchView,
+  renderPatientHistoryView,
+} from './views/staff.js';
+import { renderClinicalRecordView } from './views/record.js';
+
+const viewRoot = document.getElementById('view-root');
+const appHeader = document.getElementById('app-header');
+const sidebarNav = document.getElementById('sidebar-nav');
+const mobileBackdrop = document.getElementById('mobile-nav-backdrop');
+const navLinksEl = document.getElementById('nav-links');
+const sidebarUserCard = document.getElementById('sidebar-user-card');
+const headerNotiBadge = document.getElementById('header-noti-badge');
+const headerProfileBtn = document.getElementById('btn-header-profile');
+const mobileMenuBtn = document.getElementById('btn-mobile-menu');
+
+function getRoleNavItems(role) {
+  if (role === 'admin') {
+    return [
+      { path: '/admin/facilities', label: 'Cơ sở y tế' },
+      { path: '/admin/users', label: 'Tài khoản & Phân công' },
+      { path: '/admin/roles', label: 'Vai trò & Quyền' },
+      { path: '/admin/templates', label: 'Mẫu phiếu' },
+      { path: '/staff/queue', label: 'Hàng đợi khám' },
+      { path: '/notifications', label: 'Thông báo' },
+      { path: '/profile', label: 'Hồ sơ cá nhân' },
+    ];
+  }
+  if (role === 'patient') {
+    return [
+      { path: '/patient/records', label: 'Hồ sơ của tôi' },
+      { path: '/patient/tracking/uas7', label: 'Theo dõi · UAS7' },
+      { path: '/patient/tracking/lesions', label: 'Theo dõi · Tổn thương' },
+      { path: '/notifications', label: 'Thông báo' },
+      { path: '/profile', label: 'Hồ sơ cá nhân' },
+    ];
+  }
+  if (role === 'nurse') {
+    return [
+      { path: '/staff/queue', label: 'Hàng đợi khám' },
+      { path: '/notifications', label: 'Thông báo' },
+      { path: '/profile', label: 'Hồ sơ cá nhân' },
+    ];
+  }
+  if (role === 'doctor') {
+    return [
+      { path: '/staff/queue', label: 'Hàng đợi khám' },
+      { path: '/staff/patients', label: 'Tìm bệnh nhân' },
+      { path: '/notifications', label: 'Thông báo' },
+      { path: '/profile', label: 'Hồ sơ cá nhân' },
+    ];
+  }
+  return [];
+}
+
+function closeMobileNav() {
+  sidebarNav.classList.remove('open');
+  mobileBackdrop.hidden = true;
+  mobileMenuBtn?.setAttribute('aria-expanded', 'false');
+}
+
+function openMobileNav() {
+  sidebarNav.classList.add('open');
+  mobileBackdrop.hidden = false;
+  mobileMenuBtn?.setAttribute('aria-expanded', 'true');
+}
+
+function syncHeaderAndSidebar(currentPath) {
+  const user = appState.user;
+  if (!user) {
+    appHeader.hidden = true;
+    sidebarNav.hidden = true;
+    closeMobileNav();
+    return;
+  }
+
+  appHeader.hidden = false;
+  sidebarNav.hidden = false;
+
+  sidebarUserCard.innerHTML = `
+    <div class="sidebar-user-name">${escapeHtml(user.name)}</div>
+    <div class="sidebar-user-meta">${escapeHtml(user.roleLabel)} · ${escapeHtml(user.phoneMasked)}</div>
+  `;
+  headerProfileBtn.textContent = `${user.shortLabel || user.name} (${user.roleLabel})`;
+
+  if (appState.unreadCount > 0) {
+    headerNotiBadge.textContent = String(appState.unreadCount);
+    headerNotiBadge.hidden = false;
+  } else {
+    headerNotiBadge.hidden = true;
+  }
+
+  const items = getRoleNavItems(user.role);
+  navLinksEl.innerHTML = items
+    .map((it) => {
+      const isActive = currentPath === it.path || (it.path !== '/' && currentPath.startsWith(`${it.path}/`));
+      return `
+        <button type="button" class="nav-item ${isActive ? 'active' : ''}" data-nav-path="${escapeHtml(it.path)}">
+          <span>${escapeHtml(it.label)}</span>
+          ${
+            it.path === '/notifications' && appState.unreadCount > 0
+              ? `<span class="badge badge-danger">${appState.unreadCount}</span>`
+              : ''
+          }
+        </button>
+      `;
+    })
+    .join('');
+
+  navLinksEl.querySelectorAll('[data-nav-path]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      closeMobileNav();
+      const target = btn.dataset.navPath;
+      if (target === '/profile') {
+        await navigate('/profile', {
+          origin: { type: 'caller', label: 'Quay lại', path: currentPath },
+        });
+      } else {
+        await navigate(target);
+      }
+    });
+  });
+}
+
+async function refreshCurrentUser() {
+  if (!getSessionId()) {
+    appState.user = null;
+    return false;
+  }
+  const res = await apiRequest('/api/proto/me');
+  if (!res.ok) {
+    setSessionId('');
+    appState.user = null;
+    return false;
+  }
+  appState.user = res.data.user;
+  appState.unreadCount = res.data.unreadCount;
+  appState.today = res.data.today;
+  appState.defaultWeekStart = res.data.defaultWeekStart;
+  return true;
+}
+
+async function renderRoute(pathname) {
+  const path = pathname || '/';
+  const publicRoutes = ['/login', '/signup', '/forgot-password'];
+
+  if (!appState.user && !publicRoutes.includes(path)) {
+    if (path !== '/') {
+      appState.postLoginRedirect = path;
+    }
+    syncHeaderAndSidebar('/login');
+    window.history.replaceState(window.history.state, '', '/login');
+    await renderLoginView(viewRoot, refreshCurrentUser);
+    return;
+  }
+
+  if (appState.user && (path === '/' || publicRoutes.includes(path))) {
+    const home = getDefaultHomeForRole(appState.user.role);
+    window.history.replaceState(window.history.state, '', home);
+    return renderRoute(home);
+  }
+
+  syncHeaderAndSidebar(path);
+
+  // Public routes
+  if (path === '/login') return renderLoginView(viewRoot, refreshCurrentUser);
+  if (path === '/signup') return renderSignupView(viewRoot);
+  if (path === '/forgot-password') return renderForgotPasswordView(viewRoot);
+
+  // Shared authenticated routes
+  if (path === '/profile') {
+    return renderProfileView(viewRoot, () => syncHeaderAndSidebar('/profile'));
+  }
+  if (path === '/notifications') {
+    return renderNotificationsView(viewRoot, () => syncHeaderAndSidebar('/notifications'));
+  }
+
+  // Record detail route: /records/:id
+  const recMatch = path.match(/^\/records\/([^/]+)$/);
+  if (recMatch) {
+    return renderClinicalRecordView(viewRoot, decodeURIComponent(recMatch[1]));
+  }
+
+  // Admin routes
+  if (path === '/admin/facilities') {
+    if (appState.user.role !== 'admin') return renderAccessDenied(path);
+    return renderAdminFacilitiesView(viewRoot);
+  }
+  if (path === '/admin/users') {
+    if (appState.user.role !== 'admin') return renderAccessDenied(path);
+    return renderAdminUsersView(viewRoot);
+  }
+  if (path === '/admin/roles') {
+    if (appState.user.role !== 'admin') return renderAccessDenied(path);
+    return renderAdminRolesView(viewRoot);
+  }
+  if (path === '/admin/templates') {
+    if (appState.user.role !== 'admin') return renderAccessDenied(path);
+    return renderAdminTemplatesListView(viewRoot);
+  }
+  const tplMatch = path.match(/^\/admin\/templates\/([^/]+)$/);
+  if (tplMatch) {
+    if (appState.user.role !== 'admin') return renderAccessDenied(path);
+    return renderAdminTemplateDetailView(viewRoot, decodeURIComponent(tplMatch[1]));
+  }
+
+  // Patient routes
+  if (path === '/patient/records') {
+    if (appState.user.role !== 'patient') return renderAccessDenied(path);
+    return renderPatientRecordsView(viewRoot);
+  }
+  if (path === '/patient/intake' || path.startsWith('/patient/intake/')) {
+    const subStep = path === '/patient/intake' ? 'screening' : path.slice('/patient/intake/'.length);
+    return renderIntakeFlowView(viewRoot, subStep);
+  }
+  if (path === '/patient/tracking/uas7') {
+    if (appState.user.role !== 'patient') return renderAccessDenied(path);
+    return renderPatientUas7View(viewRoot);
+  }
+  if (path === '/patient/tracking/lesions') {
+    if (appState.user.role !== 'patient') return renderAccessDenied(path);
+    return renderPatientLesionsView(viewRoot);
+  }
+
+  // Staff routes
+  if (path === '/staff/queue') {
+    if (appState.user.role === 'patient') return renderAccessDenied(path);
+    return renderStaffQueueView(viewRoot);
+  }
+  if (path === '/staff/patients') {
+    return renderPatientSearchView(viewRoot);
+  }
+  const patHistMatch = path.match(/^\/staff\/patients\/([^/]+)$/);
+  if (patHistMatch) {
+    if (appState.user.role === 'patient') return renderAccessDenied(path);
+    return renderPatientHistoryView(viewRoot, decodeURIComponent(patHistMatch[1]));
+  }
+
+  // Fallback
+  const home = getDefaultHomeForRole(appState.user.role);
+  await navigate(home, { replace: true, skipDirtyCheck: true });
+}
+
+function renderAccessDenied(path) {
+  const home = getDefaultHomeForRole(appState.user?.role);
+  viewRoot.innerHTML = `
+    <div class="card">
+      <h1 class="page-title">Không có quyền truy cập</h1>
+      <div class="inline-notice notice-danger" style="margin:12px 0;">
+        Vai trò <strong>${escapeHtml(appState.user?.roleLabel || '')}</strong> không được phép mở trang <code>${escapeHtml(path)}</code>.
+      </div>
+      <button type="button" id="btn-denied-home" class="btn btn-primary btn-sm">Về trang chính của vai trò</button>
+    </div>
+  `;
+  viewRoot.querySelector('#btn-denied-home').addEventListener('click', () => navigate(home, { replace: true }));
+}
+
+// ---- Global Shell Controls ----
+mobileMenuBtn.addEventListener('click', openMobileNav);
+document.getElementById('btn-close-mobile-menu').addEventListener('click', closeMobileNav);
+mobileBackdrop.addEventListener('click', closeMobileNav);
+
+document.getElementById('btn-header-notifications').addEventListener('click', () => navigate('/notifications'));
+headerProfileBtn.addEventListener('click', () =>
+  navigate('/profile', { origin: { type: 'caller', label: 'Quay lại', path: window.location.pathname } })
+);
+
+document.getElementById('btn-open-new-session').addEventListener('click', () => {
+  window.open('/login', '_blank', 'noopener');
+});
+
+document.getElementById('btn-logout').addEventListener('click', async () => {
+  closeMobileNav();
+  await apiRequest('/api/proto/auth/logout', { method: 'POST', body: {} });
+  setSessionId('');
+  clearSessionMemory();
+  showToast('Đã đăng xuất và dọn phiên trong bộ nhớ', 'success');
+  await navigate('/login', { replace: true, skipDirtyCheck: true });
+});
+
+// ---- Prototype Fixture Control Modal ----
+const protoBackdrop = document.getElementById('proto-modal-backdrop');
+const protoStatus = document.getElementById('proto-status-msg');
+
+document.getElementById('btn-proto-drawer').addEventListener('click', () => {
+  protoStatus.hidden = true;
+  protoBackdrop.hidden = false;
+});
+document.getElementById('btn-close-proto-modal').addEventListener('click', () => {
+  protoBackdrop.hidden = true;
+});
+
+document.getElementById('btn-proto-reset-default').addEventListener('click', async () => {
+  const res = await apiRequest('/api/proto/reset', { method: 'POST', body: { preset: 'default' } });
+  setSessionId('');
+  clearSessionMemory();
+  protoBackdrop.hidden = true;
+  showToast(res.message || 'Đã đặt lại dữ liệu mẫu', 'success');
+  await navigate('/login', { replace: true, skipDirtyCheck: true });
+});
+
+document.getElementById('btn-proto-reset-hs01').addEventListener('click', async () => {
+  const res = await apiRequest('/api/proto/reset', { method: 'POST', body: { preset: 'hs01_in_progress' } });
+  setSessionId('');
+  clearSessionMemory();
+  protoBackdrop.hidden = true;
+  showToast('Đã nạp sẵn kịch bản HS-01 đang khám + 4/7 UAS7 + Chờ kết quả', 'success');
+  await navigate('/login', { replace: true, skipDirtyCheck: true });
+});
+
+document.getElementById('btn-proto-inject-lab').addEventListener('click', async () => {
+  const res = await apiRequest('/api/proto/fixtures/lab-result', {
+    method: 'POST',
+    body: { recordId: 'HS-01' },
+  });
+  protoStatus.textContent = res.message;
+  protoStatus.className = `inline-notice ${res.ok ? 'notice-success' : 'notice-warn'}`;
+  protoStatus.hidden = false;
+  if (res.ok) showToast('Đã nạp fixture kết quả xét nghiệm cho HS-01', 'success');
+});
+
+// ---- Bootstrap ----
+registerRenderCallback(renderRoute);
+initHistoryListener();
+
+(async function bootstrap() {
+  await refreshCurrentUser();
+  await renderRoute(window.location.pathname || '/');
+})();

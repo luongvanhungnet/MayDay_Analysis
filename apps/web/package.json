@@ -1,0 +1,14 @@
+{
+  "name": "@mayday/web",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node server.mjs",
+    "start": "node server.mjs",
+    "build": "node build.mjs",
+    "typecheck": "node typecheck.mjs",
+    "verify": "node verify.mjs",
+    "test:local": "node test-local.mjs"
+  }
+}

@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DrMayDay · Prototype tương tác (Bước 1)</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Chuyển đến nội dung chính</a>
+
+  <div id="app-shell" class="app-shell">
+    <!-- Top Mobile / Global Header -->
+    <header id="app-header" class="app-header" hidden>
+      <div class="header-left">
+        <button type="button" id="btn-mobile-menu" class="icon-btn mobile-only" aria-label="Mở menu điều hướng" aria-expanded="false">
+          ☰ Menu
+        </button>
+        <div class="brand-compact">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <strong class="brand-title">DrMayDay</strong>
+          <span class="proto-pill">Prototype · Fixture</span>
+        </div>
+      </div>
+      <div class="header-right">
+        <button type="button" id="btn-header-notifications" class="btn btn-ghost btn-sm" aria-label="Thông báo">
+          Thông báo <span id="header-noti-badge" class="badge badge-danger" hidden>0</span>
+        </button>
+        <button type="button" id="btn-header-profile" class="btn btn-ghost btn-sm desktop-only"></button>
+        <button type="button" id="btn-proto-drawer" class="btn btn-outline btn-sm" aria-label="Công cụ dữ liệu mẫu">
+          Fixture
+        </button>
+      </div>
+    </header>
+
+    <div class="shell-body">
+      <!-- Desktop Sidebar + Mobile Drawer -->
+      <aside id="sidebar-nav" class="sidebar-nav" aria-label="Điều hướng theo vai trò" hidden>
+        <div class="sidebar-top">
+          <div class="sidebar-brand">
+            <span class="brand-dot" aria-hidden="true"></span>
+            <div>
+              <div class="sidebar-brand-name">DrMayDay</div>
+              <div class="sidebar-brand-sub">Prototype Bước 1 · Dữ liệu giả</div>
+            </div>
+          </div>
+          <button type="button" id="btn-close-mobile-menu" class="icon-btn mobile-only" aria-label="Đóng menu">✕</button>
+        </div>
+
+        <div id="sidebar-user-card" class="sidebar-user-card"></div>
+        <nav id="nav-links" class="nav-links"></nav>
+
+        <div class="sidebar-footer">
+          <button type="button" id="btn-open-new-session" class="btn btn-outline btn-block btn-sm">
+            Mở phiên mới (tab riêng)
+          </button>
+          <button type="button" id="btn-logout" class="btn btn-danger-ghost btn-block btn-sm">
+            Đăng xuất
+          </button>
+        </div>
+      </aside>
+      <div id="mobile-nav-backdrop" class="backdrop" hidden></div>
+
+      <!-- Main Workspace -->
+      <main id="main-content" class="main-content" tabindex="-1">
+        <div id="view-root" class="view-root"></div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Prototype Fixture Control Drawer (separated from clinical role UI) -->
+  <div id="proto-modal-backdrop" class="modal-backdrop" hidden>
+    <div id="proto-modal" class="modal-card" role="dialog" aria-modal="true" aria-labelledby="proto-modal-title">
+      <div class="modal-header">
+        <h2 id="proto-modal-title">Bảng điều khiển Prototype &amp; Fixture</h2>
+        <button type="button" id="btn-close-proto-modal" class="icon-btn" aria-label="Đóng bảng điều khiển">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted">
+          Tất cả tài khoản, hồ sơ, toa thuốc, chỉ định và hướng dẫn trong prototype đều là <strong>dữ liệu giả lập (fixture)</strong>, không phải khuyến nghị y khoa thật.
+        </p>
+        <div class="proto-actions-grid">
+          <button type="button" id="btn-proto-reset-default" class="btn btn-outline">
+            Đặt lại dữ liệu mẫu (Chạy HS-01 từ đầu)
+          </button>
+          <button type="button" id="btn-proto-reset-hs01" class="btn btn-outline">
+            Nạp sẵn HS-01 (Đang khám · 4/7 UAS7 · Chờ XN)
+          </button>
+          <button type="button" id="btn-proto-inject-lab" class="btn btn-primary">
+            Nạp fixture kết quả XN cho HS-01
+          </button>
+          <a href="/login" target="_blank" rel="noopener" class="btn btn-ghost">
+            Mở tab mới (Phiên độc lập)
+          </a>
+        </div>
+        <div id="proto-status-msg" class="inline-notice" hidden></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Accessible Dialog / Confirm / Image Viewer Root -->
+  <div id="dialog-root" class="modal-backdrop" hidden></div>
+
+  <!-- Accessible Live Region & Toast -->
+  <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

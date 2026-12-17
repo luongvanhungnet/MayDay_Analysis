@@ -1,0 +1,885 @@
+{
+  "generatedAt": "2026-12-17T04:12:19.106Z",
+  "databaseName": "mayday_test_web_66989af320359c1a",
+  "scopeConfig": {
+    "MAYDAY_CLINIC_BRANCH_ID": 1
+  },
+  "viewports": [
+    "1440x900",
+    "390x844"
+  ],
+  "counts": {
+    "UI_E2E_REAL": 54,
+    "API_CONTRACT_REAL": 44,
+    "FIXTURE_ISOLATED": 2
+  },
+  "operational": {
+    "GET /api/health": {
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 ok=true"
+      ]
+    },
+    "GET /api/testing/identity": {
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 db=mayday_test_web_66989af320359c1a"
+      ]
+    }
+  },
+  "bugFixesVerified": {
+    "bug1_authRefreshRace": "Verified in apps/web/verify.mjs (logout-during-refresh + staggered 9998 JSON & Image)",
+    "bug2_lostResponseIdempotency": "Verified on real NestJS+PG for POST /api/medical_records (1 row) + GET /answers retry + POST /api/lab-requests (1 row)",
+    "bug3_realStaffBranchScope": "Verified real 1009 for Branch 2 Nurse across record/summary/answers/image/lab/UAS7/lesion/notification; Branch 1 Nurse 1000",
+    "bug3b_multiBranchSamePatientAggregates": "Verified same patient with Record A (Branch 1) & Record B (Branch 2): ĐD1 sees only A (UAS7 score 3, 1 day, File A only), ĐD2 sees only B (UAS7 score 6, 1 day, File B only), unlinked File U conservatively hidden from staff, BN self & Admin see combined total (score 9, 2 days, 3 files)",
+    "bug4_proxyAndFixtureHardening": "Verified in apps/web/verify.mjs + admin key enforced on /sync-patients in test-local.mjs",
+    "bug5_deepLinkAndRamSession": "Verified deep-link->login for BN2 (UI 1009) + ĐD (opens HS-01), in-app Reload keeps session, full tab reload clears RAM vault"
+  },
+  "endpoints": [
+    {
+      "stt": 1,
+      "endpoint": "POST /api/auth/signup",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop BN signup 1000",
+        "mobile BN signup 1000"
+      ]
+    },
+    {
+      "stt": 2,
+      "endpoint": "POST /api/auth/login",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop multi-role login 1000",
+        "mobile multi-role login 1000"
+      ]
+    },
+    {
+      "stt": 3,
+      "endpoint": "POST /api/auth/refresh-token",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop single-flight real rotation",
+        "mobile single-flight real rotation"
+      ]
+    },
+    {
+      "stt": 4,
+      "endpoint": "POST /api/auth/logout",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 session revoked"
+      ]
+    },
+    {
+      "stt": 5,
+      "endpoint": "POST /api/auth/forgot-password",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop OTP issued",
+        "mobile OTP issued"
+      ]
+    },
+    {
+      "stt": 6,
+      "endpoint": "POST /api/auth/change-password",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 password changed & old session revoked"
+      ]
+    },
+    {
+      "stt": 7,
+      "endpoint": "POST /api/auth/create-staff",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop created ĐD/BS1/BS2",
+        "mobile created ĐD/BS1/BS2"
+      ]
+    },
+    {
+      "stt": 8,
+      "endpoint": "GET /api/profile",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop hydrated after login",
+        "mobile hydrated after login"
+      ]
+    },
+    {
+      "stt": 9,
+      "endpoint": "PUT /api/profile",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop BN profile update 1000",
+        "mobile BN profile update 1000"
+      ]
+    },
+    {
+      "stt": 10,
+      "endpoint": "POST /api/auth/reset-password",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop wrong=9993 valid=1000",
+        "mobile wrong=9993 valid=1000"
+      ]
+    },
+    {
+      "stt": 11,
+      "endpoint": "GET /api/admin/users",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop user list",
+        "mobile user list"
+      ]
+    },
+    {
+      "stt": 12,
+      "endpoint": "GET /api/admin/users/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 detail"
+      ]
+    },
+    {
+      "stt": 13,
+      "endpoint": "POST /api/admin/users",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 created"
+      ]
+    },
+    {
+      "stt": 14,
+      "endpoint": "PUT /api/admin/users/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 updated"
+      ]
+    },
+    {
+      "stt": 15,
+      "endpoint": "DELETE /api/admin/users/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 soft-deleted"
+      ]
+    },
+    {
+      "stt": 16,
+      "endpoint": "PUT /api/admin/users/:id/assign",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 reassigned"
+      ]
+    },
+    {
+      "stt": 17,
+      "endpoint": "POST /api/roles",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 created"
+      ]
+    },
+    {
+      "stt": 18,
+      "endpoint": "GET /api/roles",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop role options",
+        "mobile role options"
+      ]
+    },
+    {
+      "stt": 19,
+      "endpoint": "POST /api/permissions",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 created"
+      ]
+    },
+    {
+      "stt": 20,
+      "endpoint": "GET /api/permissions",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 list"
+      ]
+    },
+    {
+      "stt": 21,
+      "endpoint": "PUT /api/permissions/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 updated"
+      ]
+    },
+    {
+      "stt": 22,
+      "endpoint": "DELETE /api/permissions/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 deleted"
+      ]
+    },
+    {
+      "stt": 23,
+      "endpoint": "POST /api/role_permissions",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 assigned"
+      ]
+    },
+    {
+      "stt": 24,
+      "endpoint": "GET /api/role_permissions/role/:role_id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 list"
+      ]
+    },
+    {
+      "stt": 25,
+      "endpoint": "DELETE /api/role_permissions/role/:role_id/permission/:permission_id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 revoked"
+      ]
+    },
+    {
+      "stt": 26,
+      "endpoint": "POST /api/branches",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop Branch 1 created"
+      ]
+    },
+    {
+      "stt": 27,
+      "endpoint": "GET /api/branches",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop branch list"
+      ]
+    },
+    {
+      "stt": 28,
+      "endpoint": "GET /api/branches/:id",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop branch detail"
+      ]
+    },
+    {
+      "stt": 29,
+      "endpoint": "PUT /api/branches/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 updated"
+      ]
+    },
+    {
+      "stt": 30,
+      "endpoint": "DELETE /api/branches/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 deleted (+ dep=1009)"
+      ]
+    },
+    {
+      "stt": 31,
+      "endpoint": "POST /api/departments",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop Dept 1 created"
+      ]
+    },
+    {
+      "stt": 32,
+      "endpoint": "GET /api/departments",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop dept list"
+      ]
+    },
+    {
+      "stt": 33,
+      "endpoint": "GET /api/departments/:id",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop dept detail"
+      ]
+    },
+    {
+      "stt": 34,
+      "endpoint": "PUT /api/departments/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 updated"
+      ]
+    },
+    {
+      "stt": 35,
+      "endpoint": "DELETE /api/departments/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 deleted"
+      ]
+    },
+    {
+      "stt": 36,
+      "endpoint": "POST /api/rooms",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop Room 1 created"
+      ]
+    },
+    {
+      "stt": 37,
+      "endpoint": "GET /api/rooms",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop room list"
+      ]
+    },
+    {
+      "stt": 38,
+      "endpoint": "GET /api/rooms/:id",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop room detail"
+      ]
+    },
+    {
+      "stt": 39,
+      "endpoint": "PUT /api/rooms/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 updated"
+      ]
+    },
+    {
+      "stt": 40,
+      "endpoint": "DELETE /api/rooms/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 deleted"
+      ]
+    },
+    {
+      "stt": 41,
+      "endpoint": "GET /api/doctor/patients",
+      "kind": "FIXTURE_ISOLATED",
+      "details": [
+        "Isolated /api/web-fixtures/doctor/patients search"
+      ]
+    },
+    {
+      "stt": 42,
+      "endpoint": "POST /api/doctor/patients",
+      "kind": "FIXTURE_ISOLATED",
+      "details": [
+        "Isolated /api/web-fixtures/doctor/patients duplicate=9996"
+      ]
+    },
+    {
+      "stt": 43,
+      "endpoint": "GET /api/medical_records/classify-questions",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop screening loaded",
+        "mobile screening loaded"
+      ]
+    },
+    {
+      "stt": 44,
+      "endpoint": "POST /api/medical_records/classify",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop classified -> MAU_DA_LIEU_1",
+        "mobile classified -> MAU_DA_LIEU_2"
+      ]
+    },
+    {
+      "stt": 45,
+      "endpoint": "POST /api/medical_records",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop record created (+ idempotency)",
+        "mobile record created (+ idempotency)"
+      ]
+    },
+    {
+      "stt": 46,
+      "endpoint": "GET /api/medical_records/all",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop staff queue",
+        "mobile staff queue"
+      ]
+    },
+    {
+      "stt": 47,
+      "endpoint": "GET /api/medical_records/:id",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop opened HS-1",
+        "mobile opened HS-2"
+      ]
+    },
+    {
+      "stt": 48,
+      "endpoint": "GET /api/medical_records/:id/summary",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop summary loaded",
+        "mobile summary loaded"
+      ]
+    },
+    {
+      "stt": 49,
+      "endpoint": "GET /api/medical_records/patients/:id",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop patient records list",
+        "mobile patient records list"
+      ]
+    },
+    {
+      "stt": 50,
+      "endpoint": "POST /api/medical_records/:id/accept",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop BS1=1000 BS2=1010",
+        "mobile BS1=1000 BS2=1010"
+      ]
+    },
+    {
+      "stt": 51,
+      "endpoint": "PUT /api/medical_records/:id",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop BS completed HS-1",
+        "mobile BS completed HS-2"
+      ]
+    },
+    {
+      "stt": 52,
+      "endpoint": "GET /api/medical_records/:id/answers",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop answers loaded",
+        "mobile answers loaded"
+      ]
+    },
+    {
+      "stt": 53,
+      "endpoint": "PUT /api/medical_records/:id/answers",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 upserted"
+      ]
+    },
+    {
+      "stt": 54,
+      "endpoint": "DELETE /api/medical_records/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 admin soft-deleted"
+      ]
+    },
+    {
+      "stt": 55,
+      "endpoint": "PATCH /api/medical_records/:id/status",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 cancelled"
+      ]
+    },
+    {
+      "stt": 56,
+      "endpoint": "GET /api/uas7-scores/eligibility",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop eligible=true",
+        "mobile eligible=true"
+      ]
+    },
+    {
+      "stt": 57,
+      "endpoint": "POST /api/uas7-scores",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop logged today + duplicate 1010",
+        "mobile logged today + duplicate 1010"
+      ]
+    },
+    {
+      "stt": 58,
+      "endpoint": "GET /api/uas7-scores/patient/:patient_id",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop history loaded",
+        "mobile history loaded"
+      ]
+    },
+    {
+      "stt": 59,
+      "endpoint": "GET /api/uas7-scores/week/:patient_id",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop week loaded",
+        "mobile week loaded"
+      ]
+    },
+    {
+      "stt": 60,
+      "endpoint": "POST /api/prescriptions",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop created Rx",
+        "mobile created Rx"
+      ]
+    },
+    {
+      "stt": 61,
+      "endpoint": "POST /api/lab-requests",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop created lab request (+ idempotency)",
+        "mobile created lab request (+ idempotency)"
+      ]
+    },
+    {
+      "stt": 62,
+      "endpoint": "GET /api/lab-results/:record_id",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop Chờ kết quả -> 12.4",
+        "mobile Chờ kết quả -> 12.4"
+      ]
+    },
+    {
+      "stt": 63,
+      "endpoint": "POST /api/image-attachments/upload",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 uploaded PNG"
+      ]
+    },
+    {
+      "stt": 64,
+      "endpoint": "GET /api/image-attachments/user/:user_id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 listed"
+      ]
+    },
+    {
+      "stt": 65,
+      "endpoint": "DELETE /api/image-attachments/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 deleted unlinked file"
+      ]
+    },
+    {
+      "stt": 66,
+      "endpoint": "POST /api/answer-images",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop partial failure + retry 1000",
+        "mobile partial failure + retry 1000"
+      ]
+    },
+    {
+      "stt": 67,
+      "endpoint": "GET /api/answer-images/:answer_id",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop reconciled links",
+        "mobile reconciled links"
+      ]
+    },
+    {
+      "stt": 68,
+      "endpoint": "DELETE /api/answer-images/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 unlinked"
+      ]
+    },
+    {
+      "stt": 69,
+      "endpoint": "POST /api/image-attachments/upload-multiple",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop 2 real PNGs uploaded",
+        "mobile 2 real PNGs uploaded"
+      ]
+    },
+    {
+      "stt": 70,
+      "endpoint": "GET /api/image-attachments/view/:id",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop ĐD viewed real auth PNG",
+        "mobile ĐD viewed real auth PNG"
+      ]
+    },
+    {
+      "stt": 71,
+      "endpoint": "POST /api/answer-images/bulk",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 bulk attached"
+      ]
+    },
+    {
+      "stt": 72,
+      "endpoint": "POST /api/lesion-episodes",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop created episode",
+        "mobile created episode"
+      ]
+    },
+    {
+      "stt": 73,
+      "endpoint": "GET /api/lesion-episodes/my",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop BN episodes",
+        "mobile BN episodes"
+      ]
+    },
+    {
+      "stt": 74,
+      "endpoint": "GET /api/lesion-episodes/:id",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop episode detail",
+        "mobile episode detail"
+      ]
+    },
+    {
+      "stt": 75,
+      "endpoint": "PATCH /api/lesion-episodes/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 patched"
+      ]
+    },
+    {
+      "stt": 76,
+      "endpoint": "DELETE /api/lesion-episodes/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 deleted"
+      ]
+    },
+    {
+      "stt": 77,
+      "endpoint": "POST /api/lesion-locations",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop created location",
+        "mobile created location"
+      ]
+    },
+    {
+      "stt": 78,
+      "endpoint": "GET /api/lesion-locations/episode/:episode_id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 listed"
+      ]
+    },
+    {
+      "stt": 79,
+      "endpoint": "PATCH /api/lesion-locations/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 patched"
+      ]
+    },
+    {
+      "stt": 80,
+      "endpoint": "DELETE /api/lesion-locations/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 deleted"
+      ]
+    },
+    {
+      "stt": 81,
+      "endpoint": "POST /api/lesion-photos",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop linked lesion photo",
+        "mobile linked lesion photo"
+      ]
+    },
+    {
+      "stt": 82,
+      "endpoint": "GET /api/lesion-photos/location/:location_id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 listed"
+      ]
+    },
+    {
+      "stt": 83,
+      "endpoint": "PATCH /api/lesion-photos/:id/milestone",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 patched milestone=peak"
+      ]
+    },
+    {
+      "stt": 84,
+      "endpoint": "DELETE /api/lesion-photos/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 deleted"
+      ]
+    },
+    {
+      "stt": 85,
+      "endpoint": "GET /api/lesion-episodes/record/:record_id",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop BS viewed episodes",
+        "mobile BS viewed episodes"
+      ]
+    },
+    {
+      "stt": 86,
+      "endpoint": "POST /api/notifications/register_token",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 registered web token"
+      ]
+    },
+    {
+      "stt": 87,
+      "endpoint": "GET /api/notifications",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop inbox loaded",
+        "mobile inbox loaded"
+      ]
+    },
+    {
+      "stt": 88,
+      "endpoint": "PUT /api/notifications/:id",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop marked read",
+        "mobile marked read"
+      ]
+    },
+    {
+      "stt": 89,
+      "endpoint": "DELETE /api/notifications/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 deleted"
+      ]
+    },
+    {
+      "stt": 90,
+      "endpoint": "POST /api/templates",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop created MAU_DA_LIEU_1",
+        "mobile created MAU_DA_LIEU_2"
+      ]
+    },
+    {
+      "stt": 91,
+      "endpoint": "GET /api/templates/all",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop template list",
+        "mobile template list"
+      ]
+    },
+    {
+      "stt": 92,
+      "endpoint": "GET /api/templates/:code_template",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop loaded MAU_DA_LIEU_1",
+        "mobile loaded MAU_DA_LIEU_2"
+      ]
+    },
+    {
+      "stt": 93,
+      "endpoint": "PUT /api/templates/:code_template",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 updated"
+      ]
+    },
+    {
+      "stt": 94,
+      "endpoint": "DELETE /api/templates/:code_template",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop used template blocked 1010",
+        "mobile used template blocked 1010"
+      ]
+    },
+    {
+      "stt": 95,
+      "endpoint": "POST /api/templates/:code_template/sections",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop added sections",
+        "mobile added sections"
+      ]
+    },
+    {
+      "stt": 96,
+      "endpoint": "PUT /api/templates/sections/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 updated"
+      ]
+    },
+    {
+      "stt": 97,
+      "endpoint": "DELETE /api/templates/sections/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 deleted"
+      ]
+    },
+    {
+      "stt": 98,
+      "endpoint": "POST /api/templates/sections/:section_id/questions",
+      "kind": "UI_E2E_REAL",
+      "details": [
+        "desktop added questions",
+        "mobile added questions"
+      ]
+    },
+    {
+      "stt": 99,
+      "endpoint": "PUT /api/templates/questions/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 updated"
+      ]
+    },
+    {
+      "stt": 100,
+      "endpoint": "DELETE /api/templates/questions/:id",
+      "kind": "API_CONTRACT_REAL",
+      "details": [
+        "1000 deleted"
+      ]
+    }
+  ]
+}

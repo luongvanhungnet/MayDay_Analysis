@@ -32,7 +32,8 @@ class ApiController {
  if(req.headers['content-length']&&Number(req.headers['content-length'])>0&&!req.is('application/json')&&!req.is('multipart/form-data'))fail(1003);
  if(method==='POST'&&['/image-attachments/upload','/image-attachments/upload-multiple'].includes(path)&&Number(req.headers['content-length'])>0&&!req.is('multipart/form-data'))fail(1003);
  const actor=method==='POST'&&['/auth/signup','/auth/login','/auth/forgot-password','/auth/reset-password','/auth/refresh-token'].includes(path)||['/testing/identity','/v1/testing/identity','/health'].includes(path)?undefined:await authenticate(req.headers.authorization);
- const ctx:Context={method,path,parts,actor:actor!,body:req.body??{},query:req.query,files:(req.files??[]) as Express.Multer.File[],res,extra:{}};
+ const idempotencyKey=req.get('idempotency-key')?.trim()||undefined;
+ const ctx:Context={method,path,parts,actor:actor!,body:req.body??{},query:req.query,files:(req.files??[]) as Express.Multer.File[],res,extra:{},idempotencyKey};
  let data:any;
  if(path==='/health')data=await one('select true as ok');
  else if(path.endsWith('/testing/identity')){

@@ -1,0 +1,590 @@
+// Real NestJS API client, strictly in-memory token vault (zero persistent storage),
+// single-flight shared token refresh, business-code mapping (HTTP 200 JSON code),
+// authenticated image blob loader with revocation, and WCAG accessible dialogs.
+
+const tokenVault = {
+  accessToken: '',
+  refreshToken: '',
+  expiresAt: 0,
+};
+
+const activeBlobUrls = new Set();
+let sessionEpoch = 0;
+let expiredNotifiedEpoch = -1;
+let inFlightRefresh = null; // { epoch, promise }
+let sessionExpiredHandler = null;
+
+export const API_ERROR_MESSAGES = {
+  1000: 'Thành công',
+  1002: 'Thiếu thông tin bắt buộc. Vui lòng kiểm tra các trường được đánh dấu.',
+  1003: 'Định dạng hoặc kiểu dữ liệu chưa đúng.',
+  1004: 'Giá trị nhập không hợp lệ.',
+  1006: 'Tệp vượt quá giới hạn dung lượng cho phép (tối đa 10 MiB).',
+  1007: 'Tải tệp lên thất bại. Vui lòng thử lại.',
+  1008: 'Vượt quá số lượng tệp hoặc ảnh tối đa cho phép (tối đa 10).',
+  1009: 'Bạn không có quyền thực hiện thao tác này hoặc tài nguyên ngoài phạm vi cho phép.',
+  1010: 'Thao tác đã được thực hiện trước đó hoặc trạng thái đối tượng đã thay đổi.',
+  9992: 'Đối tượng không tồn tại hoặc không còn khả dụng.',
+  9993: 'Mã OTP không đúng, đã hết hạn hoặc đã được sử dụng.',
+  9994: 'Chưa có dữ liệu hoặc hồ sơ chưa đủ điều kiện trạng thái.',
+  9995: 'Thông tin xác thực chưa đúng hoặc tài khoản chưa hợp lệ.',
+  9996: 'Dữ liệu đã tồn tại (trùng số điện thoại, tên hoặc mã).',
+  9998: 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn.',
+  9999: 'Không thể xử lý yêu cầu lúc này. Vui lòng thử lại hoặc đối chiếu kết quả.',
+};
+
+export const ROLE_ID_TO_KEY = {
+  1: 'admin',
+  2: 'doctor',
+  3: 'nurse',
+  4: 'technician',
+  8: 'patient',
+};
+
+export const ROLE_KEY_TO_LABEL = {
+  admin: 'Quản trị',
+  doctor: 'Bác sĩ',
+  nurse: 'Điều dưỡng',
+  technician: 'Kỹ thuật viên',
+  patient: 'Bệnh nhân',
+};
+
+export const STATUS_LABELS = {
+  draft: 'Bản nháp',
+  pending: 'Chờ tiếp nhận',
+  in_progress: 'Đang khám',
+  completed: 'Đã hoàn tất',
+  cancelled: 'Đã hủy',
+};
+
+export const GENDER_LABELS = {
+  male: 'Nam',
+  female: 'Nữ',
+  other: 'Khác',
+};
+
+export const MILESTONE_LABELS = {
+  start: 'Khởi phát (ban đầu)',
+  peak: 'Đỉnh điểm',
+  fading: 'Đang mờ dần',
+  recovery: 'Hồi phục',
+  resolved: 'Đã hết tổn thương',
+  end: 'Kết thúc đợt',
+};
+
+export function roleKeyFromId(roleId) {
+  return ROLE_ID_TO_KEY[Number(roleId)] || 'patient';
+}
+
+export function roleLabelFromKey(roleKey) {
+  return ROLE_KEY_TO_LABEL[roleKey] || String(roleKey || 'Người dùng');
+}
+
+export function statusLabel(status) {
+  return STATUS_LABELS[status] || String(status || '—');
+}
+
+export function genderLabel(gender) {
+  return GENDER_LABELS[gender] || 'Chưa cập nhật';
+}
+
+export function milestoneLabel(code) {
+  return MILESTONE_LABELS[code] || String(code || '—');
+}
+
+export function maskPhone(phone = '') {
+  const digits = String(phone).replace(/\D/g, '');
+  if (digits.length <= 4) return '••••';
+  return `••••${digits.slice(-4)}`;
+}
+
+export function formatRecordCode(id) {
+  if (id == null || id === '') return '—';
+  return `HS-${String(id).padStart(2, '0')}`;
+}
+
+export function registerSessionExpiredHandler(fn) {
+  sessionExpiredHandler = fn;
+}
+
+export function setAuthTokens({ token, refresh_token, expired } = {}) {
+  sessionEpoch += 1;
+  inFlightRefresh = null;
+  tokenVault.accessToken = typeof token === 'string' ? token : '';
+  tokenVault.refreshToken = typeof refresh_token === 'string' ? refresh_token : '';
+  const ttlSec = Number(expired) || 3600;
+  tokenVault.expiresAt = tokenVault.accessToken ? Date.now() + ttlSec * 1000 : 0;
+}
+
+function rotateTokensForEpoch(expectedEpoch, { token, refresh_token, expired } = {}) {
+  if (expectedEpoch !== sessionEpoch) return false;
+  if (typeof token !== 'string' || !token || typeof refresh_token !== 'string' || !refresh_token) return false;
+  tokenVault.accessToken = token;
+  tokenVault.refreshToken = refresh_token;
+  const ttlSec = Number(expired) || 3600;
+  tokenVault.expiresAt = Date.now() + ttlSec * 1000;
+  return true;
+}
+
+export function hasActiveTokens() {
+  return Boolean(tokenVault.accessToken);
+}
+
+export function getSessionEpoch() {
+  return sessionEpoch;
+}
+
+export function revokeAllBlobUrls() {
+  for (const url of activeBlobUrls) {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // ignore
+    }
+  }
+  activeBlobUrls.clear();
+}
+
+export function trackBlobUrl(url) {
+  if (url) activeBlobUrls.add(url);
+  return url;
+}
+
+export function releaseBlobUrl(url) {
+  if (!url) return;
+  activeBlobUrls.delete(url);
+  try {
+    URL.revokeObjectURL(url);
+  } catch {
+    // ignore
+  }
+}
+
+export function clearAuthTokens() {
+  sessionEpoch += 1;
+  tokenVault.accessToken = '';
+  tokenVault.refreshToken = '';
+  tokenVault.expiresAt = 0;
+  inFlightRefresh = null;
+  revokeAllBlobUrls();
+}
+
+function notifySessionExpiredOnce(failedEpoch) {
+  if (failedEpoch !== sessionEpoch) return;
+  if (expiredNotifiedEpoch === failedEpoch) return;
+  expiredNotifiedEpoch = failedEpoch;
+  clearAuthTokens();
+  if (sessionExpiredHandler) sessionExpiredHandler();
+}
+
+export function formatApiError(code, fallbackMessage = '') {
+  const num = Number(code);
+  const mapped = API_ERROR_MESSAGES[num];
+  if (mapped) return `${mapped} (Mã ${num})`;
+  return fallbackMessage || `Yêu cầu không thành công (Mã ${code})`;
+}
+
+// Single-flight shared refresh scoped strictly by sessionEpoch and failedAccessToken.
+// - Never resurrects a session cleared/logged out while refresh was in flight.
+// - If another request already rotated accessToken (currentToken !== failedAccessToken),
+//   returns true immediately so caller retries once without triggering a second refresh.
+export async function refreshSessionShared(expectedEpoch = sessionEpoch, failedAccessToken = '') {
+  if (expectedEpoch !== sessionEpoch) return false;
+  if (!tokenVault.refreshToken) return false;
+  if (failedAccessToken && tokenVault.accessToken && tokenVault.accessToken !== failedAccessToken) {
+    return true;
+  }
+  if (inFlightRefresh && inFlightRefresh.epoch === expectedEpoch) {
+    return inFlightRefresh.promise;
+  }
+
+  const myEpoch = expectedEpoch;
+  const currentRefresh = tokenVault.refreshToken;
+  const promise = (async () => {
+    try {
+      const res = await fetch('/api/auth/refresh-token', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ refresh_token: currentRefresh }),
+        cache: 'no-store',
+      });
+      if (sessionEpoch !== myEpoch) return false;
+      const ct = res.headers.get('content-type') || '';
+      if (!ct.includes('application/json')) return false;
+      const json = await res.json();
+      if (sessionEpoch !== myEpoch) return false;
+      if (Number(json.code) === 1000 && json.data?.token && json.data?.refresh_token) {
+        return rotateTokensForEpoch(myEpoch, json.data);
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      if (inFlightRefresh && inFlightRefresh.promise === promise) {
+        inFlightRefresh = null;
+      }
+    }
+  })();
+
+  inFlightRefresh = { epoch: myEpoch, promise };
+  return promise;
+}
+
+function shouldAttemptRefresh(urlPath, skipAuth, retried, reqEpoch) {
+  if (skipAuth || retried) return false;
+  if (reqEpoch !== sessionEpoch) return false;
+  const noRefreshPaths = [
+    '/api/auth/login',
+    '/api/auth/signup',
+    '/api/auth/refresh-token',
+    '/api/auth/forgot-password',
+    '/api/auth/reset-password',
+  ];
+  return !noRefreshPaths.includes(urlPath) && Boolean(tokenVault.refreshToken);
+}
+
+export async function apiRequest(
+  path,
+  { method = 'GET', body = null, headers: extraHeaders = null, skipAuth = false, _retried = false } = {}
+) {
+  const reqEpoch = sessionEpoch;
+  const sentToken = !skipAuth ? tokenVault.accessToken : '';
+  const headers = { Accept: 'application/json', ...(extraHeaders || {}) };
+  if (sentToken) {
+    headers.Authorization = `Bearer ${sentToken}`;
+  }
+  if (body !== null && !(body instanceof FormData)) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  let res;
+  try {
+    res = await fetch(path, {
+      method,
+      headers,
+      body: body === null ? undefined : body instanceof FormData ? body : JSON.stringify(body),
+      cache: 'no-store',
+    });
+  } catch {
+    return {
+      ok: false,
+      code: 9999,
+      rawMessage: 'Network error',
+      message: 'Mất kết nối mạng tới máy chủ. Dữ liệu đang nhập vẫn được giữ lại; hãy đối chiếu kết quả trước khi gửi lại.',
+      data: null,
+      total: undefined,
+      status: 0,
+      networkError: true,
+    };
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    if (res.status === 401 && shouldAttemptRefresh(path, skipAuth, _retried, reqEpoch)) {
+      const refreshed = await refreshSessionShared(reqEpoch, sentToken);
+      if (refreshed && reqEpoch === sessionEpoch) {
+        return apiRequest(path, { method, body, headers: extraHeaders, skipAuth, _retried: true });
+      }
+      if (reqEpoch === sessionEpoch) notifySessionExpiredOnce(reqEpoch);
+      return { ok: false, code: 9998, message: formatApiError(9998), data: null, status: res.status };
+    }
+    return {
+      ok: false,
+      code: 9999,
+      rawMessage: 'Non-JSON response',
+      message: 'Phản hồi máy chủ không đúng định dạng JSON (Mã 9999)',
+      data: null,
+      status: res.status,
+    };
+  }
+
+  const json = await res.json();
+  const code = Number(json.code);
+
+  if ((code === 9998 || res.status === 401) && shouldAttemptRefresh(path, skipAuth, _retried, reqEpoch)) {
+    const refreshed = await refreshSessionShared(reqEpoch, sentToken);
+    if (refreshed && reqEpoch === sessionEpoch) {
+      return apiRequest(path, { method, body, headers: extraHeaders, skipAuth, _retried: true });
+    }
+    if (reqEpoch === sessionEpoch) notifySessionExpiredOnce(reqEpoch);
+    return {
+      ok: false,
+      code: 9998,
+      rawMessage: json.message || '',
+      message: formatApiError(9998),
+      data: null,
+      status: res.status,
+    };
+  }
+
+  const ok = code === 1000;
+  return {
+    ok,
+    code,
+    rawMessage: json.message || '',
+    message: ok ? (json.message || 'Thành công') : formatApiError(code, json.message),
+    data: json.data,
+    total: json.total,
+    status: res.status,
+  };
+}
+
+export async function fetchAuthorizedImageBlobUrl(attachmentId, _retried = false) {
+  const reqEpoch = sessionEpoch;
+  const sentToken = tokenVault.accessToken;
+  const headers = {};
+  if (sentToken) {
+    headers.Authorization = `Bearer ${sentToken}`;
+  }
+  const url = `/api/image-attachments/view/${encodeURIComponent(attachmentId)}`;
+  const res = await fetch(url, { headers, cache: 'no-store' });
+  const contentType = res.headers.get('content-type') || '';
+
+  if (contentType.includes('application/json') || res.status === 401) {
+    const errJson = contentType.includes('application/json')
+      ? await res.json().catch(() => ({ code: 9999 }))
+      : { code: 9998 };
+    const code = Number(errJson.code || (res.status === 401 ? 9998 : 9999));
+    if ((code === 9998 || res.status === 401) && !_retried && reqEpoch === sessionEpoch && tokenVault.refreshToken) {
+      const refreshed = await refreshSessionShared(reqEpoch, sentToken);
+      if (refreshed && reqEpoch === sessionEpoch) return fetchAuthorizedImageBlobUrl(attachmentId, true);
+      if (reqEpoch === sessionEpoch) notifySessionExpiredOnce(reqEpoch);
+    }
+    throw new Error(formatApiError(code, errJson.message));
+  }
+
+  if (!res.ok || !contentType.startsWith('image/')) {
+    throw new Error('Không thể xác minh nội dung hình ảnh từ máy chủ (Mã 9999)');
+  }
+
+  const blob = await res.blob();
+  if (reqEpoch !== sessionEpoch) {
+    throw new Error('Phiên đăng nhập đã thay đổi trong lúc tải ảnh.');
+  }
+  return trackBlobUrl(URL.createObjectURL(blob));
+}
+
+export async function hydrateAuthImages(container, localTrackedUrls = null) {
+  const imgs = container.querySelectorAll('img[data-auth-img]');
+  for (const imgEl of imgs) {
+    const id = imgEl.dataset.authImg;
+    if (!id) continue;
+    try {
+      const blobUrl = await fetchAuthorizedImageBlobUrl(id);
+      if (localTrackedUrls) localTrackedUrls.push(blobUrl);
+      imgEl.src = blobUrl;
+    } catch (err) {
+      imgEl.alt = err?.message || 'Không có quyền tải ảnh';
+    }
+  }
+}
+
+export function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function formatTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  return `${dd}/${mm}/${d.getFullYear()} ${hh}:${mi}`;
+}
+
+export function todayIsoDate() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function formatDateOffset(offsetDays) {
+  return new Date(Date.now() + offsetDays * 86400000).toISOString().slice(0, 10);
+}
+
+export function renderSkeleton(title = 'Đang tải dữ liệu...') {
+  return `
+    <div class="card" aria-busy="true" aria-label="${escapeHtml(title)}">
+      <div class="skeleton-line" style="width:38%; height:22px;"></div>
+      <div class="skeleton-line" style="width:88%;"></div>
+      <div class="skeleton-line" style="width:74%;"></div>
+      <div class="skeleton-line" style="width:60%;"></div>
+    </div>
+  `;
+}
+
+export function announce(message) {
+  const el = document.getElementById('live-announcer');
+  if (!el) return;
+  el.textContent = '';
+  setTimeout(() => {
+    el.textContent = message;
+  }, 20);
+}
+
+export function showToast(message, type = 'info') {
+  announce(message);
+  const container = document.getElementById('toast-container');
+  if (!container) return;
+  const el = document.createElement('div');
+  el.className = `toast ${type === 'error' ? 'toast-error' : type === 'success' ? 'toast-success' : ''}`;
+  el.textContent = message;
+  container.appendChild(el);
+  setTimeout(() => el.remove(), 3800);
+}
+
+// --- Accessible Modal / Sheet Dialog with Focus Trap & Background Inert ---
+let activeDialogCleanup = null;
+
+export function closeDialog() {
+  if (activeDialogCleanup) {
+    const fn = activeDialogCleanup;
+    activeDialogCleanup = null;
+    fn();
+  }
+}
+
+export function openDialog({ title, bodyHtml, footerButtons = [], size = '', onMount = null, opener = null }) {
+  closeDialog();
+  const root = document.getElementById('dialog-root');
+  const shell = document.getElementById('app-shell');
+  const previousFocus = opener || document.activeElement;
+
+  root.innerHTML = `
+    <div class="modal-card ${size === 'lg' ? 'modal-lg' : ''}" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+      <div class="modal-header">
+        <h2 id="dlg-title">${escapeHtml(title)}</h2>
+        <button type="button" class="icon-btn" data-dlg-close aria-label="Đóng hộp thoại">✕</button>
+      </div>
+      <div class="modal-body" id="dlg-body">${bodyHtml}</div>
+      ${
+        footerButtons.length
+          ? `<div class="modal-footer" id="dlg-footer">${footerButtons
+              .map(
+                (b, idx) =>
+                  `<button type="button" class="btn ${b.variant || 'btn-outline'}" data-dlg-btn="${idx}">${escapeHtml(
+                    b.label
+                  )}</button>`
+              )
+              .join('')}</div>`
+          : ''
+      }
+    </div>
+  `;
+  root.hidden = false;
+  if (shell) shell.inert = true;
+
+  const card = root.querySelector('.modal-card');
+  const blobUrlsToRevoke = [];
+
+  const cleanup = () => {
+    for (const u of blobUrlsToRevoke) releaseBlobUrl(u);
+    document.removeEventListener('keydown', onKeyDown);
+    root.hidden = true;
+    root.innerHTML = '';
+    if (shell) shell.inert = false;
+    if (previousFocus && typeof previousFocus.focus === 'function' && document.contains(previousFocus)) {
+      previousFocus.focus();
+    }
+  };
+
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeDialog();
+      return;
+    }
+    if (e.key === 'Tab') {
+      const focusables = card.querySelectorAll(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  };
+
+  document.addEventListener('keydown', onKeyDown);
+  activeDialogCleanup = cleanup;
+
+  root.querySelector('[data-dlg-close]')?.addEventListener('click', () => closeDialog());
+  footerButtons.forEach((btn, idx) => {
+    const el = root.querySelector(`[data-dlg-btn="${idx}"]`);
+    if (!el) return;
+    el.addEventListener('click', async () => {
+      if (btn.onClick) {
+        el.disabled = true;
+        try {
+          const keepOpen = await btn.onClick(root, { registerBlobUrl: (u) => blobUrlsToRevoke.push(u) });
+          if (keepOpen === true) {
+            el.disabled = false;
+            return;
+          }
+        } catch (err) {
+          el.disabled = false;
+          showToast(err?.message || 'Thao tác thất bại', 'error');
+          return;
+        }
+      }
+      closeDialog();
+    });
+  });
+
+  if (onMount) {
+    onMount(root, { registerBlobUrl: (u) => blobUrlsToRevoke.push(u), close: closeDialog });
+  }
+
+  const firstInput = card.querySelector('input:not([type="hidden"]), select, textarea, button[data-dlg-btn], [data-dlg-close]');
+  if (firstInput) firstInput.focus();
+}
+
+export function confirmDialog({ title, message, confirmLabel = 'Xác nhận', cancelLabel = 'Hủy', danger = false, opener = null }) {
+  return new Promise((resolve) => {
+    let resolved = false;
+    const finish = (val) => {
+      if (resolved) return;
+      resolved = true;
+      resolve(val);
+    };
+    openDialog({
+      title,
+      bodyHtml: `<p style="margin:0;">${escapeHtml(message)}</p>`,
+      opener,
+      footerButtons: [
+        { label: cancelLabel, variant: 'btn-outline', onClick: () => finish(false) },
+        { label: confirmLabel, variant: danger ? 'btn-danger' : 'btn-primary', onClick: () => finish(true) },
+      ],
+    });
+    const origCleanup = activeDialogCleanup;
+    activeDialogCleanup = () => {
+      if (origCleanup) origCleanup();
+      finish(false);
+    };
+  });
+}
+
+export function confirmUnsavedLeave(opener = null) {
+  return confirmDialog({
+    title: 'Rời khỏi biểu mẫu chưa lưu?',
+    message: 'Bạn có thay đổi chưa lưu trong bộ nhớ phiên. Chọn "Tiếp tục chỉnh sửa" để ở lại hoặc "Bỏ thay đổi" để rời đi.',
+    confirmLabel: 'Bỏ thay đổi',
+    cancelLabel: 'Tiếp tục chỉnh sửa',
+    danger: true,
+    opener,
+  });
+}

@@ -116,7 +116,8 @@ async function getRoleIds(){
 const branchRoot=id=>root('chinhanh','ma_chi_nhanh',id)
 const personRoot=id=>root('nguoi','ma_nguoi',id)
 const recordRoot=id=>root('hosobenhan','ma_ho_so',id)
-const codeRoot=code=>root('templates','code_template',code)
+const codeRoot=code=>baseline.has('maubieu')?root('maubieu','api_code',code):root('templates','code_template',code)
+const sectionRoot=id=>baseline.has('phanmau')?root('phanmau','ma_phan',id):root('template_sections','section_id',id)
 async function department(branchId,c=db){
   return Number((await first("insert into khoaphong(ten_khoa_phong,loai_khoa,ma_chi_nhanh) values($1,'KHOA',$2) returning ma_khoa_phong",['QA '+randomUUID(),branchId],c)).ma_khoa_phong)
 }
@@ -266,7 +267,7 @@ async function prepareWeek4OrganizationDependency(a){
    const sectionIds=[await section(a.codeTemplate),await section(a.codeTemplate,2)]
    const questionIds=[]
    for(const s of sectionIds)questionIds.push((await question(s,'radio',1)).question_id)
-   return {sectionIds,questionIds,fixtureId:remember(...sectionIds.map(i=>root('template_sections','section_id',i)))}
+   return {sectionIds,questionIds,fixtureId:remember(...sectionIds.map(sectionRoot))}
  }
  const staffId=await person()
  await all('insert into nhanvien(ma_nhan_vien,ma_khoa_phong,ma_phong_kham,ma_chi_nhanh) select $1,$2,$3,ma_chi_nhanh from khoaphong where ma_khoa_phong=$2',[staffId,a.departmentId,a.roomId])

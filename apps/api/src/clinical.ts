@@ -1,4 +1,4 @@
-import {Context,check,fail,id,int,one,required,sql,str,tx} from './core'
+import {Context,check,fail,id,int,one,required,sql,str,tx,withIdempotency,assertRecordScope,assertPatientScope,configuredClinicBranch,staffBranch} from './core'
 
 const base=`select h.ma_ho_so as medical_record_id, a.ma_tai_khoan as patient_id,n.ho_ten as patient_name,
  h.template_id,h.trang_thai as status,h.assigned_doctor_id,h.created_by,h.created_at,h.updated_at,h.instructions,h.completed_at
@@ -79,7 +79,10 @@ async function createRecord(c:Context){
  check(typeof b.template_id==='string',1003)
  check(/^[a-zA-Z0-9_-]+$/.test(b.template_id))
  if(b.patient_id!=null)int(b.patient_id)
- if(a.role!=='patient')required(b,'patient_id')
+ if(a.role!=='patient'){
+  required(b,'patient_id')
+  await assertPatientScope(a,b.patient_id)
+ }
  const person=await patient(a.role==='patient'?a.id:b.patient_id,1004)
  const template=await one(`select * from templates where code_template=$1 and is_active='1' for share`,[b.template_id])
  check(template,9992)
@@ -104,11 +107,26 @@ async function listRecords(c:Context){
  const page=id(q.page??1),limit=id(q.limit??20)
  check(limit<=100)
  if(q.status!==undefined)check(['draft','pending','in_progress','completed','cancelled'].includes(q.status))
- const params=[q.patient_id===undefined?null:id(q.patient_id),q.status??null]
- const filtered=base+` and ($1::bigint is null or a.ma_tai_khoan=$1) and
+ const params:any[]=[q.patient_id===undefined?null:id(q.patient_id),q.status??null]
+ let filtered=base+` and ($1::bigint is null or a.ma_tai_khoan=$1) and
  (case when $2::text is null then h.trang_thai<>'cancelled' else h.trang_thai=$2 end)`
+ if(a.role==='doctor'||a.role==='nurse'){
+  const actorBr=await staffBranch(a.person)
+  const defaultBranch=configuredClinicBranch()
+  params.push(defaultBranch,actorBr)
+  filtered+=` and (coalesce(
+   (select nv.ma_chi_nhanh from taikhoan td join nhanvien nv on nv.ma_nhan_vien=td.ma_nguoi where td.ma_tai_khoan=h.assigned_doctor_id),
+   (select nv.ma_chi_nhanh from taikhoan tc join nhanvien nv on nv.ma_nhan_vien=tc.ma_nguoi where tc.ma_tai_khoan=h.created_by),
+   $3::bigint
+  ) is null or ($4::bigint is not null and coalesce(
+   (select nv.ma_chi_nhanh from taikhoan td join nhanvien nv on nv.ma_nhan_vien=td.ma_nguoi where td.ma_tai_khoan=h.assigned_doctor_id),
+   (select nv.ma_chi_nhanh from taikhoan tc join nhanvien nv on nv.ma_nhan_vien=tc.ma_nguoi where tc.ma_tai_khoan=h.created_by),
+   $3::bigint
+  )=$4::bigint))`
+ }
  const {total}=await one('select count(*) as total from ('+filtered+') records',params)
- const items=await sql(filtered+ordered+' limit $3 offset $4',[...params,limit,(page-1)*limit])
+ const limitIdx=params.length+1, offsetIdx=params.length+2
+ const items=await sql(filtered+ordered+` limit $${limitIdx} offset $${offsetIdx}`,[...params,limit,(page-1)*limit])
  return {items,total,page,limit}
 }
 
@@ -146,20 +164,33 @@ export async function clinical(c:Context):Promise<any>{
  const [,key,action]=parts
  check(parts.length<=3,9992)
  check(['doctor','nurse','admin','patient'].includes(a.role),1009)
- if(parts.length===1&&m==='POST')return tx(()=>createRecord(c))
+ if(parts.length===1&&m==='POST')return withIdempotency(c,'POST /medical_records',()=>createRecord(c))
  if(!action&&((key==='classify'&&m==='POST')||(key==='classify-questions'&&m==='GET')))return screening(c)
  if(key==='all'&&!action&&m==='GET')return listRecords(c)
  if(key==='patients'&&action&&m==='GET'){
    const uid=id(action)
    await patient(uid)
-   check(a.role!=='patient'||uid===a.id,1009)
+   await assertPatientScope(a,uid)
+   if(a.role==='doctor'||a.role==='nurse'){
+    const actorBr=await staffBranch(a.person)
+    const defaultBranch=configuredClinicBranch()
+    return sql(base+` and a.ma_tai_khoan=$1 and h.trang_thai<>'cancelled' and (coalesce(
+     (select nv.ma_chi_nhanh from taikhoan td join nhanvien nv on nv.ma_nhan_vien=td.ma_nguoi where td.ma_tai_khoan=h.assigned_doctor_id),
+     (select nv.ma_chi_nhanh from taikhoan tc join nhanvien nv on nv.ma_nhan_vien=tc.ma_nguoi where tc.ma_tai_khoan=h.created_by),
+     $2::bigint
+    ) is null or ($3::bigint is not null and coalesce(
+     (select nv.ma_chi_nhanh from taikhoan td join nhanvien nv on nv.ma_nhan_vien=td.ma_nguoi where td.ma_tai_khoan=h.assigned_doctor_id),
+     (select nv.ma_chi_nhanh from taikhoan tc join nhanvien nv on nv.ma_nhan_vien=tc.ma_nguoi where tc.ma_tai_khoan=h.created_by),
+     $2::bigint
+    )=$3::bigint))`+ordered,[uid,defaultBranch,actorBr])
+   }
    return sql(base+" and a.ma_tai_khoan=$1 and h.trang_thai<>'cancelled'"+ordered,[uid])
  }
  return tx(async()=>{
   const recordId=id(key)
   const r=await one(base+' and h.ma_ho_so=$1'+(m==='GET'?'':' for update of h'),[recordId])
   check(r,9992)
-  check(a.role!=='patient'||r.patient_id===a.id,1009)
+  await assertRecordScope(a,r)
   if(m==='GET'&&!action)return r
   if(m==='GET'&&action==='summary'){
     const {instructions,...summary}=r

@@ -1,0 +1,108 @@
+/* ==========================================================================
+   DrMayDay Web · Design Tokens (chuẩn WCAG 2.1 AA từ Bước 2)
+   ========================================================================== */
+
+:root {
+  /* --- Surfaces & Neutrals --- */
+  --color-bg: #f4f7fb;
+  --color-surface: #ffffff;
+  --color-surface-alt: #f8fafc;
+  --color-surface-hover: #f0fdfa;
+  --color-border: #cbd5e1;
+  --color-border-subtle: #e2e8f0;
+  --color-border-strong: #64748b; /* >= 4.7:1 on #ffffff (WCAG 1.4.11) */
+
+  /* --- Typography --- */
+  --color-text: #0f172a;           /* 17.85:1 on #ffffff */
+  --color-text-secondary: #334155; /* 10.3:1 on #ffffff */
+  --color-text-muted: #475569;     /* 7.58:1 on #ffffff */
+  --color-text-inverse: #ffffff;
+
+  /* --- Primary (Clinical Teal) --- */
+  --color-primary: #0f766e;        /* 5.49:1 with #ffffff */
+  --color-primary-hover: #115e59;  /* 7.42:1 with #ffffff */
+  --color-primary-ink: #115e59;    /* 6.72:1 on #ccfbf1 */
+  --color-primary-soft: #ccfbf1;
+  --color-primary-border: #5eead4;
+
+  /* --- Semantic Status --- */
+  --color-info: #1d4ed8;
+  --color-info-ink: #1e40af;
+  --color-info-soft: #dbeafe;
+  --color-info-border: #93c5fd;
+
+  --color-success: #15803d;
+  --color-success-ink: #166534;
+  --color-success-soft: #dcfce7;
+  --color-success-border: #86efac;
+
+  --color-warning: #92400e;
+  --color-warning-ink: #92400e;
+  --color-warning-soft: #fef3c7;
+  --color-warning-border: #f59e0b;
+
+  --color-danger: #b91c1c;
+  --color-danger-hover: #991b1b;
+  --color-danger-ink: #991b1b;
+  --color-danger-soft: #fee2e2;
+  --color-danger-border: #f87171;
+
+  --color-neutral-ink: #334155;
+  --color-neutral-soft: #e2e8f0;
+
+  /* --- Focus Ring --- */
+  --color-focus-ring: #1d4ed8;
+  --focus-ring-width: 3px;
+  --focus-ring-offset: 2px;
+
+  /* --- Typography Scale --- */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+
+  /* --- Spacing --- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  /* --- Radii & Shadows --- */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-lg: 0 14px 36px rgba(15, 23, 42, 0.18);
+
+  /* --- Dimensions & Z-Index --- */
+  --sidebar-w: 268px;
+  --header-h: 58px;
+  --content-max-w: 1280px;
+  --z-header: 50;
+  --z-backdrop: 100;
+  --z-drawer: 120;
+  --z-modal: 150;
+  --z-toast: 200;
+  --z-skip: 1000;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

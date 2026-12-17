@@ -3,17 +3,22 @@
   "private": true,
   "version": "1.0.0",
   "workspaces": [
-    "apps/api"
+    "apps/api",
+    "apps/web"
   ],
   "engines": {
     "node": ">=22.12.0"
   },
   "scripts": {
     "dev": "npm run dev -w @mayday/api",
+    "dev:web": "npm run dev -w @mayday/web",
+    "start:web": "npm run start -w @mayday/web",
     "build": "npm run build --workspaces",
     "typecheck": "npm run typecheck --workspaces",
     "test": "npm run test:api",
     "test:api": "npm run build && node scripts/run-local.mjs",
+    "test:web": "node apps/web/test-local.mjs",
+    "verify:web": "node apps/web/verify.mjs",
     "db:dump": "node --env-file=.env scripts/dump-cloud.mjs",
     "test:sql": "node scripts/run-local.mjs --schema-only",
     "infra:up": "docker compose up -d postgres redis minio",

@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DrMayDay · Hệ thống hồ sơ khám bệnh</title>
+  <link rel="stylesheet" href="/tokens.css" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Chuyển đến nội dung chính</a>
+
+  <div id="app-shell" class="app-shell">
+    <!-- Top Global Header -->
+    <header id="app-header" class="app-header" hidden>
+      <div class="header-left">
+        <button
+          type="button"
+          id="btn-mobile-menu"
+          class="icon-btn mobile-only"
+          aria-label="Mở menu điều hướng"
+          aria-controls="sidebar-nav"
+          aria-expanded="false"
+        >
+          ☰ Menu
+        </button>
+        <div class="brand-compact">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <strong class="brand-title">DrMayDay</strong>
+          <span id="env-mode-pill" class="env-pill" hidden>Môi trường thử nghiệm</span>
+        </div>
+      </div>
+      <div class="header-right">
+        <button type="button" id="btn-header-notifications" class="btn btn-ghost btn-sm" aria-label="Hộp thư thông báo">
+          Thông báo <span id="header-noti-badge" class="badge badge-danger-solid" hidden>0</span>
+        </button>
+        <button type="button" id="btn-header-profile" class="btn btn-ghost btn-sm desktop-only"></button>
+      </div>
+    </header>
+
+    <div class="shell-body">
+      <!-- Role Navigation Sidebar (Desktop) / Drawer (Mobile) -->
+      <aside id="sidebar-nav" class="sidebar-nav" aria-label="Điều hướng theo vai trò" hidden>
+        <div class="sidebar-top">
+          <div class="sidebar-brand">
+            <span class="brand-dot" aria-hidden="true"></span>
+            <div>
+              <div id="sidebar-drawer-title" class="sidebar-brand-name">DrMayDay</div>
+              <div class="sidebar-brand-sub">Cổng khám bệnh trực tuyến</div>
+            </div>
+          </div>
+          <button type="button" id="btn-close-mobile-menu" class="icon-btn mobile-only" aria-label="Đóng menu điều hướng">✕</button>
+        </div>
+
+        <div id="sidebar-user-card" class="sidebar-user-card"></div>
+        <nav id="nav-links" class="nav-links" aria-label="Danh mục chức năng"></nav>
+
+        <div class="sidebar-footer">
+          <button type="button" id="btn-open-new-session" class="btn btn-outline btn-block btn-sm">
+            Mở phiên mới (tab riêng)
+          </button>
+          <button type="button" id="btn-logout" class="btn btn-danger-soft btn-block btn-sm">
+            Đăng xuất
+          </button>
+        </div>
+      </aside>
+      <div id="mobile-nav-backdrop" class="nav-backdrop" hidden></div>
+
+      <!-- Main Content -->
+      <main id="main-content" class="main-content" tabindex="-1">
+        <div id="view-root" class="view-root"></div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Accessible Modal / Sheet / Image Viewer Root -->
+  <div id="dialog-root" class="modal-backdrop" hidden></div>
+
+  <!-- Accessible Live Region & Toast -->
+  <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

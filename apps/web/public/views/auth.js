@@ -1,0 +1,1059 @@
+import {
+  apiRequest,
+  setAuthTokens,
+  escapeHtml,
+  formatTime,
+  formatRecordCode,
+  genderLabel,
+  maskPhone,
+  roleKeyFromId,
+  roleLabelFromKey,
+  showToast,
+  confirmDialog,
+  renderSkeleton,
+} from '../api.js';
+import {
+  appState,
+  navigate,
+  goBackToOrigin,
+  getDefaultHomeForRole,
+  setDirtyGuard,
+  clearDirtyGuard,
+  focusHeadingOrMain,
+} from '../router.js';
+
+let authBannerMessage = '';
+let authBannerType = 'notice-success';
+let forgotFlowState = { step: 1, phone: '' };
+
+export function setAuthBanner(msg, type = 'notice-success') {
+  authBannerMessage = msg;
+  authBannerType = type;
+}
+
+export function normalizeProfileUser(raw) {
+  if (!raw) return null;
+  const roleId = Number(raw.role_id);
+  const role = roleKeyFromId(roleId);
+  return {
+    id: Number(raw.user_id),
+    roleId,
+    role,
+    roleLabel: roleLabelFromKey(role),
+    name: raw.full_name || '',
+    phone: raw.phone || '',
+    phoneMasked: maskPhone(raw.phone || ''),
+    gender: raw.gender || '',
+    genderLabel: genderLabel(raw.gender),
+    yearOfBirth: raw.year_of_birth ?? '',
+    isActive: Number(raw.is_active ?? 1) === 1,
+    branchId: raw.branch_id ?? null,
+    departmentId: raw.department_id ?? null,
+    roomId: raw.room_id ?? null,
+    hamletAddress: raw.hamlet_address || '',
+    communeAddress: raw.commune_address || '',
+    cityAddress: raw.city_address || '',
+    career: raw.career || '',
+    ethnic: raw.ethnic || '',
+    healthInsuranceNumber: raw.health_insurance_number || '',
+    healthInsuranceValidate: raw.health_insurance_validate || '',
+    nextOfKinName: raw.next_of_kin_name || '',
+    nextOfKinPhone: raw.next_of_kin_phone || '',
+    workPlace: raw.work_place || '',
+  };
+}
+
+export async function renderLoginView(root, onAuthSuccess) {
+  clearDirtyGuard();
+  const banner = authBannerMessage;
+  const bannerCls = authBannerType;
+  authBannerMessage = '';
+  authBannerType = 'notice-success';
+
+  root.innerHTML = `
+    <div class="auth-wrapper">
+      <div class="auth-card">
+        <div class="card-header">
+          <div>
+            <h1 class="page-title">Đăng nhập DrMayDay</h1>
+            <p class="page-subtitle">Kết nối trực tiếp API hệ thống qua same-origin proxy (token giữ trong bộ nhớ phiên).</p>
+          </div>
+          <span class="badge badge-primary">Web</span>
+        </div>
+
+        ${banner ? `<div class="inline-notice ${escapeHtml(bannerCls)}" role="status" style="margin-bottom:12px;">${escapeHtml(banner)}</div>` : ''}
+        <div id="login-error" class="inline-notice notice-danger" role="alert" style="margin-bottom:12px;" hidden></div>
+
+        <form id="login-form" class="form-stack" novalidate>
+          <div class="field">
+            <label for="login-phone">Số điện thoại <span class="req-mark" aria-hidden="true">*</span></label>
+            <input id="login-phone" name="phone" type="tel" inputmode="tel" autocomplete="username" placeholder="10 chữ số, bắt đầu bằng 0" required />
+            <span class="field-help">Ví dụ tài khoản thử nghiệm: 09xxxxxxxx</span>
+          </div>
+
+          <div class="field">
+            <label for="login-password">Mật khẩu <span class="req-mark" aria-hidden="true">*</span></label>
+            <div class="password-row">
+              <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu" required />
+              <button type="button" id="btn-toggle-pwd" class="btn btn-outline btn-sm" aria-pressed="false" aria-label="Hiện hoặc ẩn mật khẩu">Hiện</button>
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" id="btn-login-submit" class="btn btn-primary btn-block">Đăng nhập</button>
+          </div>
+        </form>
+
+        <div style="display:flex; justify-content:space-between; gap:10px; margin-top:14px; flex-wrap:wrap;">
+          <button type="button" id="btn-go-signup" class="btn btn-ghost btn-sm">Đăng ký (Bệnh nhân)</button>
+          <button type="button" id="btn-go-forgot" class="btn btn-ghost btn-sm">Quên mật khẩu</button>
+        </div>
+
+        <p class="muted" style="margin:14px 0 0; font-size:12px;">
+          Mỗi tab trình duyệt giữ một phiên độc lập trong bộ nhớ RAM (không lưu mật khẩu hay token vào localStorage/sessionStorage/URL).
+        </p>
+      </div>
+    </div>
+  `;
+
+  focusHeadingOrMain();
+
+  const phoneInput = root.querySelector('#login-phone');
+  const pwdInput = root.querySelector('#login-password');
+  const errBox = root.querySelector('#login-error');
+
+  root.querySelector('#btn-toggle-pwd').addEventListener('click', (e) => {
+    const isPwd = pwdInput.type === 'password';
+    pwdInput.type = isPwd ? 'text' : 'password';
+    e.currentTarget.textContent = isPwd ? 'Ẩn' : 'Hiện';
+    e.currentTarget.setAttribute('aria-pressed', String(isPwd));
+  });
+
+  root.querySelector('#btn-go-signup').addEventListener('click', () => navigate('/signup'));
+  root.querySelector('#btn-go-forgot').addEventListener('click', () => {
+    forgotFlowState = { step: 1, phone: phoneInput.value.trim() };
+    navigate('/forgot-password');
+  });
+
+  root.querySelector('#login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const submitBtn = root.querySelector('#btn-login-submit');
+    const phone = phoneInput.value.trim();
+    const password = pwdInput.value;
+
+    errBox.hidden = true;
+    phoneInput.removeAttribute('aria-invalid');
+    pwdInput.removeAttribute('aria-invalid');
+
+    if (!phone || !password) {
+      errBox.textContent = 'Vui lòng nhập đầy đủ số điện thoại và mật khẩu.';
+      errBox.hidden = false;
+      if (!phone) {
+        phoneInput.setAttribute('aria-invalid', 'true');
+        phoneInput.focus();
+      } else {
+        pwdInput.setAttribute('aria-invalid', 'true');
+        pwdInput.focus();
+      }
+      return;
+    }
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Đang đăng nhập...';
+
+    const res = await apiRequest('/api/auth/login', {
+      method: 'POST',
+      body: { phone, password },
+      skipAuth: true,
+    });
+
+    if (!res.ok) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Đăng nhập';
+      errBox.textContent = res.message;
+      errBox.hidden = false;
+      phoneInput.focus();
+      return;
+    }
+
+    setAuthTokens(res.data);
+    const loaded = await onAuthSuccess(res.data.user_info);
+    if (!loaded) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Đăng nhập';
+      errBox.textContent = 'Không thể tải thông tin hồ sơ người dùng sau khi đăng nhập.';
+      errBox.hidden = false;
+      return;
+    }
+
+    const target = appState.postLoginRedirect || getDefaultHomeForRole(appState.user.role);
+    appState.postLoginRedirect = null;
+    await navigate(target, { replace: true, skipDirtyCheck: true });
+  });
+}
+
+export async function renderSignupView(root) {
+  let dirty = false;
+  setDirtyGuard(() => dirty);
+
+  root.innerHTML = `
+    <div class="auth-wrapper">
+      <div class="auth-card">
+        <div class="card-header">
+          <div>
+            <h1 class="page-title">Đăng ký tài khoản Bệnh nhân</h1>
+            <p class="page-subtitle">Tạo tài khoản mới qua <code>POST /api/auth/signup</code></p>
+          </div>
+        </div>
+        <div id="signup-error" class="inline-notice notice-danger" role="alert" style="margin-bottom:12px;" hidden></div>
+        <form id="signup-form" class="form-stack" novalidate>
+          <div class="field">
+            <label for="su-name">Họ và tên <span class="req-mark" aria-hidden="true">*</span></label>
+            <input id="su-name" type="text" placeholder="VD: Nguyễn Mẫu An" required />
+          </div>
+          <div class="field">
+            <label for="su-phone">Số điện thoại <span class="req-mark" aria-hidden="true">*</span></label>
+            <input id="su-phone" type="tel" inputmode="tel" placeholder="10 chữ số, bắt đầu bằng 03/05/07/08/09" required />
+          </div>
+          <div class="field">
+            <label for="su-gender">Giới tính <span class="req-mark" aria-hidden="true">*</span></label>
+            <select id="su-gender">
+              <option value="female">Nữ</option>
+              <option value="male">Nam</option>
+              <option value="other">Khác</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="su-pwd">Mật khẩu <span class="req-mark" aria-hidden="true">*</span></label>
+            <input id="su-pwd" type="password" autocomplete="new-password" placeholder="Tối thiểu 6 ký tự" required />
+          </div>
+          <div class="field">
+            <label for="su-pwd-confirm">Xác nhận mật khẩu <span class="req-mark" aria-hidden="true">*</span></label>
+            <input id="su-pwd-confirm" type="password" autocomplete="new-password" placeholder="Nhập lại mật khẩu" required />
+          </div>
+          <div class="form-actions">
+            <button type="button" id="btn-back-login" class="btn btn-outline">Về đăng nhập</button>
+            <button type="submit" id="btn-signup-submit" class="btn btn-primary">Đăng ký</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+
+  focusHeadingOrMain();
+  const form = root.querySelector('#signup-form');
+  form.addEventListener('input', () => {
+    dirty = true;
+  });
+  root.querySelector('#btn-back-login').addEventListener('click', () => navigate('/login'));
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errBox = root.querySelector('#signup-error');
+    const btn = root.querySelector('#btn-signup-submit');
+    const nameEl = root.querySelector('#su-name');
+    const phoneEl = root.querySelector('#su-phone');
+    const pwdEl = root.querySelector('#su-pwd');
+    const confEl = root.querySelector('#su-pwd-confirm');
+
+    errBox.hidden = true;
+    for (const el of [nameEl, phoneEl, pwdEl, confEl]) el.removeAttribute('aria-invalid');
+
+    const full_name = nameEl.value.trim();
+    const phone = phoneEl.value.trim();
+    const gender = root.querySelector('#su-gender').value;
+    const password = pwdEl.value;
+    const confirmPassword = confEl.value;
+
+    if (!full_name) {
+      errBox.textContent = 'Vui lòng nhập họ và tên.';
+      errBox.hidden = false;
+      nameEl.setAttribute('aria-invalid', 'true');
+      nameEl.focus();
+      return;
+    }
+    if (!/^0[35789]\d{8}$/.test(phone)) {
+      errBox.textContent = 'Số điện thoại phải gồm 10 chữ số hợp lệ (đầu 03/05/07/08/09).';
+      errBox.hidden = false;
+      phoneEl.setAttribute('aria-invalid', 'true');
+      phoneEl.focus();
+      return;
+    }
+    if (password.length < 6) {
+      errBox.textContent = 'Mật khẩu phải có tối thiểu 6 ký tự.';
+      errBox.hidden = false;
+      pwdEl.setAttribute('aria-invalid', 'true');
+      pwdEl.focus();
+      return;
+    }
+    if (password !== confirmPassword) {
+      errBox.textContent = 'Mật khẩu xác nhận không khớp.';
+      errBox.hidden = false;
+      confEl.setAttribute('aria-invalid', 'true');
+      confEl.focus();
+      return;
+    }
+
+    btn.disabled = true;
+    btn.textContent = 'Đang gửi...';
+    const res = await apiRequest('/api/auth/signup', {
+      method: 'POST',
+      body: { full_name, phone, gender, password },
+      skipAuth: true,
+    });
+    btn.disabled = false;
+    btn.textContent = 'Đăng ký';
+
+    if (!res.ok) {
+      errBox.textContent = res.message;
+      errBox.hidden = false;
+      if (res.code === 9996) {
+        phoneEl.setAttribute('aria-invalid', 'true');
+        phoneEl.focus();
+      }
+      return;
+    }
+
+    dirty = false;
+    clearDirtyGuard();
+    setAuthBanner('Đăng ký thành công. Bạn có thể đăng nhập bằng tài khoản vừa tạo.');
+    await navigate('/login', { replace: true, skipDirtyCheck: true });
+  });
+}
+
+export async function renderForgotPasswordView(root) {
+  let dirty = false;
+  setDirtyGuard(() => dirty);
+
+  const renderStep = () => {
+    if (forgotFlowState.step === 1) {
+      root.innerHTML = `
+        <div class="auth-wrapper">
+          <div class="auth-card">
+            <h1 class="page-title">Khôi phục mật khẩu</h1>
+            <p class="page-subtitle">Nhập số điện thoại đã đăng ký để gửi yêu cầu mã OTP (<code>POST /api/auth/forgot-password</code>).</p>
+            <div id="fp-error" class="inline-notice notice-danger" role="alert" style="margin-top:10px;" hidden></div>
+            <form id="fp-step1-form" class="form-stack" novalidate style="margin-top:12px;">
+              <div class="field">
+                <label for="fp-phone">Số điện thoại <span class="req-mark" aria-hidden="true">*</span></label>
+                <input id="fp-phone" type="tel" inputmode="tel" value="${escapeHtml(forgotFlowState.phone)}" placeholder="VD: 0900000123" required />
+                <span class="field-help">Trong môi trường thử nghiệm cục bộ, mã OTP được ghi vào kênh test adapter (không gửi SMS/nhà cung cấp thật).</span>
+              </div>
+              <div class="form-actions">
+                <button type="button" id="btn-fp-login" class="btn btn-outline">Về đăng nhập</button>
+                <button type="submit" id="btn-fp-send" class="btn btn-primary">Gửi mã</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      `;
+      focusHeadingOrMain();
+      const phoneEl = root.querySelector('#fp-phone');
+      phoneEl.addEventListener('input', () => {
+        dirty = true;
+      });
+      root.querySelector('#btn-fp-login').addEventListener('click', () => navigate('/login'));
+      root.querySelector('#fp-step1-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const err = root.querySelector('#fp-error');
+        const btn = root.querySelector('#btn-fp-send');
+        err.hidden = true;
+        const phone = phoneEl.value.trim();
+        if (!/^0[35789]\d{8}$/.test(phone)) {
+          err.textContent = 'Số điện thoại chưa đúng định dạng 10 chữ số.';
+          err.hidden = false;
+          phoneEl.focus();
+          return;
+        }
+        btn.disabled = true;
+        btn.textContent = 'Đang gửi...';
+        const res = await apiRequest('/api/auth/forgot-password', {
+          method: 'POST',
+          body: { phone },
+          skipAuth: true,
+        });
+        btn.disabled = false;
+        btn.textContent = 'Gửi mã';
+        if (!res.ok) {
+          err.textContent =
+            res.code === 9999
+              ? 'Dịch vụ gửi OTP chưa được cấu hình ở môi trường hiện tại (Mã 9999). Dùng môi trường kiểm thử cục bộ để thử luồng OTP.'
+              : res.message;
+          err.hidden = false;
+          return;
+        }
+        forgotFlowState = { step: 2, phone };
+        dirty = false;
+        showToast('Đã gửi yêu cầu mã OTP thành công', 'success');
+        renderStep();
+      });
+      return;
+    }
+
+    root.innerHTML = `
+      <div class="auth-wrapper">
+        <div class="auth-card">
+          <h1 class="page-title">Nhập OTP &amp; Mật khẩu mới</h1>
+          <p class="page-subtitle">Số điện thoại đang khôi phục: <strong class="mono">${escapeHtml(forgotFlowState.phone)}</strong></p>
+          <div id="fp2-status" class="inline-notice notice-success" role="status" style="margin-top:10px;" hidden></div>
+          <div id="fp2-error" class="inline-notice notice-danger" role="alert" style="margin-top:10px;" hidden></div>
+          <form id="fp-step2-form" class="form-stack" novalidate style="margin-top:12px;">
+            <div class="field">
+              <label for="fp-otp">Mã OTP (6 chữ số) <span class="req-mark" aria-hidden="true">*</span></label>
+              <input id="fp-otp" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="Nhập 6 chữ số OTP" required />
+            </div>
+            <div class="field">
+              <label for="fp-newpwd">Mật khẩu mới <span class="req-mark" aria-hidden="true">*</span></label>
+              <input id="fp-newpwd" type="password" autocomplete="new-password" placeholder="Tối thiểu 6 ký tự" required />
+            </div>
+            <div class="field">
+              <label for="fp-confirm">Xác nhận mật khẩu mới <span class="req-mark" aria-hidden="true">*</span></label>
+              <input id="fp-confirm" type="password" autocomplete="new-password" placeholder="Nhập lại mật khẩu mới" required />
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" id="btn-fp-resend" class="btn btn-outline btn-sm">Gửi lại mã</button>
+              <button type="button" id="btn-fp-change-phone" class="btn btn-ghost btn-sm">Đổi số điện thoại</button>
+            </div>
+            <div class="form-actions">
+              <button type="button" id="btn-fp-login2" class="btn btn-outline">Về đăng nhập</button>
+              <button type="submit" id="btn-fp-reset" class="btn btn-primary">Đặt lại mật khẩu</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+    focusHeadingOrMain();
+
+    const otpEl = root.querySelector('#fp-otp');
+    const pwdEl = root.querySelector('#fp-newpwd');
+    const confEl = root.querySelector('#fp-confirm');
+    const err = root.querySelector('#fp2-error');
+    const statusEl = root.querySelector('#fp2-status');
+
+    root.querySelector('#fp-step2-form').addEventListener('input', () => {
+      dirty = true;
+    });
+    root.querySelector('#btn-fp-login2').addEventListener('click', () => navigate('/login'));
+    root.querySelector('#btn-fp-change-phone').addEventListener('click', () => {
+      forgotFlowState.step = 1;
+      dirty = false;
+      renderStep();
+    });
+
+    root.querySelector('#btn-fp-resend').addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      otpEl.value = '';
+      err.hidden = true;
+      statusEl.hidden = true;
+      const res = await apiRequest('/api/auth/forgot-password', {
+        method: 'POST',
+        body: { phone: forgotFlowState.phone },
+        skipAuth: true,
+      });
+      btn.disabled = false;
+      if (res.ok) {
+        statusEl.textContent = 'Đã gửi lại mã OTP mới. Mã cũ đã bị hủy, vui lòng nhập mã mới nhất.';
+        statusEl.hidden = false;
+        showToast('Đã gửi lại mã OTP mới', 'success');
+      } else {
+        err.textContent = res.message;
+        err.hidden = false;
+      }
+      otpEl.focus();
+    });
+
+    root.querySelector('#fp-step2-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const submitBtn = root.querySelector('#btn-fp-reset');
+      err.hidden = true;
+      statusEl.hidden = true;
+      const otp = otpEl.value.trim();
+      const new_password = pwdEl.value;
+      const confirm = confEl.value;
+
+      if (!/^\d{6}$/.test(otp)) {
+        err.textContent = 'Mã OTP phải gồm đúng 6 chữ số.';
+        err.hidden = false;
+        otpEl.setAttribute('aria-invalid', 'true');
+        otpEl.focus();
+        return;
+      }
+      if (new_password.length < 6) {
+        err.textContent = 'Mật khẩu mới phải có tối thiểu 6 ký tự.';
+        err.hidden = false;
+        pwdEl.focus();
+        return;
+      }
+      if (new_password !== confirm) {
+        err.textContent = 'Mật khẩu xác nhận không khớp.';
+        err.hidden = false;
+        confEl.focus();
+        return;
+      }
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Đang đặt lại...';
+      const res = await apiRequest('/api/auth/reset-password', {
+        method: 'POST',
+        body: { phone: forgotFlowState.phone, otp, new_password },
+        skipAuth: true,
+      });
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Đặt lại mật khẩu';
+
+      if (!res.ok) {
+        err.textContent = res.message;
+        err.hidden = false;
+        otpEl.value = '';
+        otpEl.setAttribute('aria-invalid', 'true');
+        otpEl.focus();
+        return;
+      }
+
+      dirty = false;
+      clearDirtyGuard();
+      setAuthBanner('Đã đặt lại mật khẩu thành công. Vui lòng đăng nhập lại.');
+      await navigate('/login', { replace: true, skipDirtyCheck: true });
+    });
+  };
+
+  renderStep();
+}
+
+export async function renderProfileView(root, onUserUpdated) {
+  clearDirtyGuard();
+  root.innerHTML = renderSkeleton('Đang tải hồ sơ cá nhân...');
+
+  const res = await apiRequest('/api/profile');
+  if (!res.ok) {
+    root.innerHTML = `
+      <div class="back-bar"><button type="button" id="btn-prof-err-back" class="btn btn-outline btn-sm">← Quay lại</button></div>
+      <div class="inline-notice notice-danger" role="alert">${escapeHtml(res.message)}</div>
+    `;
+    root.querySelector('#btn-prof-err-back').addEventListener('click', () => goBackToOrigin());
+    return;
+  }
+
+  appState.user = normalizeProfileUser(res.data);
+  onUserUpdated();
+
+  // Resolve staff facility names if staff has assignment IDs
+  let facilityLabel = '';
+  if (appState.user.branchId) {
+    const [brRes, depRes, rmRes] = await Promise.all([
+      apiRequest(`/api/branches/${encodeURIComponent(appState.user.branchId)}`),
+      appState.user.departmentId ? apiRequest(`/api/departments/${encodeURIComponent(appState.user.departmentId)}`) : Promise.resolve({ ok: false }),
+      appState.user.roomId ? apiRequest(`/api/rooms/${encodeURIComponent(appState.user.roomId)}`) : Promise.resolve({ ok: false }),
+    ]);
+    facilityLabel = [
+      brRes.ok ? brRes.data.name : `Chi nhánh #${appState.user.branchId}`,
+      depRes.ok ? depRes.data.name : appState.user.departmentId ? `Khoa #${appState.user.departmentId}` : '',
+      rmRes.ok ? rmRes.data.name : appState.user.roomId ? `Phòng #${appState.user.roomId}` : '',
+    ]
+      .filter(Boolean)
+      .join(' → ');
+  }
+
+  let mode = 'view';
+  let dirty = false;
+
+  const render = () => {
+    const u = appState.user;
+    setDirtyGuard(() => mode !== 'view' && dirty);
+
+    if (mode === 'view') {
+      root.innerHTML = `
+        <div class="back-bar">
+          <button type="button" id="btn-profile-back" class="btn btn-outline btn-sm">← Quay lại</button>
+        </div>
+        <div class="page-header">
+          <div class="page-header-left">
+            <h1 class="page-title">Hồ sơ cá nhân</h1>
+            <p class="page-subtitle">Thông tin tài khoản trong phiên hiện tại (<code>GET /api/profile</code>)</p>
+          </div>
+          <div class="page-actions">
+            <button type="button" id="btn-profile-pwd" class="btn btn-outline">Đổi mật khẩu</button>
+            <button type="button" id="btn-profile-edit" class="btn btn-primary">Chỉnh sửa</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="kv-grid">
+            <div class="kv-item"><div class="kv-label">Họ và tên</div><div class="kv-value">${escapeHtml(u.name)}</div></div>
+            <div class="kv-item"><div class="kv-label">Vai trò</div><div class="kv-value">${escapeHtml(u.roleLabel)}</div></div>
+            <div class="kv-item"><div class="kv-label">Số điện thoại</div><div class="kv-value mono">${escapeHtml(u.phone)}</div></div>
+            <div class="kv-item"><div class="kv-label">Giới tính</div><div class="kv-value">${escapeHtml(u.genderLabel)}</div></div>
+            <div class="kv-item"><div class="kv-label">Năm sinh</div><div class="kv-value">${escapeHtml(u.yearOfBirth || '—')}</div></div>
+            <div class="kv-item"><div class="kv-label">Địa chỉ</div><div class="kv-value">${escapeHtml([u.hamletAddress, u.communeAddress, u.cityAddress].filter(Boolean).join(', ') || '—')}</div></div>
+            ${
+              facilityLabel
+                ? `<div class="kv-item"><div class="kv-label">Phân công cơ sở</div><div class="kv-value">${escapeHtml(facilityLabel)}</div></div>`
+                : ''
+            }
+            ${
+              u.role === 'patient'
+                ? `
+              <div class="kv-item"><div class="kv-label">Nghề nghiệp</div><div class="kv-value">${escapeHtml(u.career || '—')}</div></div>
+              <div class="kv-item"><div class="kv-label">Số thẻ BHYT</div><div class="kv-value">${escapeHtml(u.healthInsuranceNumber || '—')}</div></div>
+              <div class="kv-item"><div class="kv-label">Người thân liên hệ</div><div class="kv-value">${escapeHtml([u.nextOfKinName, u.nextOfKinPhone].filter(Boolean).join(' · ') || '—')}</div></div>
+            `
+                : ''
+            }
+          </div>
+        </div>
+      `;
+      focusHeadingOrMain();
+      root.querySelector('#btn-profile-back').addEventListener('click', () => goBackToOrigin());
+      root.querySelector('#btn-profile-edit').addEventListener('click', () => {
+        mode = 'edit';
+        dirty = false;
+        render();
+      });
+      root.querySelector('#btn-profile-pwd').addEventListener('click', () => {
+        mode = 'password';
+        dirty = false;
+        render();
+      });
+      return;
+    }
+
+    if (mode === 'edit') {
+      root.innerHTML = `
+        <div class="page-header">
+          <div class="page-header-left">
+            <h1 class="page-title">Chỉnh sửa hồ sơ cá nhân</h1>
+            <p class="page-subtitle">Cập nhật thông tin cá nhân qua <code>PUT /api/profile</code></p>
+          </div>
+        </div>
+        <div class="card">
+          <div id="prof-err" class="inline-notice notice-danger" role="alert" style="margin-bottom:12px;" hidden></div>
+          <form id="prof-edit-form" class="form-stack" novalidate>
+            <div class="field">
+              <label for="pe-name">Họ và tên <span class="req-mark" aria-hidden="true">*</span></label>
+              <input id="pe-name" type="text" value="${escapeHtml(u.name)}" required />
+            </div>
+            <div class="two-col-grid">
+              <div class="field">
+                <label for="pe-gender">Giới tính</label>
+                <select id="pe-gender">
+                  <option value="female" ${u.gender === 'female' ? 'selected' : ''}>Nữ</option>
+                  <option value="male" ${u.gender === 'male' ? 'selected' : ''}>Nam</option>
+                  <option value="other" ${u.gender === 'other' ? 'selected' : ''}>Khác</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="pe-year">Năm sinh</label>
+                <input id="pe-year" type="number" inputmode="numeric" min="1900" max="2026" value="${escapeHtml(u.yearOfBirth)}" placeholder="VD: 1994" />
+              </div>
+            </div>
+            <div class="three-col-grid">
+              <div class="field"><label for="pe-hamlet">Số nhà / Đường</label><input id="pe-hamlet" type="text" value="${escapeHtml(u.hamletAddress)}" /></div>
+              <div class="field"><label for="pe-commune">Phường / Xã</label><input id="pe-commune" type="text" value="${escapeHtml(u.communeAddress)}" /></div>
+              <div class="field"><label for="pe-city">Tỉnh / Thành phố</label><input id="pe-city" type="text" value="${escapeHtml(u.cityAddress)}" /></div>
+            </div>
+            ${
+              u.role === 'patient'
+                ? `
+              <div class="two-col-grid">
+                <div class="field"><label for="pe-career">Nghề nghiệp</label><input id="pe-career" type="text" value="${escapeHtml(u.career)}" /></div>
+                <div class="field"><label for="pe-bhyt">Số thẻ BHYT</label><input id="pe-bhyt" type="text" value="${escapeHtml(u.healthInsuranceNumber)}" /></div>
+              </div>
+            `
+                : ''
+            }
+            <div class="form-actions">
+              <button type="button" id="btn-pe-cancel" class="btn btn-outline">Hủy</button>
+              <button type="submit" id="btn-pe-save" class="btn btn-primary">Lưu</button>
+            </div>
+          </form>
+        </div>
+      `;
+      focusHeadingOrMain();
+      const form = root.querySelector('#prof-edit-form');
+      form.addEventListener('input', () => {
+        dirty = true;
+      });
+      root.querySelector('#btn-pe-cancel').addEventListener('click', async () => {
+        if (dirty) {
+          const ok = await confirmDialog({
+            title: 'Rời khỏi biểu mẫu chưa lưu?',
+            message: 'Các chỉnh sửa hồ sơ cá nhân chưa được lưu.',
+            confirmLabel: 'Bỏ thay đổi',
+            cancelLabel: 'Tiếp tục chỉnh sửa',
+            danger: true,
+          });
+          if (!ok) return;
+        }
+        mode = 'view';
+        dirty = false;
+        render();
+      });
+
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = root.querySelector('#btn-pe-save');
+        const err = root.querySelector('#prof-err');
+        err.hidden = true;
+
+        const payload = {
+          full_name: root.querySelector('#pe-name').value.trim(),
+          gender: root.querySelector('#pe-gender').value,
+        };
+        const yRaw = root.querySelector('#pe-year').value.trim();
+        if (yRaw) payload.year_of_birth = Number(yRaw);
+        const hamlet = root.querySelector('#pe-hamlet').value.trim();
+        const commune = root.querySelector('#pe-commune').value.trim();
+        const city = root.querySelector('#pe-city').value.trim();
+        payload.hamlet_address = hamlet || null;
+        payload.commune_address = commune || null;
+        payload.city_address = city || null;
+        if (u.role === 'patient') {
+          payload.career = root.querySelector('#pe-career')?.value.trim() || null;
+          payload.health_insurance_number = root.querySelector('#pe-bhyt')?.value.trim() || null;
+        }
+
+        btn.disabled = true;
+        btn.textContent = 'Đang lưu...';
+        const putRes = await apiRequest('/api/profile', { method: 'PUT', body: payload });
+        btn.disabled = false;
+        btn.textContent = 'Lưu';
+        if (!putRes.ok) {
+          err.textContent = putRes.message;
+          err.hidden = false;
+          return;
+        }
+        appState.user = normalizeProfileUser(putRes.data);
+        onUserUpdated();
+        showToast('Đã cập nhật hồ sơ cá nhân', 'success');
+        mode = 'view';
+        dirty = false;
+        render();
+      });
+      return;
+    }
+
+    // Change password mode
+    root.innerHTML = `
+      <div class="page-header">
+        <div class="page-header-left">
+          <h1 class="page-title">Đổi mật khẩu</h1>
+          <p class="page-subtitle">Cập nhật mật khẩu tài khoản hiện tại (<code>POST /api/auth/change-password</code>)</p>
+        </div>
+      </div>
+      <div class="card">
+        <div id="pwd-err" class="inline-notice notice-danger" role="alert" style="margin-bottom:12px;" hidden></div>
+        <form id="prof-pwd-form" class="form-stack" novalidate>
+          <div class="field">
+            <label for="cp-old">Mật khẩu hiện tại <span class="req-mark" aria-hidden="true">*</span></label>
+            <input id="cp-old" type="password" autocomplete="current-password" required />
+          </div>
+          <div class="field">
+            <label for="cp-new">Mật khẩu mới <span class="req-mark" aria-hidden="true">*</span></label>
+            <input id="cp-new" type="password" autocomplete="new-password" placeholder="Tối thiểu 6 ký tự, khác mật khẩu cũ" required />
+          </div>
+          <div class="field">
+            <label for="cp-conf">Xác nhận mật khẩu mới <span class="req-mark" aria-hidden="true">*</span></label>
+            <input id="cp-conf" type="password" autocomplete="new-password" required />
+          </div>
+          <div class="form-actions">
+            <button type="button" id="btn-cp-cancel" class="btn btn-outline">Hủy</button>
+            <button type="submit" id="btn-cp-save" class="btn btn-primary">Lưu</button>
+          </div>
+        </form>
+      </div>
+    `;
+    focusHeadingOrMain();
+    const form = root.querySelector('#prof-pwd-form');
+    form.addEventListener('input', () => {
+      dirty = true;
+    });
+    root.querySelector('#btn-cp-cancel').addEventListener('click', () => {
+      mode = 'view';
+      dirty = false;
+      render();
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const err = root.querySelector('#pwd-err');
+      const btn = root.querySelector('#btn-cp-save');
+      err.hidden = true;
+      const old_password = root.querySelector('#cp-old').value;
+      const new_password = root.querySelector('#cp-new').value;
+      const confirm_password = root.querySelector('#cp-conf').value;
+
+      if (new_password !== confirm_password) {
+        err.textContent = 'Mật khẩu xác nhận không khớp.';
+        err.hidden = false;
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = 'Đang lưu...';
+      const chRes = await apiRequest('/api/auth/change-password', {
+        method: 'POST',
+        body: { old_password, new_password, confirm_password },
+      });
+      btn.disabled = false;
+      btn.textContent = 'Lưu';
+      if (!chRes.ok) {
+        err.textContent = chRes.message;
+        err.hidden = false;
+        return;
+      }
+      showToast('Đã đổi mật khẩu thành công', 'success');
+      mode = 'view';
+      dirty = false;
+      render();
+    });
+  };
+
+  render();
+}
+
+export async function renderNotificationsView(root, onUnreadChange) {
+  clearDirtyGuard();
+  const cache = appState.viewCache.notifications;
+  const PAGE_LIMIT = 10;
+  let items = [];
+  let pushRegistered = false;
+  let pushStatusNote = '';
+
+  const load = async () => {
+    root.innerHTML = renderSkeleton('Đang tải hộp thư thông báo...');
+    const res = await apiRequest(`/api/notifications?page=${cache.page}&limit=${PAGE_LIMIT}`);
+    if (!res.ok) {
+      root.innerHTML = `
+        <div class="card">
+          <h1 class="page-title">Hộp thư thông báo</h1>
+          <div class="inline-notice notice-danger" role="alert" style="margin:12px 0;">${escapeHtml(res.message)}</div>
+          <button type="button" id="btn-noti-retry" class="btn btn-primary btn-sm">Thử lại</button>
+        </div>
+      `;
+      root.querySelector('#btn-noti-retry').addEventListener('click', load);
+      return;
+    }
+    items = Array.isArray(res.data) ? res.data : [];
+    const unread = items.filter((n) => String(n.is_read) !== '1').length;
+    appState.unreadCount = unread;
+    onUnreadChange();
+    if (!cache.selectedId || !items.some((i) => String(i.id) === String(cache.selectedId))) {
+      cache.selectedId = items[0] ? String(items[0].id) : null;
+    }
+    render();
+  };
+
+  const mapTypeLabel = (type) => {
+    if (type === 'prescription') return 'Đơn thuốc mới';
+    if (type === 'lab_request') return 'Chỉ định xét nghiệm';
+    return type || 'Thông báo hệ thống';
+  };
+
+  const render = () => {
+    const selected = items.find((i) => String(i.id) === String(cache.selectedId)) || null;
+    const targetRecordId = selected?.data?.medical_record_id ?? null;
+
+    root.innerHTML = `
+      <div class="page-header">
+        <div class="page-header-left">
+          <h1 class="page-title">Hộp thư thông báo</h1>
+          <p class="page-subtitle">Hiển thị nội dung chung; dữ liệu lâm sàng chỉ mở trong hồ sơ sau khi xác minh quyền truy cập.</p>
+        </div>
+        <div class="page-actions">
+          <button type="button" id="btn-noti-reload" class="btn btn-outline btn-sm">Tải lại</button>
+          <button type="button" id="btn-enable-push" class="btn ${pushRegistered ? 'btn-outline' : 'btn-primary'} btn-sm">
+            ${pushRegistered ? 'Đã đăng ký nhận thông báo' : 'Bật thông báo'}
+          </button>
+        </div>
+      </div>
+
+      ${pushStatusNote ? `<div class="inline-notice notice-info" role="status">${escapeHtml(pushStatusNote)}</div>` : ''}
+
+      ${
+        items.length === 0
+          ? `<div class="card"><div class="empty-state">Chưa có thông báo nào ở trang ${cache.page}.</div></div>`
+          : `
+        <div class="split-grid">
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">Danh sách (Trang ${cache.page} · ${items.length} mục)</h2>
+              <span class="badge badge-info">Chưa đọc: ${items.filter((n) => String(n.is_read) !== '1').length}</span>
+            </div>
+            <div class="card-list">
+              ${items
+                .map((n) => {
+                  const isRead = String(n.is_read) === '1';
+                  return `
+                    <div class="list-card ${String(n.id) === String(cache.selectedId) ? 'selected' : ''}" data-noti-select="${escapeHtml(n.id)}" tabindex="0" role="button">
+                      <div class="list-card-row">
+                        <strong>${escapeHtml(n.title || mapTypeLabel(n.type))}</strong>
+                        <span class="badge ${isRead ? 'badge-neutral' : 'badge-info'}">${isRead ? 'Đã đọc' : 'Chưa đọc'}</span>
+                      </div>
+                      <div class="muted">Bạn có thông báo mới · ${formatTime(n.created_at)}</div>
+                    </div>
+                  `;
+                })
+                .join('')}
+            </div>
+            <div class="pagination">
+              <span>Trang ${cache.page}</span>
+              <div class="pagination-controls">
+                <button type="button" class="btn btn-outline btn-sm" id="noti-prev" ${cache.page <= 1 ? 'disabled' : ''}>Trang trước</button>
+                <button type="button" class="btn btn-outline btn-sm" id="noti-next" ${items.length < PAGE_LIMIT ? 'disabled' : ''}>Trang sau</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card" id="noti-detail-panel">
+            ${
+              selected
+                ? `
+              <div class="card-header">
+                <h2 class="card-title">${escapeHtml(selected.title || mapTypeLabel(selected.type))}</h2>
+                <span class="badge ${String(selected.is_read) === '1' ? 'badge-neutral' : 'badge-info'}">${
+                  String(selected.is_read) === '1' ? 'Đã đọc' : 'Chưa đọc'
+                }</span>
+              </div>
+              <p class="muted">Loại: ${escapeHtml(mapTypeLabel(selected.type))} · Thời điểm: ${formatTime(selected.created_at)}</p>
+              <p><strong>Bản xem trước đẩy:</strong> Bạn có thông báo mới</p>
+              <p>${escapeHtml(selected.body || 'Vui lòng mở hồ sơ để xem chi tiết được cấp quyền.')}</p>
+              <div id="noti-target-alert" class="inline-notice notice-warn" role="alert" hidden></div>
+              <div class="page-actions" style="margin-top:12px;">
+                ${
+                  String(selected.is_read) !== '1'
+                    ? `<button type="button" id="btn-noti-read" class="btn btn-outline btn-sm">Đánh dấu đã đọc</button>`
+                    : ''
+                }
+                ${
+                  targetRecordId
+                    ? `<button type="button" id="btn-noti-open" class="btn btn-primary btn-sm">Mở hồ sơ ${escapeHtml(formatRecordCode(targetRecordId))}</button>`
+                    : ''
+                }
+                <button type="button" id="btn-noti-delete" class="btn btn-danger-soft btn-sm">Xóa</button>
+              </div>
+            `
+                : `<div class="empty-state">Chọn một thông báo để xem chi tiết.</div>`
+            }
+          </div>
+        </div>
+      `
+      }
+    `;
+
+    focusHeadingOrMain();
+    if (cache.scrollY) {
+      window.scrollTo(0, cache.scrollY);
+      cache.scrollY = 0;
+    }
+
+    root.querySelector('#btn-noti-reload')?.addEventListener('click', load);
+
+    root.querySelector('#btn-enable-push')?.addEventListener('click', async () => {
+      let perm = 'granted';
+      if (typeof window.Notification !== 'undefined' && typeof window.Notification.requestPermission === 'function') {
+        try {
+          perm = await window.Notification.requestPermission();
+        } catch {
+          perm = 'denied';
+        }
+      }
+      if (perm === 'denied') {
+        pushStatusNote = 'Trình duyệt đang từ chối quyền thông báo đẩy. Bạn vẫn có thể sử dụng hộp thư thông báo bình thường.';
+        render();
+        return;
+      }
+      const tokenStr = `web_token_${appState.user.id}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      const regRes = await apiRequest('/api/notifications/register_token', {
+        method: 'POST',
+        body: { fcm_token: tokenStr, device_type: 'web' },
+      });
+      if (!regRes.ok) {
+        showToast(regRes.message, 'error');
+        return;
+      }
+      pushRegistered = true;
+      pushStatusNote = 'Đã đăng ký token thiết bị web vào phiên hiện tại (POST /api/notifications/register_token). Dịch vụ gửi push ngoài cần xác minh riêng.';
+      showToast('Đã đăng ký nhận thông báo cho phiên này', 'success');
+      render();
+    });
+
+    root.querySelectorAll('[data-noti-select]').forEach((el) => {
+      const selectFn = () => {
+        cache.selectedId = el.dataset.notiSelect;
+        render();
+      };
+      el.addEventListener('click', selectFn);
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          selectFn();
+        }
+      });
+    });
+
+    root.querySelector('#noti-prev')?.addEventListener('click', async () => {
+      cache.page = Math.max(1, cache.page - 1);
+      await load();
+    });
+    root.querySelector('#noti-next')?.addEventListener('click', async () => {
+      cache.page += 1;
+      await load();
+    });
+
+    root.querySelector('#btn-noti-read')?.addEventListener('click', async () => {
+      const res = await apiRequest(`/api/notifications/${encodeURIComponent(selected.id)}`, {
+        method: 'PUT',
+        body: {},
+      });
+      if (!res.ok) {
+        showToast(res.message, 'error');
+        return;
+      }
+      showToast('Đã đánh dấu đã đọc', 'success');
+      await load();
+    });
+
+    root.querySelector('#btn-noti-open')?.addEventListener('click', async () => {
+      const alertEl = root.querySelector('#noti-target-alert');
+      alertEl.hidden = true;
+      // Verify server access before navigating into clinical record
+      const checkRes = await apiRequest(`/api/medical_records/${encodeURIComponent(targetRecordId)}`);
+      if (!checkRes.ok) {
+        alertEl.textContent = `Không thể mở hồ sơ đích (${formatRecordCode(targetRecordId)}): ${checkRes.message}. Bạn được giữ lại tại hộp thư.`;
+        alertEl.hidden = false;
+        return;
+      }
+      cache.scrollY = window.scrollY;
+      if (selected.type === 'prescription' || selected.type === 'lab_request') {
+        appState.viewCache.recordTabs[String(targetRecordId)] = 'orders';
+      }
+      await navigate(`/records/${encodeURIComponent(targetRecordId)}`, {
+        origin: {
+          type: 'notifications',
+          label: 'Quay lại thông báo',
+          path: '/notifications',
+        },
+      });
+    });
+
+    root.querySelector('#btn-noti-delete')?.addEventListener('click', async (e) => {
+      const ok = await confirmDialog({
+        title: 'Xóa thông báo?',
+        message: `Xóa mục "${selected.title || mapTypeLabel(selected.type)}" (${formatTime(selected.created_at)}) khỏi hộp thư?`,
+        confirmLabel: 'Xóa thông báo',
+        danger: true,
+        opener: e.currentTarget,
+      });
+      if (!ok) return;
+      const res = await apiRequest(`/api/notifications/${encodeURIComponent(selected.id)}`, { method: 'DELETE' });
+      if (!res.ok) {
+        showToast(res.message, 'error');
+        return;
+      }
+      showToast('Đã xóa thông báo', 'success');
+      cache.selectedId = null;
+      await load();
+    });
+  };
+
+  await load();
+}

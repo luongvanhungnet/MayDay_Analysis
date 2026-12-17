@@ -1,4 +1,5 @@
 import { Context, check, fail, id, one, required, sql, str, tx } from './core';
+import {nativeTemplateSections, nativeTemplateStudio} from './native-template-studio';
 
 const codePattern = /^[A-Z][A-Z0-9_]{2,49}$/;
 const flags = ['0','1'];
@@ -41,10 +42,33 @@ export async function templateDetail(code:string) {
 async function list(c:Context) {
   const page=id(c.query.page ?? 1), limit=id(c.query.limit ?? 100);
   check(limit<=100 && Number.isSafeInteger(page*limit));
-  const items=await sql('SELECT * FROM templates ORDER BY code_template');
+  const items=await templatesInstalled()?await sql('SELECT * FROM templates ORDER BY code_template'):
+    await sql(`${nativeTemplates} SELECT code_template,name,description,version,is_active,record_type,created_at,updated_at FROM available`,[c.actor.role==='admin',c.actor.person]);
   items.sort((a,b)=>a.code_template.localeCompare(b.code_template));
   c.extra.total=items.length;
   return items.slice((page-1)*limit,page*limit);
+}
+
+async function templatesInstalled() {
+  return (await one(`SELECT to_regclass('templates') IS NOT NULL AS present`)).present;
+}
+
+const nativeTemplates=`WITH available AS (
+  SELECT DISTINCT ON (m.ma_code) m.ma_mau, m.ma_code AS code_template, m.ten_mau AS name,
+    m.mo_ta AS description, m.phien_ban::text AS version, (m.trang_thai='DANG_DUNG')::int::text AS is_active,
+    NULL::text AS record_type, m.thoi_diem_tao AS created_at, m.thoi_diem_cap_nhat AS updated_at
+  FROM maubieu m WHERE ($1::boolean AND m.pham_vi_chia_se IS DISTINCT FROM 'RIENG_TU') OR m.ma_nguoi_tao=$2 OR
+    (m.trang_thai='DANG_DUNG' AND m.pham_vi_chia_se='CONG_KHAI')
+  ORDER BY m.ma_code, m.phien_ban DESC
+)`;
+
+async function nativeTemplateDetail(c:Context,code:string) {
+  const template=await one(`${nativeTemplates}
+    SELECT ma_mau,code_template,code_template AS template_id,name,description,version,is_active,record_type,created_at,updated_at
+    FROM available WHERE code_template=$3`,[c.actor.role==='admin',c.actor.person,code]);
+  check(template,9992);
+  const {ma_mau,...data}=template;
+  return {...data,sections:await nativeTemplateSections(ma_mau)};
 }
 
 // Lock the same template across all structural edits and reject edits once used.
@@ -179,12 +203,13 @@ async function mutateQuestion(c:Context) {
 
 export async function templates(c:Context):Promise<any>{
   const {method,parts:p,actor,body}=c;
+  if(p[1]==='studio'&&!await templatesInstalled())return nativeTemplateStudio(c);
   if(method!=='GET') check(actor.role==='admin',1009);
   if(method==='GET'&&p.length===2&&p[1]==='all')return list(c);
   if(p.length===2){
     if(/^\d+$/.test(p[1]))fail(9992);
     const code=text(p[1],codePattern);
-    if(method==='GET')return templateDetail(code);
+    if(method==='GET')return await templatesInstalled()?templateDetail(code):nativeTemplateDetail(c,code);
     if(method==='PUT')return tx(()=>saveTemplate(body,code));
     if(method==='DELETE')return tx(async()=>{
       await editable(code);

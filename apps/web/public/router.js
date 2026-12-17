@@ -6,6 +6,8 @@ import { confirmUnsavedLeave, revokeAllBlobUrls } from './api.js';
 export const appState = {
   user: null, // normalized { id, roleId, role, roleLabel, name, phone, phoneMasked, gender, yearOfBirth, ... }
   unreadCount: 0,
+  nativeSchema: false,
+  otpAvailable: true,
   fixtureConfig: {
     fixtureMode: false,
     patientSearchFixture: false,
@@ -81,7 +83,7 @@ export function getDefaultHomeForRole(role) {
     case 'doctor':
       return '/staff/queue';
     default:
-      return '/login';
+      return '/profile';
   }
 }
 

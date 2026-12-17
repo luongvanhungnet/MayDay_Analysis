@@ -13,7 +13,7 @@ Frontend web responsive (Desktop `1440×900` và Mobile `390×844`) kết nối 
   - [app.js](public/app.js) và các màn hình `views/auth.js`, `views/admin.js`, `views/patient.js`, `views/staff.js`, `views/record.js`.
 - Tài liệu nghiệm thu & bàn giao:
   - [INTEGRATION_MATRIX.md](INTEGRATION_MATRIX.md): Ma trận 100 thao tác API + phân loại bằng chứng Bước 4 (`54 UI E2E thật / 44 API hợp đồng thật / 2 Mô phỏng fixture cô lập`).
-  - [EVIDENCE_SUMMARY.json](EVIDENCE_SUMMARY.json): Dữ liệu bằng chứng sinh tự động từ lần chạy `test-local.mjs`.
+  - [EVIDENCE_SUMMARY.json](EVIDENCE_SUMMARY.json): Báo cáo lưu cùng bản bàn giao. Các lần chạy mới của `test-local.mjs` ghi báo cáo vào `.data/runs/web-*/EVIDENCE_SUMMARY.json`.
   - [STEP4_TEST_REPORT.md](STEP4_TEST_REPORT.md): Báo cáo kiểm thử Bước 4 (Desktop/Mobile, 5 lỗi đã sửa, so sánh mốc `npm run test:api`).
   - [STEP5_HANDOVER.md](STEP5_HANDOVER.md): Gói bàn giao và kịch bản diễn tập mô phỏng theo 4 vai trò QT/BN/ĐD/BS (ghi rõ chưa có đại diện nghiệp vụ thật ký duyệt).
 - Kiểm thử:
@@ -69,6 +69,7 @@ API_URL=http://127.0.0.1:3000 WEB_FIXTURE_MODE=1 WEB_SERVE_DIST=1 WEB_FIXTURE_AD
    - **Tải lại dữ liệu trong phiên:** Nút **Tải lại** trên Hàng đợi (`/staff/queue`), Chi tiết hồ sơ (`/records/:id`) và tab Toa & XN gọi lại API thật, giữ nguyên phiên RAM và cập nhật bàn giao tức thì.
 2. **Cách dựng & đặt lại dữ liệu diễn tập thủ công (`--serve`):**
    - Chạy `npm run build` rồi `PGUSER=... PGPASSWORD=... PGPORT=... node apps/web/test-local.mjs --serve` để tự động tạo DB PostgreSQL tạm `mayday_test_serve_*`, khởi chạy NestJS thật (`MAYDAY_CLINIC_BRANCH_ID=1`) và frontend từ `apps/web/dist/` (cổng mặc định `http://127.0.0.1:4173`, tự chọn cổng rảnh nếu bận), nạp sẵn 4 vai trò (`QT Mai`, `ĐD Linh`, `BS Minh`, `BS Vy`, `Nguyễn Mẫu An`, `Bệnh Nhân Khác`, `ĐD Ngoài Phạm Vi` · cùng mật khẩu `Demo@1234`), mẫu `MAU_DA_LIEU` và quy tắc sàng lọc.
+   - Đặt `MAYDAY_CLOUD_SCHEMA` để dùng bản dump cấu trúc cloud và `WEB_PORT` để chọn cổng. Có thể đổi tài khoản quản trị thử nghiệm bằng `MAYDAY_DEMO_ADMIN_PHONE` và `MAYDAY_DEMO_ADMIN_PASSWORD`. Các thiết lập này chỉ áp dụng cho database tạm của chế độ diễn tập.
    - Nhấn `Ctrl+C` (`SIGINT`/`SIGTERM`) sẽ dừng cả Web + NestJS và tự động xóa DB tạm (`dropdb --force`); chạy lại `--serve` luôn bắt đầu từ dữ liệu sạch.
    - Nếu chỉ muốn đặt lại fixture trong bộ nhớ mà không khởi động lại server, gọi `POST /api/web-fixtures/reset` kèm header `X-Web-Fixture-Admin-Key` (in ra khi khởi động `--serve`).
 3. **Cách lấy mã OTP thử nghiệm cục bộ (không gọi SMS/nhà cung cấp thật):**

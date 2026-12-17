@@ -319,24 +319,12 @@ export async function renderPatientSearchView(root) {
     return;
   }
 
-  if (!appState.fixtureConfig.patientSearchFixture) {
-    root.innerHTML = `
-      <div class="back-bar"><button type="button" id="btn-ps-back" class="btn btn-outline btn-sm">← Quay lại hàng đợi</button></div>
-      <div class="card">
-        <h1 class="page-title">Tìm bệnh nhân</h1>
-        <div class="inline-notice notice-warn" style="margin-top:12px;">
-          <strong>Đang chặn tích hợp:</strong> Backend hiện chưa có handler <code>GET /api/doctor/patients</code> và <code>POST /api/doctor/patients</code>, đồng thời chế độ fixture thử nghiệm (<code>WEB_FIXTURE_MODE</code>) đang tắt. Vui lòng dùng <strong>Hàng đợi khám</strong> để mở hồ sơ thật.
-        </div>
-      </div>
-    `;
-    root.querySelector('#btn-ps-back').addEventListener('click', () => navigate('/staff/queue'));
-    return;
-  }
+  const fixture = appState.fixtureConfig.patientSearchFixture;
 
   const cache = appState.viewCache.patientSearch;
   let createMode = false;
   let createError = '';
-  let createDraft = { full_name: '', phone: '', gender: 'female', year_of_birth: '1994' };
+  let createDraft = { full_name: '', phone: '', gender: fixture ? 'female' : '', year_of_birth: fixture ? '1994' : '' };
 
   const runSearch = async (page = cache.page) => {
     const body = {
@@ -347,7 +335,10 @@ export async function renderPatientSearchView(root) {
       page,
       limit: 6,
     };
-    const res = await apiRequest('/api/web-fixtures/doctor/patients/search', { method: 'POST', body });
+    const filters = new URLSearchParams(Object.entries(body).filter(([key, value]) => value != null && value !== '' && (key !== 'gender' || value !== 'all')));
+    const res = fixture
+      ? await apiRequest('/api/web-fixtures/doctor/patients/search', { method: 'POST', body })
+      : await apiRequest(`/api/doctor/patients?${filters}`);
     if (!res.ok) {
       showToast(res.message, 'error');
       return false;
@@ -363,12 +354,11 @@ export async function renderPatientSearchView(root) {
       root.innerHTML = `
         <div class="back-bar">
           <button type="button" id="btn-create-back-search" class="btn btn-outline btn-sm">← Về kết quả tìm kiếm</button>
-          <span class="badge badge-warn">Fixture cô lập · POST /api/doctor/patients (chưa có handler BE)</span>
+          ${fixture ? '<span class="badge badge-warn">Dữ liệu thử nghiệm</span>' : ''}
         </div>
         <div class="page-header">
           <div class="page-header-left">
-            <h1 class="page-title">Tạo bệnh nhân mới (Fixture mô phỏng)</h1>
-            <p class="page-subtitle">Thử nhập số trùng (VD: <code>0900000123</code>) để kiểm tra mã <code>9996</code> giữ biểu mẫu và quay về đối chiếu.</p>
+            <h1 class="page-title">Tạo bệnh nhân mới</h1>
           </div>
         </div>
         <div class="card">
@@ -385,13 +375,15 @@ export async function renderPatientSearchView(root) {
           <form id="create-pat-form" class="form-stack" novalidate>
             <div class="field"><label for="cp-name">Họ và tên <span class="req-mark">*</span></label><input id="cp-name" type="text" value="${escapeHtml(createDraft.full_name)}" required /></div>
             <div class="field"><label for="cp-phone">Số điện thoại <span class="req-mark">*</span></label><input id="cp-phone" type="tel" inputmode="tel" value="${escapeHtml(createDraft.phone)}" required /></div>
+            ${fixture ? '' : '<div class="field"><label for="cp-password">Mật khẩu ban đầu <span class="req-mark">*</span></label><input id="cp-password" type="password" autocomplete="new-password" minlength="6" required /></div>'}
             <div class="two-col-grid">
               <div class="field">
                 <label for="cp-gender">Giới tính</label>
                 <select id="cp-gender">
+                  <option value="">Chưa cập nhật</option>
                   <option value="female" ${createDraft.gender === 'female' ? 'selected' : ''}>Nữ</option>
                   <option value="male" ${createDraft.gender === 'male' ? 'selected' : ''}>Nam</option>
-                  <option value="other" ${createDraft.gender === 'other' ? 'selected' : ''}>Khác</option>
+                  ${appState.nativeSchema ? '' : `<option value="other" ${createDraft.gender === 'other' ? 'selected' : ''}>Khác</option>`}
                 </select>
               </div>
               <div class="field"><label for="cp-year">Năm sinh</label><input id="cp-year" type="number" inputmode="numeric" value="${escapeHtml(createDraft.year_of_birth)}" /></div>
@@ -421,13 +413,14 @@ export async function renderPatientSearchView(root) {
           gender: root.querySelector('#cp-gender').value,
           year_of_birth: root.querySelector('#cp-year').value,
         };
-        const res = await apiRequest('/api/web-fixtures/doctor/patients', {
+        const res = await apiRequest(fixture ? '/api/web-fixtures/doctor/patients' : '/api/doctor/patients', {
           method: 'POST',
           body: {
             full_name: createDraft.full_name,
             phone: createDraft.phone,
-            gender: createDraft.gender,
-            year_of_birth: Number(createDraft.year_of_birth),
+            gender: createDraft.gender || null,
+            year_of_birth: createDraft.year_of_birth ? Number(createDraft.year_of_birth) : null,
+            ...(fixture ? {} : { password: root.querySelector('#cp-password').value }),
           },
         });
         if (!res.ok) {
@@ -437,8 +430,8 @@ export async function renderPatientSearchView(root) {
         }
         createMode = false;
         createError = '';
-        showToast('Đã tạo bệnh nhân trong fixture mô phỏng', 'success');
-        await navigate(`/staff/patients/${encodeURIComponent(res.data.patient_id)}`, {
+        showToast('Đã tạo bệnh nhân', 'success');
+        await navigate(`/staff/patients/${encodeURIComponent(res.data.patient_id ?? res.data.user_id)}`, {
           origin: { type: 'patient-search', label: 'Quay lại kết quả', path: '/staff/patients' },
         });
       });
@@ -454,7 +447,7 @@ export async function renderPatientSearchView(root) {
       <div class="page-header">
         <div class="page-header-left">
           <h1 class="page-title">Tìm bệnh nhân</h1>
-          <p class="page-subtitle">Mô phỏng <code>GET/POST /api/doctor/patients</code> (BE chưa có handler). Kết quả chỉ hiện tên, năm sinh và điện thoại che.</p>
+          <p class="page-subtitle">Tìm bệnh nhân đã khám tại chi nhánh hoặc nhập đầy đủ số điện thoại của bệnh nhân mới.</p>
         </div>
       </div>
 
@@ -513,7 +506,7 @@ export async function renderPatientSearchView(root) {
         <div class="card">
           <div class="card-header">
             <h2 class="card-title">Kết quả tìm kiếm (${cache.results.total})</h2>
-            <span class="badge badge-warn">Nguồn: Fixture</span>
+            ${fixture ? '<span class="badge badge-warn">Dữ liệu thử nghiệm</span>' : ''}
           </div>
           ${
             cache.results.items.length === 0
@@ -666,7 +659,6 @@ export async function renderPatientHistoryView(root, patientId) {
         <h1 class="page-title">Lịch sử bệnh nhân #${escapeHtml(patientId)}</h1>
         <div class="inline-notice notice-warn" role="alert" style="margin-top:12px;">
           ${escapeHtml(res.message)}
-          ${res.code === 9992 ? '<div class="muted" style="margin-top:4px;">Nếu đây là bệnh nhân tạo trong fixture tìm kiếm, tài khoản chưa tồn tại trên DB backend thật vì BE chưa có POST /api/doctor/patients.</div>' : ''}
         </div>
       </div>
     `;

@@ -277,7 +277,7 @@ Chỉ dùng mã định danh mờ trong URL định tuyến. Giữ từ khóa t�
 
 | API | Kích hoạt | Điều kiện và kết quả |
 |---|---|---|
-| `GET /api/health` | Kiểm tra tình trạng dịch vụ | Không cần phiên. Truy vấn kiểm tra kết nối DB; thành công có `data.ok`. |
+| `GET /api/health` | Kiểm tra tình trạng dịch vụ | Không cần phiên. `data.ok` xác nhận kết nối PostgreSQL và `data.schema_ready` cho biết các đối tượng API chính đã có. |
 | `GET /api/testing/identity` và `GET /api/v1/testing/identity` | Bộ kiểm thử xác thực backend trước khi chạy | Chỉ môi trường test, yêu cầu header `x-mayday-test-key` và DB khớp cấu hình/marker của lần chạy. Trả cờ định danh test, tên DB và mã lần chạy. Token kiểm thử nằm trong cấu hình bộ test. |
 
 Các điểm cuối vận hành nằm ngoài 100 thao tác được đối chiếu ở trên. Nguồn route và điều kiện kiểm tra nằm trong [controller API](../apps/api/src/main.ts).

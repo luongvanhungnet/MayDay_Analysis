@@ -1,10 +1,12 @@
-import {Context,check,required,fail,id,int,one,sql,str} from './core'
+import {Context,check,required,fail,id,int,one,sql,str,hasColumn} from './core'
 import {facilities} from './facilities'
 
 const timestamps='thoi_diem_tao created_at, thoi_diem_cap_nhat updated_at'
-const branchCols='ma_chi_nhanh id,ten_chi_nhanh name,dia_chi address,so_dien_thoai phone,'+timestamps
+const branchCols=`ma_chi_nhanh id,ten_chi_nhanh name,dia_chi address,so_dien_thoai phone,
+ (to_jsonb(chinhanh)->>'thoi_diem_tao')::timestamptz created_at,
+ (to_jsonb(chinhanh)->>'thoi_diem_cap_nhat')::timestamptz updated_at`
 const permCols='ma_quyen_han id,ten_quyen_han name,mo_ta description,'+timestamps
-const roleCols=`ma_vai_tro id,case ten_vai_tro when 'bac_si' then 'doctor' when 'benh_nhan' then 'patient' when 'dieu_duong' then 'nurse' when 'ky_thuat_vien' then 'technician' else ten_vai_tro end name, mo_ta_vai_tro description,parent_role_id,`+timestamps
+const roleCols=`ma_vai_tro id,case ten_vai_tro when 'bac_si' then 'doctor' when 'benh_nhan' then 'patient' when 'dieu_duong' then 'nurse' when 'ky_thuat_vien' then 'technician' else ten_vai_tro end name, mo_ta_vai_tro description,(to_jsonb(vaitro)->>'parent_role_id')::bigint parent_role_id,`+timestamps
 async function branches({method:m,parts:p,body:b}:Context){
  const target=p.length>1?id(p[1]):null;
  if(m==='GET'){
@@ -20,7 +22,10 @@ async function branches({method:m,parts:p,body:b}:Context){
  else {check(m==='PUT'&&target,9992);check(['name','address','phone'].some(k=>k in b),1002)}
  const name=b.name===undefined?null:str(b.name,100),address=b.address===undefined?null:str(b.address),phone=b.phone===undefined?null:str(b.phone,20)
  if(phone)check(/^0(?:[35789]\d{8}|2\d{9})$/.test(phone));
- if(target)return await one('update chinhanh set ten_chi_nhanh=coalesce($1,ten_chi_nhanh),dia_chi=coalesce($2,dia_chi),so_dien_thoai=coalesce($3,so_dien_thoai),thoi_diem_cap_nhat=clock_timestamp() where ma_chi_nhanh=$4 returning '+branchCols,[name,address,phone,target])??fail(9992)
+ if(target){
+  const timestamp=await hasColumn('chinhanh','thoi_diem_cap_nhat')?',thoi_diem_cap_nhat=clock_timestamp()':'';
+  return await one('update chinhanh set ten_chi_nhanh=coalesce($1,ten_chi_nhanh),dia_chi=coalesce($2,dia_chi),so_dien_thoai=coalesce($3,so_dien_thoai)'+timestamp+' where ma_chi_nhanh=$4 returning '+branchCols,[name,address,phone,target])??fail(9992)
+ }
  return one('insert into chinhanh(ten_chi_nhanh,dia_chi,so_dien_thoai) values($1,$2,$3) returning '+branchCols,[name,address,phone]);
 }
 function nameOf(value:any,limit:number){
@@ -37,10 +42,10 @@ async function rights({method:m,parts:p,body:b,actor:a}:Context){
  check(p[1]==='role',9992);
  const role=id(p[2]);
  const r=await one('select ten_vai_tro from vaitro where ma_vai_tro=$1',[role]);check(r,9992)
- if(m==='GET'&&p.length===3)return sql('select role_permission_id,ma_quyen_han permission_id,ten_quyen_han name,mo_ta description,thoi_diem_gan assigned_at from vaitroquyenhan join quyenhan using(ma_quyen_han) where ma_vai_tro=$1 order by permission_id',[role]);
+ if(m==='GET'&&p.length===3)return sql(`select (to_jsonb(vaitroquyenhan)->>'role_permission_id')::bigint role_permission_id,ma_quyen_han permission_id,ten_quyen_han name,mo_ta description,thoi_diem_gan assigned_at from vaitroquyenhan join quyenhan using(ma_quyen_han) where ma_vai_tro=$1 order by permission_id`,[role]);
  check(m==='DELETE'&&p[3]==='permission',9992)
  const perm=id(p[4]);check(r.ten_vai_tro!=='admin',1009)
- check(await one('delete from vaitroquyenhan where ma_vai_tro=$1 and ma_quyen_han=$2 returning role_permission_id',[role,perm]),9992)
+ check(await one('delete from vaitroquyenhan where ma_vai_tro=$1 and ma_quyen_han=$2 returning ma_quyen_han',[role,perm]),9992)
  return {}
 }
 export async function organization(c:Context):Promise<any>{
@@ -55,6 +60,7 @@ export async function organization(c:Context):Promise<any>{
  check(m==='POST',9992);required(b,'name')
  const name=nameOf(b.name,50),description=b.description==null?null:str(b.description,500),parent=b.parent_role_id==null?null:int(b.parent_role_id)
  check(!['doctor','patient','admin','nurse','technician'].includes(name),9996)
+ if(parent===null)return one('insert into vaitro(ten_vai_tro,ten_hien_thi,mo_ta_vai_tro) values($1,$1,$2) returning '+roleCols,[name,description])
  return one('insert into vaitro(ten_vai_tro,ten_hien_thi,mo_ta_vai_tro,parent_role_id) values($1,$1,$2,$3) returning '+roleCols,[name,description,parent])
  }
  if(m==='GET')return sql('select '+permCols+' from quyenhan order by id')

@@ -1,0 +1,77 @@
+import {Actor, Context, check, configuredClinicBranch, id, one, required, sql, staffBranch, str, tx} from './core';
+import {nativeRecordFrom} from './native';
+
+async function branchFor(actor:Actor,person:number){
+  if(actor.role!=='patient')return staffBranch(actor.person);
+  const previous=await one(`select nv.ma_chi_nhanh as branch ${nativeRecordFrom}
+    where h.ma_benh_nhan=$1 and h.trang_thai<>'cancelled' and nv.ma_chi_nhanh is not null
+    order by encounter.ma_phien_kham desc limit 1`,[person]);
+  return previous?.branch??configuredClinicBranch();
+}
+
+async function patientFor(c:Context,payload:any){
+  const {actor}=c;
+  check(['patient','doctor','nurse'].includes(actor.role),1009);
+  const accountId=actor.role==='patient'?actor.id:id(payload.patient_id);
+  const p=await one(`select a.ma_nguoi as person,a.ma_tai_khoan as account,n.so_dien_thoai as phone from taikhoan a
+    join benhnhan b on b.ma_benh_nhan=a.ma_nguoi join nguoi n using(ma_nguoi)
+    where a.ma_tai_khoan=$1 and a.trang_thai_hoat_dong`,[accountId]);
+  check(p,9992);
+  if(actor.role!=='patient'){
+    const branch=await staffBranch(actor.person);
+    check(branch!=null,1009);
+    const scopes=await sql(`select distinct coalesce(nv.ma_chi_nhanh,intake.ma_chi_nhanh,prior.ma_chi_nhanh) as branch ${nativeRecordFrom}
+      where h.ma_benh_nhan=$1 and h.trang_thai<>'cancelled'`,[p.person]);
+    const established=scopes.filter(s=>s.branch!=null);
+    check(!established.length||established.some(s=>s.branch===branch),1009);
+    if(c.method==='POST')check(typeof payload.patient_phone==='string'&&payload.patient_phone===p.phone,1009);
+  }
+  return p;
+}
+
+export async function nativeIntake(c:Context){
+  const {method,body,query,actor}=c;
+  const patient=await patientFor(c,method==='GET'?query:body);
+  if(method==='GET'){
+    const [screening,templates,branch]=await Promise.all([
+      one('select fn_bo_cau_hoi_phan_loai() as form'),
+      sql(`select ma_code as code,ten_mau as name from maubieu where loai_mau='BENH_AN'
+        and trang_thai='DANG_DUNG' and pham_vi_chia_se='CONG_KHAI' order by ten_mau,ma_code`),
+      branchFor(actor,patient.person),
+    ]);
+    return {templates,screening:screening.form,can_submit:branch!=null};
+  }
+  check(method==='POST',9992);
+  const kind=actor.role==='doctor'?(body.record_type??'TUY_CHINH'):'TUY_CHINH';
+  check(['CAP','MAN','TUY_CHINH'].includes(kind));
+  required(body,'screening_version','screening_answers',...(kind==='TUY_CHINH'?['template_id']:[]));
+  const code=kind==='TUY_CHINH'?str(body.template_id,50):null,version=id(body.screening_version);
+  const answers=body.screening_answers;
+  check(answers&&typeof answers==='object'&&!Array.isArray(answers),1003);
+  check(Object.keys(answers).length<=200,1004);
+  return tx(async()=>{
+    check(await branchFor(actor,patient.person),1009);
+    // Serialise requests from the same patient so a retry cannot create a second pending intake.
+    await one('select ma_tai_khoan from taikhoan where ma_tai_khoan=$1 for update',[patient.account]);
+    const pending=await one(`select h.ma_ho_so from hosobenhan h join phieutraloi f using(ma_ho_so)
+      where h.ma_benh_nhan=$1 and h.trang_thai='pending' and f.loai_mau='PHAN_LOAI' limit 1`,[patient.person]);
+    check(!pending,1010);
+    const template=code==null?null:await one(`select ma_mau from maubieu where ma_code=$1 and loai_mau='BENH_AN'
+      and trang_thai='DANG_DUNG' and pham_vi_chia_se='CONG_KHAI' for share`,[code]);
+    check(code==null||template,9992);
+    const form=(await one('select fn_bo_cau_hoi_phan_loai() as form')).form;
+    check(form&&form.ma_mau===version,1010);
+    const record=await one(`insert into hosobenhan(ma_benh_nhan,loai_benh_an,trang_thai,ma_mau_ban_dau)
+      values($1,$2,'pending',$3) returning ma_ho_so`,[patient.person,kind,template?.ma_mau??null]);
+    if(kind==='CAP')await sql('insert into benhanmaydaycap(ma_ho_so) values($1)',[record.ma_ho_so]);
+    if(kind==='MAN')await sql('insert into benhanmaydayman(ma_ho_so) values($1)',[record.ma_ho_so]);
+    const formRow=await one(`insert into phieutraloi(ma_mau,ma_benh_nhan,ma_ho_so,ma_nguoi_tra_loi)
+      values($1,$2,$3,$4) returning ma_phieu`,[version,patient.person,record.ma_ho_so,actor.person]);
+    // Intake captures responses for the clinician. Native classification results require an approved ruleset.
+    try{
+      await sql('select fn_luu_cau_tra_loi($1,$2::jsonb)',[formRow.ma_phieu,JSON.stringify(answers)]);
+      await sql('select fn_kiem_tra_cau_bat_buoc($1)',[formRow.ma_phieu]);
+    }catch(e:any){if(e.code==='P0001')check(false,1004);throw e;}
+    return {medical_record_id:record.ma_ho_so,status:'pending'};
+  });
+}

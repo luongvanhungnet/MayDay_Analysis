@@ -16,9 +16,13 @@ const messages:Record<number,string>={1000:'OK',1002:'Parameter is not enough',1
 class Errors implements ExceptionFilter{
  catch(err:any,host:ArgumentsHost){
  const res=host.switchToHttp().getResponse<Response>();if(res.headersSent)return;
+ if(['42P01','42703','42883','42501'].includes(err.code)){
+  res.status(503).json({code:'9999',message:'Cơ sở dữ liệu chưa đủ cấu trúc hoặc quyền cho chức năng này.',reason:'database_schema',data:{}});
+  return;
+ }
  const code=err instanceof ApiError?err.code:err.code==='23505'?9996:err.code==='23503'?9992:/^(22|23)/.test(err.code)?1004:err.status===413?1006:err.status===400?1003:err.status===404?9992:9999;
  if(code===9999&&testing)console.warn('API error',err.code,err.constraint,err.stack?.split('\n').slice(1,4));
- res.status(200).json({code:String(code),message:messages[code]??'Request failed',data:{}});
+ res.status(200).json({code:String(code),message:messages[code]??'Request failed',data:err instanceof ApiError?err.data:{}});
  }
 }
 @Controller('api')
@@ -35,7 +39,22 @@ class ApiController {
  const idempotencyKey=req.get('idempotency-key')?.trim()||undefined;
  const ctx:Context={method,path,parts,actor:actor!,body:req.body??{},query:req.query,files:(req.files??[]) as Express.Multer.File[],res,extra:{},idempotencyKey};
  let data:any;
- if(path==='/health')data=await one('select true as ok');
+ if(path==='/health'){
+  data=await one(`select true as ok, case when to_regclass('templates') is null then not exists (
+   select from unnest(array['taikhoan','vaitro','hosobenhan','phienkham','phieutraloi','cautraloi',
+     'maubieu','nhatkyuashangngay','dottonthuongda','tepdinhkem','donthuoc','thongbao','chidinhcanlamsang']) as native(relation)
+   where to_regclass(native.relation) is null
+  ) and to_regprocedure('fn_bo_cau_hoi_phan_loai()') is not null
+  else not exists (
+   select 1 from unnest(array['templates','template_sections','questions','question_options',
+     'answers','answer_images','classification_rules','visible_medical_records','lab_requests',
+     'lab_request_items','lab_results','notifications','user_fcm_tokens','api_idempotency_keys']) as required(relation)
+   where to_regclass(required.relation) is null
+ ) and exists (
+   select 1 from pg_attribute where attrelid=to_regclass('taikhoan') and attname='deleted_at' and not attisdropped
+ ) end as schema_ready, to_regclass('templates') is null as native_schema`);
+  data.otp_available=testing||process.env.OTP_DELIVERY_URL?.startsWith('https://')===true;
+ }
  else if(path.endsWith('/testing/identity')){
  check(testing&&process.env.MAYDAY_TEST_BACKEND_KEY&&req.get('x-mayday-test-key')===process.env.MAYDAY_TEST_BACKEND_KEY,9992);
  const r=await one("select current_database() as name, shobj_description(oid,'pg_database') as marker from pg_database where datname=current_database()");

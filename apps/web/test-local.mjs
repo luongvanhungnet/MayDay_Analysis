@@ -10,6 +10,31 @@ import { createWebServer } from './server.mjs';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '../..');
+const cloudSnapshot = process.env.MAYDAY_CLOUD_SCHEMA;
+const schemaFile = cloudSnapshot ? path.resolve(cloudSnapshot) : 'db/cloud-schema.sql';
+const migrationFile = cloudSnapshot ? 'db/cloud-to-local.sql' : 'db/migration.sql';
+
+function startApi(entry, env, runDir) {
+  const log = fs.createWriteStream(path.join(runDir, 'api.log'), { mode: 0o600 });
+  const proc = spawn(process.execPath, [entry], { cwd: REPO_ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  proc.stdout.pipe(log, { end: false });
+  proc.stderr.pipe(log, { end: false });
+  proc.once('close', () => log.end());
+  return proc;
+}
+
+function runPsql(env, dbName, args) {
+  // Windows psql decodes command-line SQL using the active code page.
+  const input = args.length === 2 && args[0] === '-c' ? args[1] : undefined;
+  const command = input === undefined ? args : ['-f', '-'];
+  return execFileSync('psql', ['-X', '-v', 'ON_ERROR_STOP=1', '-tA', '-d', dbName, ...command], {
+    cwd: REPO_ROOT,
+    env: { ...env, PGCLIENTENCODING: 'UTF8' },
+    encoding: 'utf8',
+    input,
+    stdio: ['pipe', 'pipe', 'inherit'],
+  }).trim();
+}
 
 const DEFAULT_PW_MODULE = '/home/devadmin/.npm/_npx/e41f203b7505f1fb/node_modules/playwright/index.mjs';
 const DEFAULT_CHROMIUM =
@@ -28,7 +53,7 @@ async function loadPlaywright() {
   const candidates = [process.env.PLAYWRIGHT_MODULE, DEFAULT_PW_MODULE, 'playwright'].filter(Boolean);
   for (const modPath of candidates) {
     try {
-      if (modPath.startsWith('/') || modPath.startsWith('.')) {
+      if (path.isAbsolute(modPath) || modPath.startsWith('.')) {
         if (!fs.existsSync(modPath)) continue;
         const mod = await import(pathToFileURL(modPath).href);
         return mod.default || mod;
@@ -183,7 +208,7 @@ async function main() {
   const pgEnv = { PATH, LD_LIBRARY_PATH, HOME, PGHOST: '127.0.0.1', PGPORT, PGUSER, PGPASSWORD };
   const runDbCmd = (cmd, ...args) =>
     execFileSync(cmd, args, { cwd: REPO_ROOT, env: pgEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
-  const psql = (...args) => runDbCmd('psql', '-X', '-v', 'ON_ERROR_STOP=1', '-tA', '-d', dbName, ...args).trim();
+  const psql = (...args) => runPsql(pgEnv, dbName, args);
 
   const evidenceMap = new Map();
   const checksSummary = [];
@@ -196,7 +221,7 @@ async function main() {
 
   try {
     // 1. Restore schema + apply migration twice (idempotency including api_idempotency_keys)
-    psql('-c', 'drop schema public', '-f', 'db/cloud-schema.sql', '-f', 'db/migration.sql', '-f', 'db/migration.sql');
+    psql('-c', 'drop schema public', '-f', schemaFile, '-f', migrationFile, '-f', migrationFile);
     psql(
       '-c',
       `comment on database "${dbName}" is '${JSON.stringify({ owner: 'mayday-upstream-contract', runId })}';
@@ -230,12 +255,11 @@ async function main() {
       MAYDAY_TEST_RUN_ID: runId,
       MAYDAY_TEST_BACKEND_KEY: testBackendKey,
     };
-    const logFd = fs.openSync(path.join(runDir, 'api.log'), 'w', 0o600);
-    apiProc = spawn(process.execPath, [apiEntry], { cwd: REPO_ROOT, env: apiEnv, stdio: ['ignore', logFd, logFd] });
+    apiProc = startApi(apiEntry, apiEnv, runDir);
     await waitForPort(apiPort, apiProc);
 
     const healthRes = await apiJson(apiOrigin, '/api/health');
-    assert(healthRes.code === 1000 && healthRes.data?.ok === true, 'Real API /api/health failed');
+    assert(healthRes.code === 1000 && healthRes.data?.ok === true && healthRes.data?.schema_ready === true, 'Real API /api/health failed');
     recordEvidence(evidenceMap, 'GET /api/health', 'API_CONTRACT_REAL', '1000 ok=true');
 
     const identRes = await apiJson(apiOrigin, '/api/testing/identity', {
@@ -696,15 +720,13 @@ async function main() {
         });
 
         await pBN.click('#btn-upload-and-attach');
-        await pBN.waitForTimeout(350);
-        assert((await pBN.textContent('[data-attach-row="0"]')).includes('Đã gắn vào câu trả lời'), 'Row 0 must attach');
-        assert((await pBN.textContent('[data-attach-row="1"]')).includes('Gắn thất bại'), 'Row 1 must report attach failure while keeping uploaded ID');
+        await pBN.locator('[data-attach-row="0"]').getByText('Đã gắn vào câu trả lời', { exact: true }).waitFor();
+        await pBN.locator('[data-attach-row="1"]').getByText('Gắn thất bại', { exact: true }).waitFor();
         await pBN.unroute('**/api/answer-images');
 
         // Retry missing -> reconciles GET /api/answer-images/:id and attaches ONLY missing with existing uploaded ID
         await pBN.click('#btn-upload-and-attach');
-        await pBN.waitForTimeout(350);
-        assert((await pBN.textContent('[data-attach-row="1"]')).includes('Đã gắn vào câu trả lời'), 'Row 1 must attach on retry');
+        await pBN.locator('[data-attach-row="1"]').getByText('Đã gắn vào câu trả lời', { exact: true }).waitFor();
         recordEvidence(evidenceMap, 'POST /api/image-attachments/upload-multiple', 'UI_E2E_REAL', `${vp.name} 2 real PNGs uploaded`);
         recordEvidence(evidenceMap, 'POST /api/answer-images', 'UI_E2E_REAL', `${vp.name} partial failure + retry 1000`);
         recordEvidence(evidenceMap, 'GET /api/answer-images/:answer_id', 'UI_E2E_REAL', `${vp.name} reconciled links`);
@@ -1050,9 +1072,7 @@ async function main() {
         await pDDOut.fill('#login-phone', outOfScopeNursePhone);
         await pDDOut.fill('#login-password', 'Demo@1234');
         await pDDOut.click('#btn-login-submit');
-        await pDDOut.waitForSelector('#app-header:not([hidden])');
-        await pDDOut.waitForTimeout(250);
-        assert((await pDDOut.textContent('#view-root')).includes('1009'), 'Out-of-branch nurse UI must display 1009');
+        await pDDOut.locator('#view-root').getByText(/1009/).first().waitFor();
 
         // BS Minh completes record (PUT /api/medical_records/:id)
         await pBS1.click('#btn-rec-complete');
@@ -1595,7 +1615,7 @@ async function main() {
       },
       endpoints: matrixEvidence,
     };
-    fs.writeFileSync(path.join(__dirname, 'EVIDENCE_SUMMARY.json'), JSON.stringify(summaryPayload, null, 2) + '\n', 'utf8');
+    fs.writeFileSync(path.join(runDir, 'EVIDENCE_SUMMARY.json'), JSON.stringify(summaryPayload, null, 2) + '\n', 'utf8');
 
     console.log(
       `  [PASS] 4. Real API contract sweep & 100/100 evidence captured: UI_E2E_REAL=${counts.UI_E2E_REAL}, API_CONTRACT_REAL=${counts.API_CONTRACT_REAL}, FIXTURE_ISOLATED=${counts.FIXTURE_ISOLATED}`
@@ -1615,6 +1635,9 @@ async function main() {
 
 async function runServeMode({ smokeOnly = false } = {}) {
   const { PGUSER, PGPASSWORD, PGPORT = '5432', PATH, LD_LIBRARY_PATH, HOME } = process.env;
+  const adminPhone = process.env.MAYDAY_DEMO_ADMIN_PHONE ?? '0900000001';
+  const adminPassword = process.env.MAYDAY_DEMO_ADMIN_PASSWORD ?? 'Demo@1234';
+  assert(/^0[35789]\d{8}$/.test(adminPhone), 'Invalid demo admin phone');
   if (!PGUSER || !PGPASSWORD || !/^\d+$/.test(PGPORT)) {
     console.error(
       'BLOCKED (Local PostgreSQL env required): Supply PGUSER, PGPASSWORD, PGPORT for a local PostgreSQL 17/18 server on 127.0.0.1.'
@@ -1644,7 +1667,7 @@ async function runServeMode({ smokeOnly = false } = {}) {
   const pgEnv = { PATH, LD_LIBRARY_PATH, HOME, PGHOST: '127.0.0.1', PGPORT, PGUSER, PGPASSWORD };
   const runDbCmd = (cmd, ...args) =>
     execFileSync(cmd, args, { cwd: REPO_ROOT, env: pgEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
-  const psql = (...args) => runDbCmd('psql', '-X', '-v', 'ON_ERROR_STOP=1', '-tA', '-d', dbName, ...args).trim();
+  const psql = (...args) => runPsql(pgEnv, dbName, args);
 
   let apiProc = null;
   let webServer = null;
@@ -1674,7 +1697,7 @@ async function runServeMode({ smokeOnly = false } = {}) {
 
   try {
     // 1. Restore schema + double idempotent migration + base roles/permission
-    psql('-c', 'drop schema public', '-f', 'db/cloud-schema.sql', '-f', 'db/migration.sql', '-f', 'db/migration.sql');
+    psql('-c', 'drop schema public', '-f', schemaFile, '-f', migrationFile, '-f', migrationFile);
     psql(
       '-c',
       `comment on database "${dbName}" is '${JSON.stringify({ owner: 'mayday-upstream-contract', runId })}';
@@ -1707,8 +1730,7 @@ async function runServeMode({ smokeOnly = false } = {}) {
       MAYDAY_TEST_RUN_ID: runId,
       MAYDAY_TEST_BACKEND_KEY: randomBytes(24).toString('hex'),
     };
-    const logFd = fs.openSync(path.join(runDir, 'api.log'), 'w', 0o600);
-    apiProc = spawn(process.execPath, [apiEntry], { cwd: REPO_ROOT, env: apiEnv, stdio: ['ignore', logFd, logFd] });
+    apiProc = startApi(apiEntry, apiEnv, runDir);
     await waitForPort(apiPort, apiProc);
 
     const must1000 = (r, label) => assert(r.code === 1000, `${label} failed: ${JSON.stringify(r)}`);
@@ -1718,12 +1740,12 @@ async function runServeMode({ smokeOnly = false } = {}) {
     must1000(
       await apiJson(apiOrigin, '/api/auth/signup', {
         method: 'POST',
-        body: { full_name: 'QT Mai', phone: '0900000001', gender: 'female', password: 'Demo@1234' },
+        body: { full_name: 'QT Mai', phone: adminPhone, gender: 'female', password: adminPassword },
       }),
       'seed QT Mai'
     );
-    psql('-c', `update taikhoan set ma_vai_tro=1 where ten_dang_nhap='0900000001'`);
-    const qtTok = (await apiLogin(apiOrigin, '0900000001', 'Demo@1234')).token;
+    psql('-c', `update taikhoan set ma_vai_tro=1 where ten_dang_nhap='${adminPhone}'`);
+    const qtTok = (await apiLogin(apiOrigin, adminPhone, adminPassword)).token;
 
     // Main demo branch (ID=1) + Department + Room
     const br1 = await apiJson(apiOrigin, '/api/branches', {
@@ -1926,14 +1948,14 @@ async function runServeMode({ smokeOnly = false } = {}) {
       must1000(await apiJson(baseUrl, '/api/health'), 'proxied /api/health');
 
       for (const [label, phone] of [
-        ['QT Mai', '0900000001'],
+        ['QT Mai', adminPhone],
         ['ĐD Linh', '0900000002'],
         ['BS Minh', '0900000003'],
         ['BS Vy', '0900000004'],
         ['BN Nguyễn Mẫu An', '0900000123'],
         ['ĐD Ngoài Phạm Vi', '0900000099'],
       ]) {
-        const sess = await apiLogin(baseUrl, phone, 'Demo@1234');
+        const sess = await apiLogin(baseUrl, phone, phone === adminPhone ? adminPassword : 'Demo@1234');
         const prof = await apiJson(baseUrl, '/api/profile', { token: sess.token });
         must1000(prof, `profile ${label}`);
       }
@@ -1978,8 +2000,8 @@ async function runServeMode({ smokeOnly = false } = {}) {
     console.log(` OTP Test Folder : ${ctrlDir}/otp-<phone>.txt`);
     console.log(` Fixture Key     : ${webServer.fixtureAdminKey}`);
     console.log('');
-    console.log(' Tài khoản giả lập sẵn sàng (cùng mật khẩu: Demo@1234):');
-    console.log('   - Quản trị (QT Mai)          : 0900000001');
+    console.log(`   - Quản trị (QT Mai)          : ${adminPhone}`);
+    console.log(' Các tài khoản còn lại dùng mật khẩu Demo@1234:');
     console.log('   - Điều dưỡng (ĐD Linh · CN1) : 0900000002');
     console.log('   - Bác sĩ 1 (BS Minh · CN1)   : 0900000003');
     console.log('   - Bác sĩ 2 (BS Vy · CN1)     : 0900000004  (thử tranh chấp 1010)');

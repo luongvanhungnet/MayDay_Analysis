@@ -13,6 +13,7 @@
     "dev": "npm run dev -w @mayday/api",
     "dev:web": "npm run dev -w @mayday/web",
     "start:web": "npm run start -w @mayday/web",
+    "start:cloud": "npm run build && node --env-file=.env scripts/start-cloud.mjs",
     "build": "npm run build --workspaces",
     "typecheck": "npm run typecheck --workspaces",
     "test": "npm run test:api",

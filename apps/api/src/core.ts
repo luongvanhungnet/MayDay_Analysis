@@ -14,6 +14,10 @@ export async function sql(text:string,params:any[]=[]):Promise<any[]> {
  return (await (session.getStore()??pool).query(text,params)).rows;
 }
 export async function one(text:string,params:any[]=[]):Promise<any> { return (await sql(text,params))[0] }
+export async function hasColumn(table:string,column:string):Promise<boolean>{
+ return (await one(`select exists(select from pg_attribute where attrelid=to_regclass($1)
+   and attname=$2 and attnum>0 and not attisdropped) as present`,[table,column])).present;
+}
 export async function tx<T>(cb:()=>Promise<T>):Promise<T>{
  if(session.getStore())return cb();
  const client=await pool.connect();
@@ -24,8 +28,10 @@ export async function tx<T>(cb:()=>Promise<T>):Promise<T>{
 
 export type Actor={id:number,person:number,role:string,roleId:number,sid:number};
 export type Context={method:string,path:string,parts:string[],body:any,query:any,actor:Actor,files:Express.Multer.File[],res:Response,extra:Record<string,any>,idempotencyKey?:string};
-export class ApiError extends Error {constructor(public code:number){super(String(code))}}
-export function fail(code:number):never{throw new ApiError(code)}
+export class ApiError extends Error {
+ constructor(public code:number,public data:Record<string,unknown>={}){super(String(code))}
+}
+export function fail(code:number,data?:Record<string,unknown>):never{throw new ApiError(code,data)}
 export function check(condition:any,code=1004):asserts condition{if(!condition) fail(code)}
 export function required(body:any,...fields:string[]){
  for(const f of fields) check(body?.[f]!=null&&body[f]!=='',1002)

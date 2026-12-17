@@ -27,6 +27,7 @@ import {
   focusHeadingOrMain,
 } from '../router.js';
 import { evaluateShowIf } from './admin.js';
+import { renderNativeIntake } from './native-intake.js';
 
 const ALLOWED_IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/webp'];
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -237,6 +238,7 @@ export async function renderPatientRecordsView(root) {
 // 2. Screening -> Conditional Intake Form -> Review -> Submit -> Upload/Attach (3.2)
 // =========================================================================
 export async function renderIntakeFlowView(root, routeStep = 'screening') {
+  if (appState.nativeSchema) return renderNativeIntake(root);
   const historyToken = window.history.state?.intakeToken;
   if (historyToken && appState.submittedIntakeTokens.has(historyToken)) {
     const returnOrigin = appState.submittedIntakeTokens.get(historyToken);
@@ -1274,6 +1276,7 @@ export async function renderIntakeFlowView(root, routeStep = 'screening') {
 export async function renderImageLibraryView(root) {
   clearDirtyGuard();
   let files = [];
+  let uploadRecords = [];
 
   const load = async () => {
     root.innerHTML = renderSkeleton('Đang tải thư viện ảnh...');
@@ -1283,6 +1286,12 @@ export async function renderImageLibraryView(root) {
       return;
     }
     files = Array.isArray(res.data) ? res.data : [];
+    if (appState.nativeSchema) {
+      const patient = appState.user.role === 'patient';
+      const path = patient ? `/api/medical_records/patients/${encodeURIComponent(appState.user.id)}` : '/api/medical_records/all?limit=100';
+      const records = await apiRequest(path);
+      uploadRecords = records.ok ? (patient ? records.data : records.data.items).filter((record) => ['pending','in_progress'].includes(record.status)) : [];
+    }
     render();
   };
 
@@ -1299,6 +1308,7 @@ export async function renderImageLibraryView(root) {
         <h2 class="card-title" style="margin-bottom:10px;">Tải ảnh lên thư viện</h2>
         <div id="lib-err" class="inline-notice notice-danger" role="alert" style="margin-bottom:10px;" hidden></div>
         <form id="lib-upload-form" class="filter-bar">
+          ${appState.nativeSchema ? `<div class="field"><label for="lib-record">Hồ sơ khám</label><select id="lib-record" required><option value="">${uploadRecords.length ? 'Chọn hồ sơ' : 'Chưa có hồ sơ đang mở'}</option>${uploadRecords.map((record) => `<option value="${escapeHtml(record.medical_record_id)}">${escapeHtml(formatRecordCode(record.medical_record_id))}</option>`).join('')}</select></div>` : ''}
           <div class="field">
             <label for="lib-file-input">Chọn 1 hoặc nhiều tệp ảnh (tối đa 10)</label>
             <input id="lib-file-input" type="file" accept="image/png,image/jpeg,image/webp" multiple required />
@@ -1354,6 +1364,12 @@ export async function renderImageLibraryView(root) {
         return;
       }
       const desc = root.querySelector('#lib-desc').value.trim();
+      const recordId = root.querySelector('#lib-record')?.value;
+      if (appState.nativeSchema && !recordId) {
+        err.textContent = 'Vui lòng chọn hồ sơ cho tệp ảnh.';
+        err.hidden = false;
+        return;
+      }
       btn.disabled = true;
       btn.textContent = 'Đang tải...';
 
@@ -1362,11 +1378,13 @@ export async function renderImageLibraryView(root) {
         const fd = new FormData();
         fd.append('file', picked[0], picked[0].name);
         fd.append('media_type', 'image');
+        if (recordId) fd.append('medical_record_id', recordId);
         if (desc) fd.append('description', desc);
         res = await apiRequest('/api/image-attachments/upload', { method: 'POST', body: fd });
       } else {
         const fd = new FormData();
         fd.append('user_id', String(appState.user.id));
+        if (recordId) fd.append('medical_record_id', recordId);
         if (desc) fd.append('description', desc);
         for (const f of picked) fd.append('images[]', f, f.name);
         res = await apiRequest('/api/image-attachments/upload-multiple', { method: 'POST', body: fd });
@@ -1488,8 +1506,7 @@ export async function renderPatientUas7View(root) {
               </div>
             </div>
             <div class="field">
-              <label for="uas-note">Ghi chú tùy chọn</label>
-              <textarea id="uas-note" placeholder="Ghi chú theo dõi triệu chứng..."></textarea>
+              ${appState.nativeSchema ? '' : '<label for="uas-note">Ghi chú tùy chọn</label><textarea id="uas-note" placeholder="Ghi chú theo dõi triệu chứng..."></textarea>'}
             </div>
             <div class="form-actions">
               <button type="button" id="btn-uas-cancel" class="btn btn-outline">Hủy</button>
@@ -1548,7 +1565,7 @@ export async function renderPatientUas7View(root) {
             score_date,
             iss7: String(root.querySelector('#uas-iss').value),
             hss7: String(root.querySelector('#uas-hss').value),
-            note: root.querySelector('#uas-note').value.trim() || undefined,
+            note: root.querySelector('#uas-note')?.value.trim() || undefined,
           },
         });
         btn.disabled = false;
@@ -1736,6 +1753,7 @@ export async function renderPatientLesionsView(root) {
     }
     episodes = Array.isArray(epRes.data) ? epRes.data : [];
     myRecords = recRes.ok && Array.isArray(recRes.data) ? recRes.data : [];
+    if (appState.nativeSchema) myRecords = myRecords.filter((r) => r.record_type === 'MAN');
     libraryImages = imgRes.ok && Array.isArray(imgRes.data) ? imgRes.data : [];
 
     selectedEpDetail = null;
@@ -1967,7 +1985,7 @@ export async function renderPatientLesionsView(root) {
           bodyHtml: `
             <div class="form-stack">
               <div class="field"><label for="el-part">Vùng cơ thể *</label><input id="el-part" type="text" value="${escapeHtml(selectedLoc.body_part)}" /></div>
-              <div class="field"><label for="el-desc">Mô tả</label><input id="el-desc" type="text" value="${escapeHtml(selectedLoc.description || '')}" /></div>
+              ${appState.nativeSchema ? '' : `<div class="field"><label for="el-desc">Mô tả</label><input id="el-desc" type="text" value="${escapeHtml(selectedLoc.description || '')}" /></div>`}
             </div>
           `,
           footerButtons: [
@@ -1980,7 +1998,7 @@ export async function renderPatientLesionsView(root) {
                   method: 'PATCH',
                   body: {
                     body_part: dlg.querySelector('#el-part').value.trim(),
-                    description: dlg.querySelector('#el-desc').value.trim() || null,
+                    description: dlg.querySelector('#el-desc')?.value.trim() || null,
                   },
                 });
                 if (!res.ok) {
@@ -2049,10 +2067,7 @@ export async function renderPatientLesionsView(root) {
                 <label for="loc-part">Vùng cơ thể <span class="req-mark">*</span></label>
                 <input id="loc-part" type="text" placeholder="VD: Cẳng tay trái" required />
               </div>
-              <div class="field">
-                <label for="loc-desc">Mô tả</label>
-                <input id="loc-desc" type="text" placeholder="Mô tả vị trí..." />
-              </div>
+              ${appState.nativeSchema ? '' : '<div class="field"><label for="loc-desc">Mô tả</label><input id="loc-desc" type="text" placeholder="Mô tả vị trí..." /></div>'}
               <button type="submit" id="btn-add-loc" class="btn btn-primary btn-sm">Thêm vị trí</button>
             </form>
           </div>
@@ -2101,7 +2116,7 @@ export async function renderPatientLesionsView(root) {
           body: {
             episode_id: Number(selectedEpDetail.episode_id),
             body_part: root.querySelector('#loc-part').value.trim(),
-            description: root.querySelector('#loc-desc').value.trim() || undefined,
+            description: root.querySelector('#loc-desc')?.value.trim() || undefined,
           },
         });
         if (!res.ok) {

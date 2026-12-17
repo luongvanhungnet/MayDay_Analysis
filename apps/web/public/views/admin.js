@@ -426,7 +426,7 @@ export async function renderAdminFacilitiesView(root) {
           <div id="rm-err" class="inline-notice notice-danger" role="alert" hidden></div>
           <div class="form-stack">
             <div class="field"><label for="rm-name">Tên phòng <span class="req-mark">*</span></label><input id="rm-name" type="text" value="${escapeHtml(existing?.name || '')}" /></div>
-            <div class="field"><label for="rm-desc">Mô tả</label><textarea id="rm-desc">${escapeHtml(existing?.description || '')}</textarea></div>
+            ${appState.nativeSchema ? '' : `<div class="field"><label for="rm-desc">Mô tả</label><textarea id="rm-desc">${escapeHtml(existing?.description || '')}</textarea></div>`}
           </div>
         `,
         footerButtons: [
@@ -435,7 +435,7 @@ export async function renderAdminFacilitiesView(root) {
             label: 'Lưu',
             variant: 'btn-primary',
             onClick: async (dlg) => {
-              const desc = dlg.querySelector('#rm-desc').value.trim();
+              const desc = dlg.querySelector('#rm-desc')?.value.trim();
               const res = await apiRequest(existing ? `/api/rooms/${encodeURIComponent(existing.id)}` : '/api/rooms', {
                 method: existing ? 'PUT' : 'POST',
                 body: {
@@ -766,7 +766,7 @@ export async function renderAdminUsersView(root) {
                 <button type="button" id="btn-toggle-active" class="btn btn-outline btn-sm">
                   ${Number(selectedDetail.is_active) === 1 ? 'Ngừng hoạt động' : 'Kích hoạt lại'}
                 </button>
-                <button type="button" id="btn-del-user" class="btn btn-danger-soft btn-sm">Xóa tài khoản</button>
+                ${appState.nativeSchema ? '' : '<button type="button" id="btn-del-user" class="btn btn-danger-soft btn-sm">Xóa tài khoản</button>'}
               `
                   : `<span class="muted">Đang bảo vệ vai trò &amp; trạng thái của chính bạn</span>`
               }
@@ -851,7 +851,7 @@ export async function renderAdminUsersView(root) {
               <select id="eu-gender">
                 <option value="female" ${selectedDetail.gender === 'female' ? 'selected' : ''}>Nữ</option>
                 <option value="male" ${selectedDetail.gender === 'male' ? 'selected' : ''}>Nam</option>
-                <option value="other" ${selectedDetail.gender === 'other' ? 'selected' : ''}>Khác</option>
+                ${appState.nativeSchema ? '' : `<option value="other" ${selectedDetail.gender === 'other' ? 'selected' : ''}>Khác</option>`}
               </select>
             </div>
             ${
@@ -962,7 +962,7 @@ export async function renderAdminUsersView(root) {
                 <select id="stf-gender">
                   <option value="female">Nữ</option>
                   <option value="male">Nam</option>
-                  <option value="other">Khác</option>
+                  ${appState.nativeSchema ? '' : '<option value="other">Khác</option>'}
                 </select>
               </div>
             </div>
@@ -1038,7 +1038,7 @@ export async function renderAdminUsersView(root) {
                 <select id="au-gender">
                   <option value="female">Nữ</option>
                   <option value="male">Nam</option>
-                  <option value="other">Khác</option>
+                  ${appState.nativeSchema ? '' : '<option value="other">Khác</option>'}
                 </select>
               </div>
             </div>
@@ -1265,7 +1265,7 @@ export async function renderAdminRolesView(root) {
             <div class="field"><label for="rl-desc">Mô tả</label><textarea id="rl-desc"></textarea></div>
             <div class="field">
               <label for="rl-parent">Vai trò cha (tùy chọn)</label>
-              <select id="rl-parent">
+              <select id="rl-parent" ${appState.nativeSchema ? 'disabled hidden' : ''}>
                 <option value="">-- Không có --</option>
                 ${roles.map((r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(roleLabelFromKey(r.name))} (${escapeHtml(r.name)})</option>`).join('')}
               </select>
@@ -1443,7 +1443,7 @@ export async function renderAdminTemplatesListView(root) {
           <p class="page-subtitle">Quản trị cây Mẫu → Phần → Câu hỏi, xem trước theo vai trò và sao chép thành mã mới (A4).</p>
         </div>
         <div class="page-actions">
-          <button type="button" id="btn-create-tpl" class="btn btn-primary btn-sm">+ Tạo mẫu mới</button>
+          ${appState.nativeSchema ? '' : '<button type="button" id="btn-create-tpl" class="btn btn-primary btn-sm">+ Tạo mẫu mới</button>'}
         </div>
       </div>
 
@@ -1502,7 +1502,7 @@ export async function renderAdminTemplatesListView(root) {
       await load();
     });
 
-    root.querySelector('#btn-create-tpl').addEventListener('click', (e) => {
+    root.querySelector('#btn-create-tpl')?.addEventListener('click', (e) => {
       openDialog({
         title: 'Tạo mẫu phiếu mới',
         opener: e.currentTarget,
@@ -1566,7 +1566,7 @@ export async function renderAdminTemplateDetailView(root, code) {
   clearDirtyGuard();
   const cache = appState.viewCache.adminTemplates;
   let tpl = null;
-  let mode = 'edit'; // edit | preview
+  let mode = appState.nativeSchema ? 'preview' : 'edit';
   let previewAnswers = {};
   let structAlert = '';
 
@@ -1608,10 +1608,10 @@ export async function renderAdminTemplateDetailView(root, code) {
   const render = () => {
     if (mode === 'preview') {
       const role = cache.previewRole || 'patient';
-      const visibleSections = tpl.sections.filter((s) => s.filled_by === role || s.filled_by === 'patdoc');
+      const visibleSections = appState.nativeSchema ? tpl.sections : tpl.sections.filter((s) => s.filled_by === role || s.filled_by === 'patdoc');
       root.innerHTML = `
         <div class="back-bar">
-          <button type="button" id="btn-back-edit" class="btn btn-outline btn-sm">← Về chỉnh sửa</button>
+          <button type="button" id="btn-back-edit" class="btn btn-outline btn-sm">← ${appState.nativeSchema ? 'Về danh sách mẫu' : 'Về chỉnh sửa'}</button>
           <span class="badge badge-info">Xem trước · ${escapeHtml(tpl.code_template)}</span>
         </div>
 
@@ -1698,6 +1698,7 @@ export async function renderAdminTemplateDetailView(root, code) {
 
       focusHeadingOrMain();
       root.querySelector('#btn-back-edit').addEventListener('click', () => {
+        if (appState.nativeSchema) return navigate('/admin/templates');
         mode = 'edit';
         render();
       });

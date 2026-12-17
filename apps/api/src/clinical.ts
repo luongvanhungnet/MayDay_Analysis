@@ -1,4 +1,7 @@
 import {Context,check,fail,id,int,one,required,sql,str,tx,withIdempotency,assertRecordScope,assertPatientScope,configuredClinicBranch,staffBranch} from './core'
+import {nativeRecord, nativeRecordFrom, setNativeClinician, usesNativeRecords} from './native'
+import {nativeIntake} from './native-intake'
+import {nativeTemplateSections} from './native-template-studio'
 
 const base=`select h.ma_ho_so as medical_record_id, a.ma_tai_khoan as patient_id,n.ho_ten as patient_name,
  h.template_id,h.trang_thai as status,h.assigned_doctor_id,h.created_by,h.created_at,h.updated_at,h.instructions,h.completed_at
@@ -130,6 +133,170 @@ async function listRecords(c:Context){
  return {items,total,page,limit}
 }
 
+const nativeRecords=`select h.ma_ho_so as medical_record_id,a.ma_tai_khoan as patient_id,
+ n.ho_ten as patient_name,m.ma_code as template_id,h.trang_thai as status,h.loai_benh_an as record_type,
+ doctor.ma_tai_khoan as assigned_doctor_id,null::bigint as created_by,
+ h.thoi_diem_kham_lan_dau as created_at,null::timestamptz as updated_at,
+ encounter.dan_do as instructions,null::timestamptz as completed_at,
+ coalesce(nv.ma_chi_nhanh,intake.ma_chi_nhanh,prior.ma_chi_nhanh) as branch_id
+ ${nativeRecordFrom}`;
+
+async function readNativeRecords({actor,parts:[,key,action],query}:Context){
+ const staff=actor.role==='doctor'||actor.role==='nurse';
+ const branch=staff?await staffBranch(actor.person):null;
+ const intakeBranch=configuredClinicBranch();
+ const visible=(row:any)=>actor.role==='admin'||(staff?branch!==null&&branch===(row.branch_id??(row.status==='pending'?intakeBranch:null)):actor.id===row.patient_id);
+ const withoutBranch=({branch_id,...row}:any)=>row;
+ if(key==='all'&&!action){
+  check(actor.role!=='patient',1009);
+  const page=id(query.page??1),limit=id(query.limit??20);check(limit<=100);
+  if(query.status!==undefined)check(['draft','pending','in_progress','completed','cancelled'].includes(query.status));
+  const params=[query.patient_id===undefined?null:id(query.patient_id),query.status??null,staff,branch,intakeBranch];
+  const filtered=`select * from (${nativeRecords}) records where ($1::bigint is null or patient_id=$1)
+    and (case when $2::text is null then status<>'cancelled' else status=$2 end)
+    and (not $3::boolean or coalesce(branch_id,case when status='pending' then $5::bigint end)=$4::bigint)`;
+  const {total}=await one(`select count(*) as total from (${filtered}) counted`,params);
+  const items=await sql(`${filtered} order by created_at desc nulls last, medical_record_id desc limit $6 offset $7`,[...params,limit,(page-1)*limit]);
+  return {items:items.map(withoutBranch),total,page,limit};
+ }
+ if(key==='patients'&&action){
+  const patientId=id(action);
+  check(actor.role!=='patient'||actor.id===patientId,1009);
+  check(await one(`select 1 from taikhoan join benhnhan on ma_benh_nhan=ma_nguoi where ma_tai_khoan=$1`,[patientId]),9992);
+  const rows=await sql(`select * from (${nativeRecords}) records where patient_id=$1 and status<>'cancelled'
+    order by created_at desc nulls last,medical_record_id desc`,[patientId]);
+  return rows.filter(visible).map(withoutBranch);
+ }
+ const record=await one(`select * from (${nativeRecords}) records where medical_record_id=$1`,[id(key)]);
+ check(record,9992);
+ check(visible(record),1009);
+ const {instructions,...summary}=withoutBranch(record);
+ return action==='summary'?summary:{...summary,instructions};
+}
+
+async function nativeRecordAction(c:Context,key:string,action?:string){
+ const {actor:a,method:m,body:b}=c;
+ const rid=id(key);
+ if(m==='GET'&&action==='template'){
+  const record=await nativeRecord(a,rid);
+  const template=record.ma_mau??record.ma_mau_ban_dau;
+  return {sections:template==null?[]:await nativeTemplateSections(template)};
+ }
+ if(m==='GET'&&action==='answers'){
+  await nativeRecord(a,rid);
+  return sql(`select r.ma_cau_tra_loi as id,r.ma_cau_tra_loi as answer_id,
+    q.ma_code as question_id,q.noi_dung as question_text,p.loai_mau as form_type,r.ma_lua_chon as question_option_id,
+    coalesce(r.gia_tri_chu,r.gia_tri_so::text,r.gia_tri_ngay::text,r.gia_tri_co_khong::text,o.noi_dung) as answer_text,
+    (select jsonb_build_object('selected_values',jsonb_agg(o.ma_code order by o.thu_tu))
+      from cautraloiluachon l join luachon o using(ma_lua_chon) where l.ma_cau_tra_loi=r.ma_cau_tra_loi) as answer_value
+    from phieutraloi p join cautraloi r using(ma_phieu) join cauhoi q on q.ma_cau_hoi=r.ma_cau_hoi
+    left join luachon o on o.ma_lua_chon=r.ma_lua_chon
+    where p.ma_ho_so=$1 and (p.loai_mau='PHAN_LOAI' or p.ma_phien_kham=(
+      select ma_phien_kham from phienkham where ma_ho_so=$1 order by lan_kham_thu desc limit 1))
+    order by r.ma_cau_tra_loi`,[rid]);
+ }
+ return tx(async()=>{
+  const r=await nativeRecord(a,rid,true);
+  if(m==='POST'&&action==='accept'){
+   check(a.role==='doctor',1009);
+   check(r.trang_thai!=='in_progress',1010);
+   check(r.trang_thai==='pending',1004);
+   if(r.ma_phien_kham){
+    check(r.assigned_doctor_id===a.id,1009);
+    await sql(`update hosobenhan set trang_thai='in_progress',thoi_diem_kham_lan_dau=coalesce(thoi_diem_kham_lan_dau,now()) where ma_ho_so=$1`,[rid]);
+    return {id:rid,status:'in_progress'};
+   }
+   await setNativeClinician(a);
+   const visit=await one(`insert into phienkham(ma_ho_so,ma_bac_si,ma_phong_kham,loai_benh_an,ngay_kham,lan_kham_thu,ma_mau)
+     select $1,$2,n.ma_phong_kham,$3,current_date,1,$4 from nhanvien n where n.ma_nhan_vien=$2 returning ma_phien_kham`,
+     [rid,a.person,r.loai_benh_an,r.ma_mau_ban_dau]);
+   check(visit,1009);
+   if(r.loai_benh_an==='CAP')await sql('insert into phienkhamcap(ma_phien_kham) values($1)',[visit.ma_phien_kham]);
+   if(r.loai_benh_an==='MAN')await sql('insert into phienkhamman(ma_phien_kham) values($1)',[visit.ma_phien_kham]);
+   await sql(`update hosobenhan set trang_thai='in_progress',thoi_diem_kham_lan_dau=coalesce(thoi_diem_kham_lan_dau,now()) where ma_ho_so=$1`,[rid]);
+   return {id:rid,status:'in_progress'};
+  }
+  if(!action&&m==='PUT'&&b.status==='completed'){
+   check(a.role==='doctor'&&r.assigned_doctor_id===a.id,1009);
+   check(r.trang_thai==='in_progress',1010);
+   if(r.ma_mau!=null){
+    await setNativeClinician(a);
+    const form=await nativeEncounterForm(r,a.person);
+    if(form.trang_thai==='DANG_TRA_LOI'){
+     const missing=await sql(`select q.ma_code as question_id,q.noi_dung as question_text
+       from cauhoi q join phanmau s using(ma_phan)
+       where q.ma_mau=$1 and q.bat_buoc and q.ma_cau_hoi_cha is null
+       and not exists (
+        select 1 from cautraloi answer where answer.ma_phieu=$2 and answer.ma_cau_hoi=q.ma_cau_hoi
+        and (q.loai_cau_hoi<>'CHON_NHIEU' or exists (
+         select 1 from cautraloiluachon choice where choice.ma_cau_tra_loi=answer.ma_cau_tra_loi
+        ))
+       ) order by s.thu_tu,q.thu_tu,q.ma_cau_hoi`,[r.ma_mau,form.ma_phieu]);
+     if(missing.length)fail(1004,{missing_required_questions:missing});
+     try{await sql('select fn_nop_phieu($1)',[form.ma_phieu])}
+     catch(e:any){if(e.code==='P0001')fail(1004);throw e;}
+    }
+   }
+   if(b.instructions!=null)await sql('update phienkham set dan_do=$2 where ma_phien_kham=$1',[r.ma_phien_kham,str(b.instructions,5000)]);
+   await sql("update hosobenhan set trang_thai='completed' where ma_ho_so=$1",[rid]);
+   return {id:rid,status:'completed'};
+  }
+  if(action==='answers'&&m==='PUT'){
+   check(a.role==='doctor'&&r.assigned_doctor_id===a.id,1009);
+   check(r.trang_thai==='in_progress'&&r.ma_mau!=null,1010);
+   await setNativeClinician(a);
+   const form=await nativeEncounterForm(r,a.person);
+   check(form.trang_thai==='DANG_TRA_LOI',1010);
+   return saveNativeEncounterAnswers(form.ma_phieu,r.ma_mau,b.answers);
+  }
+  if((!action&&m==='DELETE')||(action==='status'&&m==='PATCH'&&b.status==='cancelled')){
+   check(m==='DELETE'?a.role==='admin':a.role==='admin'||(a.role==='patient'&&r.trang_thai==='pending')||(a.role==='doctor'&&r.assigned_doctor_id===a.id),1009);
+   check(!['cancelled','completed'].includes(r.trang_thai),1010);
+   const reason=b.reason==null?null:str(b.reason,1000);
+   check((await one('select fn_huy_ho_so($1,$2,$3) as done',[rid,a.person,reason])).done,1010);
+   return m==='DELETE'?{}:{id:rid,status:'cancelled'};
+  }
+  fail(9992);
+ });
+}
+
+async function nativeEncounterForm(r:any,person:number){
+ const found=await one(`select ma_phieu,trang_thai from phieutraloi where ma_phien_kham=$1
+  and ma_mau=$2 and loai_mau='BENH_AN' order by ma_phieu desc limit 1`,[r.ma_phien_kham,r.ma_mau]);
+ return found??await one(`insert into phieutraloi(ma_mau,ma_benh_nhan,ma_ho_so,ma_phien_kham,ma_nguoi_tra_loi)
+  values($1,$2,$3,$4,$5) returning ma_phieu,trang_thai`,[r.ma_mau,r.ma_benh_nhan,r.ma_ho_so,r.ma_phien_kham,person]);
+}
+
+async function saveNativeEncounterAnswers(formId:number,templateId:number,answers:any){
+ check(Array.isArray(answers),1003);
+ check(answers.length>0,1002);check(answers.length<=200);
+ const questions=await sql(`select q.ma_code,q.loai_cau_hoi,
+   coalesce((select jsonb_object_agg(o.ma_lua_chon,o.ma_code) from luachon o where o.ma_cau_hoi=q.ma_cau_hoi),'{}'::jsonb) as options
+   from cauhoi q where q.ma_mau=$1`,[templateId]);
+ const submission:Record<string,any>=Object.create(null);
+ for(const a of answers){
+  required(a,'question_id');
+  check(!Object.hasOwn(submission,a.question_id));
+  const field=questions.find(q=>q.ma_code===a.question_id);
+  check(field,9992);
+  const value=a.answer_text;
+  switch(field.loai_cau_hoi){
+   case 'CHON_MOT': check(Object.hasOwn(field.options,a.question_option_id),1004);submission[a.question_id]=field.options[a.question_option_id];break;
+   case 'CHON_NHIEU':{
+    const choices=a.answer_value?.selected_values;
+    check(Array.isArray(choices)&&choices.length>0&&choices.every(v=>typeof v==='string'&&Object.values(field.options).includes(v)),1004);
+    submission[a.question_id]=choices;break;
+   }
+   case 'CO_KHONG': check(['true','false'].includes(value),1004);submission[a.question_id]=value==='true';break;
+   case 'SO': check(typeof value==='string'&&value.trim()&&Number.isFinite(Number(value)),1004);submission[a.question_id]=Number(value);break;
+   case 'NGAY': check(typeof value==='string'&&/^\d{4}-\d\d-\d\d$/.test(value),1004);submission[a.question_id]=value;break;
+   default:submission[a.question_id]=str(value,2000);
+  }
+ }
+ try{return await one('select fn_luu_cau_tra_loi($1,$2::jsonb) as count',[formId,JSON.stringify(submission)])}
+ catch(e:any){if(e.code==='P0001')fail(1004);throw e;}
+}
+
 async function updateStatus(c:Context,r:any,deleted=false){
  const {actor:a,body:b,method}=c
  const key=r.medical_record_id
@@ -164,6 +331,11 @@ export async function clinical(c:Context):Promise<any>{
  const [,key,action]=parts
  check(parts.length<=3,9992)
  check(['doctor','nurse','admin','patient'].includes(a.role),1009)
+ if(key==='intake'&&!action&&await usesNativeRecords())return nativeIntake(c);
+ if(key&&key!=='classify-questions'&&key!=='classify'&&await usesNativeRecords()){
+  if(m==='GET'&&(!action||action==='summary'||key==='patients'))return readNativeRecords(c);
+  return nativeRecordAction(c,key,action);
+ }
  if(parts.length===1&&m==='POST')return withIdempotency(c,'POST /medical_records',()=>createRecord(c))
  if(!action&&((key==='classify'&&m==='POST')||(key==='classify-questions'&&m==='GET')))return screening(c)
  if(key==='all'&&!action&&m==='GET')return listRecords(c)

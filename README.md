@@ -27,6 +27,8 @@ Runner tạo database tại `127.0.0.1`, khôi phục cấu trúc, áp dụng mi
 MAYDAY_CLOUD_SCHEMA=/path/to/cloud-snapshot.sql npm run test:api
 ```
 
+Bộ kiểm thử trình duyệt `npm run test:web` cũng nhận `MAYDAY_CLOUD_SCHEMA`. Cả hai bộ test tạo database tạm trên PostgreSQL local. Có thể xuất cấu trúc cloud vào tệp riêng bằng `npm run db:dump -- .data/cloud-snapshot.sql`.
+
 Để chạy một tuần, build rồi truyền đường dẫn suite cho runner.
 
 ```bash
@@ -36,6 +38,16 @@ node scripts/run-local.mjs week1/
 
 ## Khởi động API
 
-Cấu hình `DATABASE_URL` tới database đã áp dụng migration và `JWT_SECRET` trong môi trường tiến trình. Chạy `npm run build` rồi `npm run start -w @mayday/api`. API lắng nghe tại `127.0.0.1:3000` mặc định. Có thể cấu hình `HOST`, `PORT` và `UPLOAD_DIR`.
+Cấu hình `DATABASE_URL` và `JWT_SECRET` trong `.env` ở thư mục gốc hoặc trong môi trường tiến trình. Các biến môi trường tiến trình được ưu tiên. Chạy `npm run dev` để phát triển hoặc `npm run build` rồi `npm run start -w @mayday/api` để chạy bản build. API lắng nghe tại `127.0.0.1:3000` mặc định. Có thể cấu hình `HOST`, `PORT` và `UPLOAD_DIR`.
+
+Với tài khoản PostgreSQL cloud chỉ có quyền đọc và ghi bản ghi, đặt `DATABASE_URL` trỏ thẳng tới cloud. Ứng dụng nhận diện schema gốc và sử dụng các bảng, hàm sẵn có cho phiên đăng nhập, tiếp nhận, lần khám, mẫu khám, UAS7, tổn thương, ảnh, đơn thuốc, chỉ định và hộp thư. `db/cloud-to-local.sql` phục vụ kiểm thử tương thích với API mở rộng trong môi trường có quyền DDL.
+
+Chạy `npm run start:cloud` để build, khởi động API bằng `CONNECTION_STRING` và mở web tại `http://127.0.0.1:4173/login`. Lệnh dùng `.env` ở thư mục gốc, nhận `PORT` và `WEB_PORT`, và chạy web với dữ liệu thật.
+
+Trong schema gốc, mẫu khám do bác sĩ quản lý tại `/staff/templates`. Quản trị xem danh mục tại `/admin/templates` và có thể khóa tài khoản. Phiếu bệnh nhân tự gửi lưu câu trả lời để bác sĩ xem khi tiếp nhận. Yêu cầu tự gửi được đưa về chi nhánh từ lần khám trước, hoặc `MAYDAY_CLINIC_BRANCH_ID` của bản triển khai nếu chưa có lần khám. Khi chưa xác định được chi nhánh, nhân viên có thể tiếp nhận bằng số điện thoại của bệnh nhân tại cơ sở mình.
+
+Schema gốc gắn ảnh với hồ sơ và vị trí tổn thương. `UPLOAD_DIR` cần nằm trên kho tệp riêng có thể lưu bền vững giữa các lần khởi động để mở lại ảnh đã tải từ website. Nhật ký UAS7 và tổn thương dùng hồ sơ mạn tính. Xét nghiệm chỉ được chọn từ danh mục của database theo loại hồ sơ. OTP vẫn cần cấu hình nhà cung cấp SMS. Hộp thư hoạt động qua PostgreSQL, còn thông báo đẩy trên trình duyệt cần một nhà cung cấp push.
+
+`CONNECTION_STRING` được dùng để xuất cấu trúc cloud. Trên `/api/health`, `data.ok` xác nhận kết nối, `data.native_schema` cho biết API đang dùng schema gốc và `data.schema_ready` kiểm tra nhóm bảng cần thiết của chế độ đang chạy.
 
 Nhà cung cấp OTP nhận HTTPS POST với `phone`, `otp` và `expires_in` qua `OTP_DELIVERY_URL`. Nếu có, `OTP_DELIVERY_TOKEN` sẽ được gửi làm Bearer token. Chế độ kiểm thử dùng adapter cục bộ. Backend lưu và quản lý nội dung thông báo, thiết bị đăng ký FCM và tệp ảnh cục bộ. Việc kết nối dịch vụ gửi push cần được kiểm thử riêng. Quy tắc phân loại bệnh án cần được bác sĩ cung cấp trước khi dùng thực tế.

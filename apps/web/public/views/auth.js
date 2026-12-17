@@ -34,7 +34,7 @@ export function setAuthBanner(msg, type = 'notice-success') {
 export function normalizeProfileUser(raw) {
   if (!raw) return null;
   const roleId = Number(raw.role_id);
-  const role = roleKeyFromId(roleId);
+  const role = raw.role_key || roleKeyFromId(roleId);
   return {
     id: Number(raw.user_id),
     roleId,
@@ -170,7 +170,9 @@ export async function renderLoginView(root, onAuthSuccess) {
     if (!res.ok) {
       submitBtn.disabled = false;
       submitBtn.textContent = 'Đăng nhập';
-      errBox.textContent = res.message;
+      errBox.textContent = res.status === 502 && res.code === 9999
+        ? 'Không thể kết nối máy chủ đăng nhập. Vui lòng thử lại sau. (Mã 9999)'
+        : res.message;
       errBox.hidden = false;
       phoneInput.focus();
       return;
@@ -220,7 +222,7 @@ export async function renderSignupView(root) {
             <select id="su-gender">
               <option value="female">Nữ</option>
               <option value="male">Nam</option>
-              <option value="other">Khác</option>
+              ${appState.nativeSchema ? '<option value="">Chưa cập nhật</option>' : '<option value="other">Khác</option>'}
             </select>
           </div>
           <div class="field">
@@ -298,7 +300,7 @@ export async function renderSignupView(root) {
     btn.textContent = 'Đang gửi...';
     const res = await apiRequest('/api/auth/signup', {
       method: 'POST',
-      body: { full_name, phone, gender, password },
+      body: { full_name, phone, gender: gender || null, password },
       skipAuth: true,
     });
     btn.disabled = false;
@@ -322,6 +324,15 @@ export async function renderSignupView(root) {
 }
 
 export async function renderForgotPasswordView(root) {
+  if (!appState.otpAvailable) {
+    clearDirtyGuard();
+    root.innerHTML = `<div class="card"><h1 class="page-title">Quên mật khẩu</h1>
+      <div class="inline-notice notice-warn" role="alert">Hệ thống chưa có dịch vụ gửi mã OTP. Vui lòng liên hệ cơ sở y tế để được hỗ trợ khôi phục tài khoản.</div>
+      <button type="button" class="btn btn-outline" id="btn-otp-unavailable-back">Về đăng nhập</button></div>`;
+    root.querySelector('#btn-otp-unavailable-back').addEventListener('click', () => navigate('/login'));
+    focusHeadingOrMain();
+    return;
+  }
   let dirty = false;
   setDirtyGuard(() => dirty);
 
@@ -638,7 +649,7 @@ export async function renderProfileView(root, onUserUpdated) {
                 <select id="pe-gender">
                   <option value="female" ${u.gender === 'female' ? 'selected' : ''}>Nữ</option>
                   <option value="male" ${u.gender === 'male' ? 'selected' : ''}>Nam</option>
-                  <option value="other" ${u.gender === 'other' ? 'selected' : ''}>Khác</option>
+                  ${appState.nativeSchema ? `<option value="" ${!u.gender ? 'selected' : ''}>Chưa cập nhật</option>` : `<option value="other" ${u.gender === 'other' ? 'selected' : ''}>Khác</option>`}
                 </select>
               </div>
               <div class="field">
@@ -655,7 +666,9 @@ export async function renderProfileView(root, onUserUpdated) {
               u.role === 'patient'
                 ? `
               <div class="two-col-grid">
-                <div class="field"><label for="pe-career">Nghề nghiệp</label><input id="pe-career" type="text" value="${escapeHtml(u.career)}" /></div>
+                <div class="field"><label for="pe-career">Nghề nghiệp</label>${appState.nativeSchema ?
+                  `<select id="pe-career"><option value="">Chưa cập nhật</option>${[['Cong nhan','Công nhân'],['Nong dan','Nông dân'],['Hoc sinh - Sinh vien','Học sinh - Sinh viên'],['Can bo cong chuc','Cán bộ công chức'],['Khac','Khác']].map(([value,label])=>`<option value="${value}" ${u.career===value?'selected':''}>${label}</option>`).join('')}</select>` :
+                  `<input id="pe-career" type="text" value="${escapeHtml(u.career)}" />`}</div>
                 <div class="field"><label for="pe-bhyt">Số thẻ BHYT</label><input id="pe-bhyt" type="text" value="${escapeHtml(u.healthInsuranceNumber)}" /></div>
               </div>
             `
@@ -697,7 +710,7 @@ export async function renderProfileView(root, onUserUpdated) {
 
         const payload = {
           full_name: root.querySelector('#pe-name').value.trim(),
-          gender: root.querySelector('#pe-gender').value,
+          gender: root.querySelector('#pe-gender').value || null,
         };
         const yRaw = root.querySelector('#pe-year').value.trim();
         if (yRaw) payload.year_of_birth = Number(yRaw);
@@ -860,9 +873,9 @@ export async function renderNotificationsView(root, onUnreadChange) {
         </div>
         <div class="page-actions">
           <button type="button" id="btn-noti-reload" class="btn btn-outline btn-sm">Tải lại</button>
-          <button type="button" id="btn-enable-push" class="btn ${pushRegistered ? 'btn-outline' : 'btn-primary'} btn-sm">
+          ${appState.nativeSchema ? '' : `<button type="button" id="btn-enable-push" class="btn ${pushRegistered ? 'btn-outline' : 'btn-primary'} btn-sm">
             ${pushRegistered ? 'Đã đăng ký nhận thông báo' : 'Bật thông báo'}
-          </button>
+          </button>`}
         </div>
       </div>
 

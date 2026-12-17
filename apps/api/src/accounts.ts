@@ -1,11 +1,13 @@
-import {Actor,Context,one,sql,tx,check,required,fail,str,id,int,testing,testFile} from './core';
+import {Actor,Context,one,sql,tx,check,required,fail,str,id,int,testing,testFile,hasColumn} from './core';
 import {JwtService} from '@nestjs/jwt';
 import {compare,hash} from 'bcryptjs';
 import {createHmac,randomBytes,randomInt,createHash} from 'node:crypto';
 import {existsSync,writeFileSync,readFileSync} from 'node:fs';
+import {nativeRecordFrom,usesNativeRecords} from './native';
 
 const jwt=new JwtService({secret:process.env.JWT_SECRET});
 const roles:Record<string,string>={benh_nhan:'patient',bac_si:'doctor',dieu_duong:'nurse',admin:'admin',ky_thuat_vien:'technician'};
+const roleKey=(name:string)=>Object.hasOwn(roles,name)?roles[name]:name;
 const sexes:Record<string,string>={male:'Nam',female:'Nu',other:'Khac'};
 const key=(s:string)=>createHash('sha256').update(s).digest();
 const passwordHash=(s:string)=>hash(s,testing?4:12);
@@ -14,24 +16,33 @@ const phone=(p:any)=>{check(typeof p==='string',1003);check(/^0[35789]\d{8}$/.te
 function password(s:any){check(typeof s==='string',1003);check(s.trim()&&s.length>=6&&s.length<=64&&Buffer.byteLength(s)<=72);return s}
 function sex(s:any){if(s==null)return null;check(typeof s==='string',1003);check(Object.hasOwn(sexes,s));return sexes[s]}
 function active(v:any){check(Number.isInteger(v),1003);check(v===1||v===0);return Boolean(v)}
+// The original cloud schema has no soft-delete column. A migrated account
+// must still be excluded whenever that column contains a timestamp.
+const visibleAccount="to_jsonb(a)->>'deleted_at' is null";
 const userQuery=`select a.ma_tai_khoan user_id,a.ma_vai_tro role_id,a.trang_thai_hoat_dong::int is_active,a.thoi_diem_tao created_at,a.thoi_diem_cap_nhat updated_at,
  n.ho_ten full_name,n.so_dien_thoai phone,case n.gioi_tinh when 'Nam' then 'male' when 'Nu' then 'female' when 'Khac' then 'other' end gender,
  extract(year from n.ngay_sinh)::int year_of_birth,n.dia_chi_so_nha_thon_pho hamlet_address,n.dia_chi_xa_phuong commune_address,n.dia_chi_tinh_tp city_address,
- coalesce(b.api_career,b.nghe_nghiep) career,b.dan_toc ethnic,b.bhyt_so_the health_insurance_number,b.bhyt_gia_tri_den health_insurance_validate,
- b.nguoi_nha_ho_ten_dia_chi next_of_kin_name,b.nguoi_nha_so_dien_thoai next_of_kin_phone,b.work_place,a.thoi_diem_tao first_visit,
- v.ma_chi_nhanh branch_id,v.ma_khoa_phong department_id,v.ma_phong_kham room_id
- from taikhoan a join nguoi n using(ma_nguoi) left join benhnhan b on b.ma_benh_nhan=n.ma_nguoi left join nhanvien v on v.ma_nhan_vien=n.ma_nguoi where a.deleted_at is null`;
-async function user(uid:number){return await one(userQuery+' and a.ma_tai_khoan=$1',[uid])??fail(9992)}
+ coalesce(to_jsonb(b)->>'api_career',b.nghe_nghiep) career,b.dan_toc ethnic,b.bhyt_so_the health_insurance_number,b.bhyt_gia_tri_den health_insurance_validate,
+ b.nguoi_nha_ho_ten_dia_chi next_of_kin_name,b.nguoi_nha_so_dien_thoai next_of_kin_phone,to_jsonb(b)->>'work_place' work_place,a.thoi_diem_tao first_visit,
+ v.ma_chi_nhanh branch_id,(to_jsonb(v)->>'ma_khoa_phong')::bigint department_id,(to_jsonb(v)->>'ma_phong_kham')::bigint room_id
+ from taikhoan a join nguoi n using(ma_nguoi) left join benhnhan b on b.ma_benh_nhan=n.ma_nguoi left join nhanvien v on v.ma_nhan_vien=n.ma_nguoi where ${visibleAccount}`;
+async function user(uid:number){
+ const row=await one(`select profile.*,r.ten_vai_tro from (${userQuery} and a.ma_tai_khoan=$1) profile
+  join vaitro r on r.ma_vai_tro=profile.role_id`,[uid]);
+ check(row,9992);
+ const {ten_vai_tro,...profile}=row;
+ return {...profile,role_key:roleKey(ten_vai_tro)};
+}
 async function account(p:string){
- const a=await one('select * from taikhoan where ten_dang_nhap=$1 and deleted_at is null',[phone(p)]);check(a,9992);check(a.trang_thai_hoat_dong,1009);return a
+ const a=await one(`select a.*,n.ho_ten full_name,n.so_dien_thoai phone from taikhoan a join nguoi n using(ma_nguoi) where a.ten_dang_nhap=$1 and ${visibleAccount}`,[phone(p)]);check(a,9992);check(a.trang_thai_hoat_dong,1009);return a
 }
 export async function authenticate(header?:string):Promise<Actor>{
  const token=header?.match(/^Bearer ([^ ]+)$/)?.[1];check(token,9998);
  let data;try{data=jwt.verify(token,{algorithms:['HS256']})}catch{fail(9998)}
  check(data.sub&&data.sid,9998);
- const a=await one('select a.*,r.ten_vai_tro,fn_phien_con_hieu_luc(p.ma_phien_dang_nhap) valid from taikhoan a join vaitro r using(ma_vai_tro) join phiendangnhap p using(ma_tai_khoan) where a.ma_tai_khoan=$1 and p.ma_phien_dang_nhap=$2 and a.deleted_at is null',[data.sub,data.sid]);
+ const a=await one(`select a.*,r.ten_vai_tro,fn_phien_con_hieu_luc(p.ma_phien_dang_nhap) valid from taikhoan a join vaitro r using(ma_vai_tro) join phiendangnhap p using(ma_tai_khoan) where a.ma_tai_khoan=$1 and p.ma_phien_dang_nhap=$2 and ${visibleAccount}`,[data.sub,data.sid]);
  check(a,9998);check(a.trang_thai_hoat_dong,1009);check(a.valid,9998);
- return {id:a.ma_tai_khoan,person:a.ma_nguoi,role:roles[a.ten_vai_tro]??a.ten_vai_tro,roleId:a.ma_vai_tro,sid:data.sid}
+ return {id:a.ma_tai_khoan,person:a.ma_nguoi,role:roleKey(a.ten_vai_tro),roleId:a.ma_vai_tro,sid:data.sid}
 }
 function tokens(sub:number,sid:number,refresh_token:string){
  return {token:jwt.sign({sub,sid},{expiresIn:3600}),expired:'3600',refresh_token}
@@ -47,8 +58,7 @@ async function login(b:any){
  failures.delete(uid);
  const refresh=randomBytes(32).toString('hex');
  const {sid}=await one("select fn_tao_phien_dang_nhap($1,$2,'WEB') sid",[uid,key(refresh)]);
- const {user_id,full_name,phone,role_id}=await user(uid);
- return {...tokens(uid,sid,refresh),user_info:{user_id,full_name,phone,role_id}}
+ return {...tokens(uid,sid,refresh),user_info:{user_id:uid,full_name:a.full_name,phone:a.phone,role_id:a.ma_vai_tro}}
 }
 async function refresh(b:any){
  required(b,'refresh_token');check(typeof b.refresh_token==='string',1003)
@@ -61,6 +71,7 @@ async function otp(b:any,reset:boolean){
  required(b,'phone',...(reset?['otp','new_password']:[]));
  if(reset){password(b.new_password);check(typeof b.otp==='string',1003);check(/^\d{6}$/.test(b.otp))}
  const a=await account(b.phone),uid=a.ma_tai_khoan;
+ if(await usesNativeRecords())return nativeOtp(b,reset);
  const clock=testFile('clock-ms.txt'), now=new Date(Date.now()+(clock&&existsSync(clock)?Number(readFileSync(clock,'utf8')):0));
  const digest=(otp:string,nonce:Buffer)=>createHmac('sha256',process.env.JWT_SECRET!).update(nonce).update(uid+':'+otp).digest();
  const result=await tx(async()=>{
@@ -89,6 +100,31 @@ async function otp(b:any,reset:boolean){
  });
  check(result,9993);return {}
 }
+async function nativeOtp(b:any, reset:boolean){
+ const digest=(code:string)=>createHmac('sha256',process.env.JWT_SECRET!).update('native-otp:'+b.phone+':'+code).digest();
+ if(reset){
+  const next=await passwordHash(b.new_password);
+  const {status}=await one('select fn_dat_lai_mat_khau($1,$2,$3) as status',[b.phone,digest(b.otp),next]);
+  check(status==='OK',9993);
+  return {};
+ }
+ const provider=process.env.OTP_DELIVERY_URL;
+ const file=testFile('otp-'+b.phone+'.txt');
+ check(file||(provider&&new URL(provider).protocol==='https:'),9999);
+ return tx(async()=>{
+  const otp=String(randomInt(100000,1000000));
+  const row=await one('select ket_qua from fn_tao_ma_khoi_phuc($1,$2)',[b.phone,digest(otp)]);
+  check(row.ket_qua==='OK',row.ket_qua==='KHONG_TIM_THAY'?9992:1009);
+  if(file)writeFileSync(file,otp,{mode:0o600});
+  else{
+   const response=await fetch(provider!,{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),
+    headers:{'content-type':'application/json',...(process.env.OTP_DELIVERY_TOKEN?{authorization:'Bearer '+process.env.OTP_DELIVERY_TOKEN}:{})},
+    body:JSON.stringify({phone:b.phone,otp,expires_in:300})});
+   check(response.ok,9999);
+  }
+  return {};
+ });
+}
 async function assignment(b:any){
  required(b,'branch_id','department_id');const br=int(b.branch_id),dep=int(b.department_id),room=b.room_id==null?null:int(b.room_id);
  check(await one('select 1 from chinhanh where ma_chi_nhanh=$1',[br]),9992)
@@ -96,24 +132,67 @@ async function assignment(b:any){
  if(room){const r=await one('select * from phongkham where ma_phong_kham=$1',[room]);check(r,9992);check(r.ma_khoa_phong===dep)}
  return [br,dep,room];
 }
-async function register(b:any,mode:'signup'|'staff'|'admin'){
- required(b,'full_name','phone','password',...(mode==='signup'?[]:['role_id']));
+async function register(b:any,mode:'signup'|'staff'|'admin'|'doctor'){
+ const patientRegistration=mode==='signup'||mode==='doctor';
+ required(b,'full_name','phone','password',...(patientRegistration?[]:['role_id']));
  const name=str(b.full_name,100),mobile=phone(b.phone),hash=await passwordHash(password(b.password)),gender=sex(b.gender);
- const role=mode==='signup'?await one("select * from vaitro where ten_vai_tro='benh_nhan'"):await one('select * from vaitro where ma_vai_tro=$1',[int(b.role_id)]);
+ const role=patientRegistration?await one("select * from vaitro where ten_vai_tro='benh_nhan'"):await one('select * from vaitro where ma_vai_tro=$1',[int(b.role_id)]);
  check(role,9992);check(role.ten_vai_tro!=='admin');
  const isPatient=role.ten_vai_tro==='benh_nhan';
  if(mode==='staff')check(!isPatient);
  const job=mode==='staff'?await assignment(b):null;
  return tx(async()=>{
- const person=await one('insert into nguoi(ho_ten,so_dien_thoai,gioi_tinh) values ($1,$2,$3) returning ma_nguoi',[name,mobile,gender]);
+ const birth=mode!=='doctor'||b.year_of_birth==null?null:`${birthYear(b.year_of_birth)}-01-01`;
+ const person=await one('insert into nguoi(ho_ten,so_dien_thoai,gioi_tinh,ngay_sinh) values ($1,$2,$3,$4) returning ma_nguoi',[name,mobile,gender,birth]);
  const acc=await one('insert into taikhoan(ma_nguoi,ma_vai_tro,ten_dang_nhap,mat_khau_ma_hoa,trang_thai_hoat_dong) values ($1,$2,$3,$4,$5) returning ma_tai_khoan',[person.ma_nguoi,role.ma_vai_tro,mobile,hash,mode==='admin'&&b.is_active!==undefined?active(b.is_active):true]);
  if(isPatient)await sql('insert into benhnhan(ma_benh_nhan) values ($1)',[person.ma_nguoi]);
  if(job)await sql('insert into nhanvien(ma_nhan_vien,ma_chi_nhanh,ma_khoa_phong,ma_phong_kham) values ($1,$2,$3,$4)',[person.ma_nguoi,...job]);
  return user(acc.ma_tai_khoan)
  })
 }
+function birthYear(value:any){
+ const year=id(value);
+ check(year>=1900&&year<=new Date().getFullYear());
+ return year;
+}
+async function doctorPatients(c:Context){
+ const {actor,method,body,query}=c;
+ check(actor.role==='doctor',1009);
+ const {branch}=await one('select ma_chi_nhanh as branch from nhanvien where ma_nhan_vien=$1',[actor.person])??{};
+ check(branch!=null,1009);
+ if(method==='POST')return register(body,'doctor');
+ check(method==='GET',9992);
+ const page=id(query.page??1),limit=id(query.limit??20);
+ check(limit<=100&&Number.isSafeInteger(page*limit));
+ const keyword=query.keyword==null?'':str(query.keyword,100);
+ const gender=query.gender==null?null:sex(query.gender);
+ const min=query.min_year==null?null:birthYear(query.min_year),max=query.max_year==null?null:birthYear(query.max_year);
+ check(min==null||max==null||min<=max);
+ const native=await usesNativeRecords();
+ const visits=native?`select distinct h.ma_benh_nhan as person,coalesce(nv.ma_chi_nhanh,intake.ma_chi_nhanh,prior.ma_chi_nhanh) as branch ${nativeRecordFrom}
+   where h.trang_thai<>'cancelled'`:`select h.ma_benh_nhan as person,coalesce(doctor.ma_chi_nhanh,creator.ma_chi_nhanh) as branch from hosobenhan h
+   left join taikhoan d on d.ma_tai_khoan=h.assigned_doctor_id left join nhanvien doctor on doctor.ma_nhan_vien=d.ma_nguoi
+   left join taikhoan c on c.ma_tai_khoan=h.created_by left join nhanvien creator on creator.ma_nhan_vien=c.ma_nguoi
+   where h.deleted_at is null and h.trang_thai<>'cancelled'`;
+ const filtered=`with visits as (${visits})
+  select a.ma_tai_khoan as user_id,n.ho_ten as full_name,n.so_dien_thoai as phone,
+   case n.gioi_tinh when 'Nam' then 'male' when 'Nu' then 'female' when 'Khac' then 'other' end as gender,
+   extract(year from n.ngay_sinh)::int as year_of_birth
+  from benhnhan b join nguoi n on n.ma_nguoi=b.ma_benh_nhan join taikhoan a using(ma_nguoi)
+  where ${visibleAccount} and a.trang_thai_hoat_dong and (
+    exists(select 1 from visits where person=b.ma_benh_nhan and branch=$1)
+    or (n.so_dien_thoai=$2 and not exists(select 1 from visits where person=b.ma_benh_nhan)))
+   and ($2='' or strpos(lower(n.ho_ten),lower($2))>0 or strpos(n.so_dien_thoai,$2)>0)
+   and ($3::text is null or n.gioi_tinh=$3)
+   and ($4::int is null or extract(year from n.ngay_sinh) between $4 and $5)`;
+ const params=[branch,keyword,gender,min??max,max??min];
+ const {total}=await one(`select count(*) as total from (${filtered}) matched`,params);
+ const rows=await sql(`${filtered} order by full_name,user_id limit $6 offset $7`,[...params,limit,(page-1)*limit]);
+ c.extra.total=total;
+ return {items:rows.map(row=>({...row,patient_id:row.user_id})),total,total_records:total,page,limit};
+}
 async function edit(uid:number,b:any,admin=false){
- const current=await one('select a.*,v.ten_vai_tro from taikhoan a join vaitro v using(ma_vai_tro) where ma_tai_khoan=$1 and deleted_at is null',[uid]);check(current,9992)
+ const current=await one(`select a.*,v.ten_vai_tro from taikhoan a join vaitro v using(ma_vai_tro) where ma_tai_khoan=$1 and ${visibleAccount}`,[uid]);check(current,9992)
  const fields:Record<string,string>={full_name:'ho_ten',gender:'gioi_tinh',year_of_birth:'ngay_sinh',city_address:'dia_chi_tinh_tp',commune_address:'dia_chi_xa_phuong',hamlet_address:'dia_chi_so_nha_thon_pho'}
  const patient:Record<string,string>={career:'api_career',ethnic:'dan_toc',health_insurance_number:'bhyt_so_the',health_insurance_validate:'bhyt_gia_tri_den',next_of_kin_phone:'nguoi_nha_so_dien_thoai',next_of_kin_name:'nguoi_nha_ho_ten_dia_chi',work_place:'work_place'}
  const keys=Object.keys(b).filter(k=>admin?['full_name','gender','role_id','is_active'].includes(k):Object.hasOwn(fields,k)||Object.hasOwn(patient,k));check(keys.length,1002)
@@ -133,7 +212,10 @@ async function edit(uid:number,b:any,admin=false){
  }
  if(fields[k])await sql('update nguoi set '+fields[k]+'=$2 where ma_nguoi=$1',[current.ma_nguoi,v]);
  else {
- if(k==='career')await sql('update benhnhan set api_career=$2,nghe_nghiep=case when $2::text is null then null else nghe_nghiep end where ma_benh_nhan=$1',[current.ma_nguoi,v]);
+ if(k==='career'){
+  const field=await hasColumn('benhnhan','api_career')?'api_career=$2,nghe_nghiep=case when $2::text is null then null else nghe_nghiep end':'nghe_nghiep=$2';
+  await sql('update benhnhan set '+field+' where ma_benh_nhan=$1',[current.ma_nguoi,v]);
+ }
  else await sql('update benhnhan set '+patient[k]+'=$2 where ma_benh_nhan=$1',[current.ma_nguoi,v]);
  }
  }
@@ -151,7 +233,8 @@ export async function accounts(c:Context){
  return tx(async()=>{
  const r=await one("select fn_thu_hoi_phien($1,$2,'DANG_XUAT',$3) done",[a.sid,a.id,a.person]);
  check(r.done,9998);
- await sql('delete from user_fcm_tokens where session_id=$1 and user_id=$2',[a.sid,a.id]);
+ const {hasApiTokens}=await one(`select to_regclass('user_fcm_tokens') is not null as "hasApiTokens"`);
+ if(hasApiTokens)await sql('delete from user_fcm_tokens where session_id=$1 and user_id=$2',[a.sid,a.id]);
  return {};
  })
  }
@@ -166,6 +249,7 @@ export async function accounts(c:Context){
  }
  if(path==='/profile'&&m==='GET')return user(a.id);
  if(path==='/profile'&&m==='PUT')return edit(a.id,b);
+ if(path==='/doctor/patients')return doctorPatients(c);
  check(a.role==='admin',1009)
  if(path==='/auth/create-staff'&&m==='POST')return register(b,'staff')
  check(p[0]==='admin'&&p[1]==='users',9992)
@@ -174,14 +258,14 @@ export async function accounts(c:Context){
  check(m==='GET',9992);
  const page=id(q.page??1),limit=id(q.limit??20),rid=q.role_id===undefined?null:id(q.role_id);
  check(limit<=100);
- c.extra.total=(await one('select count(*) total from taikhoan where deleted_at is null and ($1::bigint is null or ma_vai_tro=$1)',[rid])).total
+ c.extra.total=(await one(`select count(*) total from taikhoan a where ${visibleAccount} and ($1::bigint is null or ma_vai_tro=$1)`,[rid])).total
  return sql(userQuery+' and ($1::bigint is null or a.ma_vai_tro=$1) order by user_id limit $2 offset $3',[rid,limit,(page-1)*limit])
  }
  const uid=id(p[2])
  if(p.length===3&&m==='GET')return user(uid)
  if(m==='PUT'&&p[3]==='assign'){
  const job=await assignment(b)
- check(await one('update nhanvien set ma_chi_nhanh=$2,ma_khoa_phong=$3,ma_phong_kham=$4 where ma_nhan_vien=(select ma_nguoi from taikhoan where ma_tai_khoan=$1 and deleted_at is null) returning *',[uid,...job]),9992);return user(uid)
+ check(await one(`update nhanvien set ma_chi_nhanh=$2,ma_khoa_phong=$3,ma_phong_kham=$4 where ma_nhan_vien=(select ma_nguoi from taikhoan a where ma_tai_khoan=$1 and ${visibleAccount}) returning *`,[uid,...job]),9992);return user(uid)
  }
  check(p.length===3,9992)
  if(m==='PUT'){check(uid!==a.id||(!('role_id' in b)&&b.is_active!==0),1009);return edit(uid,b,true)}

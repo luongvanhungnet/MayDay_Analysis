@@ -210,7 +210,7 @@ function proxyToApi(req, res, pinnedOrigin, safePathname, safeSearch) {
         code: '9999',
         message: 'Không thể kết nối máy chủ API (kiểm tra API_URL và dịch vụ backend)',
         data: {},
-      });
+      }, 502);
     }
   });
 

@@ -321,11 +321,14 @@ export async function apiRequest(
   }
 
   const ok = code === 1000;
+  const message = res.status === 503 && json.reason === 'database_schema'
+    ? 'Chức năng này cần cập nhật cấu trúc hoặc quyền truy cập cơ sở dữ liệu.'
+    : formatApiError(code, json.message);
   return {
     ok,
     code,
     rawMessage: json.message || '',
-    message: ok ? (json.message || 'Thành công') : formatApiError(code, json.message),
+    message: ok ? (json.message || 'Thành công') : message,
     data: json.data,
     total: json.total,
     status: res.status,

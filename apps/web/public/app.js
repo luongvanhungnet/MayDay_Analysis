@@ -43,6 +43,7 @@ import {
   renderPatientHistoryView,
 } from './views/staff.js';
 import { renderClinicalRecordView } from './views/record.js';
+import { renderTemplateStudio } from './views/template-studio.js';
 
 const viewRoot = document.getElementById('view-root');
 const appHeader = document.getElementById('app-header');
@@ -94,6 +95,7 @@ function getRoleNavItems(role) {
     return [
       { path: '/staff/queue', label: 'Hàng đợi khám' },
       { path: '/staff/patients', label: 'Tìm bệnh nhân' },
+      ...(appState.nativeSchema ? [{ path: '/staff/templates', label: 'Mẫu khám của tôi' }] : []),
       { path: '/library', label: 'Thư viện ảnh' },
       { path: '/notifications', label: 'Thông báo' },
       { path: '/profile', label: 'Hồ sơ cá nhân' },
@@ -292,7 +294,7 @@ function renderAccessDenied(path) {
 }
 
 async function renderRoute(pathname) {
-  const path = pathname || '/';
+  let path = pathname || '/';
   const publicRoutes = ['/login', '/signup', '/forgot-password'];
 
   if (!appState.user && !publicRoutes.includes(path)) {
@@ -306,9 +308,8 @@ async function renderRoute(pathname) {
   }
 
   if (appState.user && (path === '/' || publicRoutes.includes(path))) {
-    const home = getDefaultHomeForRole(appState.user.role);
-    window.history.replaceState(window.history.state, '', home);
-    return renderRoute(home);
+    path = getDefaultHomeForRole(appState.user.role);
+    window.history.replaceState(window.history.state, '', path);
   }
 
   syncHeaderAndSidebar(path);
@@ -385,6 +386,10 @@ async function renderRoute(pathname) {
   if (path === '/staff/patients') {
     return renderPatientSearchView(viewRoot);
   }
+  if (path === '/staff/templates' && appState.nativeSchema) {
+    if (appState.user.role !== 'doctor') return renderAccessDenied(path);
+    return renderTemplateStudio(viewRoot);
+  }
   const patHistMatch = path.match(/^\/staff\/patients\/([^/]+)$/);
   if (patHistMatch) {
     if (appState.user.role === 'patient') return renderAccessDenied(path);
@@ -431,7 +436,12 @@ registerRenderCallback(renderRoute);
 initHistoryListener();
 
 (async function bootstrap() {
-  const cfg = await apiRequest('/api/web-fixtures/config', { skipAuth: true });
+  const [cfg, health] = await Promise.all([
+    apiRequest('/api/web-fixtures/config', { skipAuth: true }),
+    apiRequest('/api/health', { skipAuth: true }),
+  ]);
+  appState.nativeSchema = health.ok && health.data?.native_schema === true;
+  appState.otpAvailable = health.data?.otp_available !== false;
   if (cfg.ok && cfg.data) {
     appState.fixtureConfig = {
       fixtureMode: Boolean(cfg.data.fixtureMode),

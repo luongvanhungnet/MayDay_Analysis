@@ -26,7 +26,7 @@ async function loadPlaywright() {
   const candidates = [process.env.PLAYWRIGHT_MODULE, DEFAULT_PW_MODULE, 'playwright'].filter(Boolean);
   for (const modPath of candidates) {
     try {
-      if (modPath.startsWith('/') || modPath.startsWith('.')) {
+      if (path.isAbsolute(modPath) || modPath.startsWith('.')) {
         if (!fs.existsSync(modPath)) continue;
         const mod = await import(pathToFileURL(modPath).href);
         return mod.default || mod;
@@ -113,7 +113,8 @@ function createUiSmokeHarness() {
     '0900000001': { user_id: 1, role_id: 1, full_name: 'QT Mai', phone: '0900000001', gender: 'female', is_active: 1 },
     '0900000002': { user_id: 2, role_id: 3, full_name: 'ĐD Linh', phone: '0900000002', gender: 'female', is_active: 1, branch_id: 1, department_id: 1, room_id: 1 },
     '0900000003': { user_id: 3, role_id: 2, full_name: 'BS Minh', phone: '0900000003', gender: 'male', is_active: 1, branch_id: 1, department_id: 1, room_id: 1 },
-    '0900000123': { user_id: 8, role_id: 8, full_name: 'Nguyễn Mẫu An', phone: '0900000123', gender: 'female', year_of_birth: 1994, is_active: 1 },
+    '0900000123': { user_id: 8, role_id: 4, role_key: 'patient', full_name: 'Nguyễn Mẫu An', phone: '0900000123', gender: 'female', year_of_birth: 1994, is_active: 1 },
+    '0900000124': { user_id: 9, role_id: 8, role_key: 'technician', full_name: 'Kỹ thuật viên mẫu', phone: '0900000124', is_active: 1 },
   };
   const usersById = Object.fromEntries(Object.values(usersByPhone).map((u) => [u.user_id, u]));
   const activeTokens = new Map();
@@ -590,6 +591,7 @@ async function main() {
     await mPage.fill('#login-phone', '0900000123');
     await mPage.fill('#login-password', 'Smoke@123');
     await mPage.click('#btn-login-submit');
+    await mPage.waitForURL('**/patient/records');
     await mPage.waitForSelector('#btn-create-intake');
     await checkNoOverflow(mPage, 'mobile/patient-records');
     await checkAccessibleNames(mPage, 'mobile/patient-records');
@@ -614,6 +616,12 @@ async function main() {
     assert(headerPos === 'static', `Header must unstick (position:static) at 390×460, got ${headerPos}`);
     await checkNoOverflow(mPage, 'mobile-390x460');
     await checkPrivacyHygiene(mPage, 'mobile/final');
+    await mPage.goto(`${baseUrl}/login`);
+    await mPage.fill('#login-phone', '0900000124');
+    await mPage.fill('#login-password', 'Smoke@123');
+    await mPage.click('#btn-login-submit');
+    await mPage.waitForURL('**/profile');
+    await mPage.waitForSelector('#view-root h1');
     assert(mErrors.length === 0, `Mobile pageerrors: ${mErrors.join('; ')}`);
     await mCtx.close();
     console.log('  [PASS] 5. Mobile 390×844 drawer inert/focus-trap & short-viewport 390×460 keyboard layout');

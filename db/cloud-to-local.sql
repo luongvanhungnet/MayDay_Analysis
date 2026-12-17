@@ -307,4 +307,15 @@ CREATE TABLE IF NOT EXISTS notifications (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_notifications_account ON notifications(user_id,created_at DESC,id DESC);
+
+CREATE TABLE IF NOT EXISTS api_idempotency_keys (
+    actor_id bigint NOT NULL REFERENCES taikhoan(ma_tai_khoan) ON DELETE CASCADE,
+    operation text NOT NULL,
+    idempotency_key text NOT NULL,
+    payload_hash text NOT NULL,
+    response_data jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (actor_id, operation, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS idx_idempotency_created ON api_idempotency_keys(created_at DESC);
 COMMIT;

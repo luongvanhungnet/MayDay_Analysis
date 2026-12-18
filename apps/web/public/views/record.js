@@ -23,6 +23,7 @@ import {
   focusHeadingOrMain,
 } from '../router.js';
 import { buildUas7WeekModel, openAuthImageViewer } from './patient.js';
+import { bindEncounterForm, renderEncounterSections } from './encounter-form.js';
 
 function newIdempotencyKey(prefix) {
   const rand =
@@ -715,38 +716,22 @@ export async function renderClinicalRecordView(root, recordId) {
       `;
     } else if (activeTab === 'answers') {
       if (subMode === 'edit_answers') {
-        const editableAnswers = appState.nativeSchema
-          ? allTemplateQuestions().map((q) => answers.find((a) => a.form_type === 'BENH_AN' && a.question_id === q.question_id) || q)
-          : answers;
         tabBodyHtml = `
           <div class="card">
             <h2 class="card-title" style="margin-bottom:10px;">Chỉnh sửa câu trả lời (${escapeHtml(formatRecordCode(record.medical_record_id))})</h2>
             <p class="muted" style="margin-top:0;">Kiểm tra lại thông tin trước khi lưu câu trả lời.</p>
             <div id="ea-err" class="inline-notice notice-danger" role="alert" style="margin-bottom:10px;" hidden></div>
             <form id="edit-ans-form" class="form-stack">
-              ${editableAnswers
+              ${appState.nativeSchema ? renderEncounterSections(template?.sections || [], savedClinical) : answers
                 .map((a) => {
                   const meta = questionMeta(a.question_id);
                   const q = meta.question;
                   const opts = q?.options || [];
-                  if (appState.nativeSchema && q?.type_question === 'checkbox') {
-                    const selected = a.answer_value?.selected_values || [];
-                    return `<div class="field"><label for="ea-${escapeHtml(a.question_id)}">${escapeHtml(q.question_text)}</label>
-                      <select multiple id="ea-${escapeHtml(a.question_id)}" data-ea-qid="${escapeHtml(a.question_id)}" data-ea-kind="multiple">
-                      ${opts.map((o) => `<option value="${escapeHtml(o.option_value)}" ${selected.includes(o.option_value) ? 'selected' : ''}>${escapeHtml(o.option_text)}</option>`).join('')}</select></div>`;
-                  }
-                  if (appState.nativeSchema && q?.type_question === 'boolean') {
-                    return `<div class="field"><label for="ea-${escapeHtml(a.question_id)}">${escapeHtml(q.question_text)}</label>
-                      <select id="ea-${escapeHtml(a.question_id)}" data-ea-qid="${escapeHtml(a.question_id)}" data-ea-kind="text">
-                        <option value="">Chọn câu trả lời</option><option value="true" ${a.answer_text === 'true' ? 'selected' : ''}>Có</option><option value="false" ${a.answer_text === 'false' ? 'selected' : ''}>Không</option>
-                      </select></div>`;
-                  }
                   if (q && ['radio', 'select'].includes(q.type_question) && opts.length) {
                     return `
                       <div class="field">
                         <label for="ea-${escapeHtml(a.question_id)}">${escapeHtml(q.question_text)}</label>
                         <select id="ea-${escapeHtml(a.question_id)}" data-ea-qid="${escapeHtml(a.question_id)}" data-ea-kind="option">
-                          ${appState.nativeSchema ? '<option value="">Chọn câu trả lời</option>' : ''}
                           ${opts
                             .map(
                               (o) =>
@@ -805,7 +790,9 @@ export async function renderClinicalRecordView(root, recordId) {
                       const optLabel = a.question_option_id && meta?.question?.options
                         ? meta.question.options.find((o) => Number(o.id) === Number(a.question_option_id))?.option_text
                         : '';
-                      const valText = a.answer_text || optLabel || (a.answer_value ? JSON.stringify(a.answer_value) : '—');
+                      const selectedLabels = a.answer_value?.selected_values?.map((value) =>
+                        meta?.question?.options?.find((option) => option.option_value === value)?.option_text || value).join(', ');
+                      const valText = a.answer_text || optLabel || selectedLabels || (a.answer_value ? JSON.stringify(a.answer_value) : '—');
                       return `
                         <div>
                           <dt>${escapeHtml(a.question_text || meta?.question?.question_text || a.question_id)}<code class="mono">${escapeHtml(a.question_id)}</code></dt>
@@ -1120,6 +1107,8 @@ export async function renderClinicalRecordView(root, recordId) {
     `;
 
     const questionField = focusQuestionId ? root.querySelector(`#ea-${CSS.escape(focusQuestionId)}`) : null;
+    const questionSection = questionField?.closest('[data-encounter-section]');
+    if (questionSection) questionSection.open = true;
     const retainedControl = sectionControl === 'select' ? root.querySelector('#mob-rec-tab')
       : sectionControl === 'tab' ? root.querySelector(`#rec-tab-${activeTab}`) : null;
     if (questionField) questionField.focus();
@@ -1313,7 +1302,10 @@ export async function renderClinicalRecordView(root, recordId) {
       dirty = false;
       render();
     });
-    root.querySelector('#edit-ans-form')?.addEventListener('input', () => {
+    const editAnswersForm = root.querySelector('#edit-ans-form');
+    const readEncounterChanges = appState.nativeSchema && editAnswersForm
+      ? bindEncounterForm(editAnswersForm, allTemplateQuestions(), savedClinical) : null;
+    editAnswersForm?.addEventListener('input', () => {
       dirty = true;
     });
     root.querySelector('#btn-ea-cancel')?.addEventListener('click', () => {
@@ -1321,11 +1313,16 @@ export async function renderClinicalRecordView(root, recordId) {
       dirty = false;
       render();
     });
-    root.querySelector('#edit-ans-form')?.addEventListener('submit', async (e) => {
+    editAnswersForm?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const err = root.querySelector('#ea-err');
       err.hidden = true;
-      const updatedAnswers = [];
+      const updatedAnswers = readEncounterChanges?.() || [];
+      if (readEncounterChanges && !updatedAnswers.length) {
+        err.textContent = 'Chưa có câu trả lời nào thay đổi.';
+        err.hidden = false;
+        return;
+      }
       root.querySelectorAll('[data-ea-qid]').forEach((el) => {
         const qid = el.dataset.eaQid;
         if (el.dataset.eaKind === 'option') {
@@ -1336,9 +1333,6 @@ export async function renderClinicalRecordView(root, recordId) {
             question_option_id: Number(el.value),
             answer_text: optText || undefined,
           });
-        } else if (el.dataset.eaKind === 'multiple') {
-          const selected = Array.from(el.selectedOptions, (o) => o.value);
-          if (selected.length) updatedAnswers.push({ question_id: qid, answer_value: { selected_values: selected } });
         } else {
           const val = el.value.trim();
           if (val) updatedAnswers.push({ question_id: qid, answer_text: val });

@@ -269,16 +269,22 @@ async function nativeEncounterForm(r:any,person:number){
 
 async function saveNativeEncounterAnswers(formId:number,templateId:number,answers:any){
  check(Array.isArray(answers),1003);
- check(answers.length>0,1002);check(answers.length<=200);
+ check(answers.length>0,1002);
  const questions=await sql(`select q.ma_code,q.loai_cau_hoi,
    coalesce((select jsonb_object_agg(o.ma_lua_chon,o.ma_code) from luachon o where o.ma_cau_hoi=q.ma_cau_hoi),'{}'::jsonb) as options
    from cauhoi q where q.ma_mau=$1`,[templateId]);
+ check(answers.length<=questions.length);
+ const fields=new Map(questions.map(q=>[q.ma_code,q]));
  const submission:Record<string,any>=Object.create(null);
  for(const a of answers){
   required(a,'question_id');
   check(!Object.hasOwn(submission,a.question_id));
-  const field=questions.find(q=>q.ma_code===a.question_id);
+  const field=fields.get(a.question_id);
   check(field,9992);
+  if(a.clear===true){
+   submission[a.question_id]=null;
+   continue;
+  }
   const value=a.answer_text;
   switch(field.loai_cau_hoi){
    case 'CHON_MOT': check(Object.hasOwn(field.options,a.question_option_id),1004);submission[a.question_id]=field.options[a.question_option_id];break;

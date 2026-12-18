@@ -3,3 +3,10 @@
 @media(max-width:600px){.care-panel,.care-section{padding:12px}.care-check-state{font-size:.74rem}.care-checklist li{gap:8px}.care-panel{margin-bottom:12px}}
 
 .care-checklist li[hidden]{display:none}
+
+.encounter-section > .form-stack { margin-top: 12px; }
+.encounter-field { padding: 0; margin: 0; border: 0; min-inline-size: 0; }
+.encounter-field > legend { font-weight: 650; margin-bottom: 6px; }
+.encounter-options { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.encounter-options label { display: flex; align-items: baseline; gap: 6px; }
+.encounter-options input { width: auto; }

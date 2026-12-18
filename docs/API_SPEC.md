@@ -672,7 +672,7 @@ Bảng ảnh S2.12 lặp lại đăng nhập. Dùng mô tả S2.13–15 cho yêu
 **S3.6 · Mô tả get_list_users**
 
 - Bộ API dùng cho Admin truy xuất danh sách toàn bộ người dùng trong hệ thống (bệnh nhân, bác sĩ, nhân viên) và xem chi tiết một hồ sơ cụ thể.
-- Request dạng GET (/api/admin/users và /api/admin/users/:id).
+- Request dạng GET (/api/admin/users và /api/admin/users/:id). Với danh sách, có thể dùng `page`, `limit`, `role_id` và `keyword` (tối đa 100 ký tự). Từ khóa khớp một phần tên (có hoặc không dấu) hoặc một phần số điện thoại; số lượng và phân trang tính sau khi áp dụng bộ lọc trên danh sách được phép xem.
 - Kết quả đầu ra: Trả về mảng dữ liệu người dùng (dành cho list) hoặc object chi tiết (dành cho detail). Dữ liệu được kết hợp từ bảng users, patients và staffs.
 
 

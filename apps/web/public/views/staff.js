@@ -29,7 +29,7 @@ export async function renderStaffQueueView(root) {
   let data = null;
 
   const statusOptions = [
-    { val: 'active', label: 'Mặc định (trừ đã hủy)' },
+    { val: 'active', label: 'Tất cả (trừ đã hủy)' },
     { val: 'pending', label: 'Chờ tiếp nhận' },
     { val: 'in_progress', label: 'Đang khám' },
     { val: 'completed', label: 'Đã hoàn tất' },
@@ -39,6 +39,7 @@ export async function renderStaffQueueView(root) {
 
   const load = async () => {
     root.innerHTML = renderSkeleton('Đang tải hàng đợi khám...');
+    const pendingView = root.firstElementChild;
     const qs = new URLSearchParams({
       page: String(cache.page || 1),
       limit: String(PAGE_LIMIT),
@@ -50,7 +51,8 @@ export async function renderStaffQueueView(root) {
       qs.set('patient_id', String(cache.patientId));
     }
 
-    const res = await apiRequest(`/api/medical_records/all?${qs.toString()}`);
+    const res = await apiRequest(`/api/medical_records/all?${qs.toString()}`, { signal: AbortSignal.timeout(10000) });
+    if (root.firstElementChild !== pendingView || window.location.pathname !== '/staff/queue') return false;
     if (!res.ok) {
       root.innerHTML = `
         <div class="card">
@@ -60,19 +62,28 @@ export async function renderStaffQueueView(root) {
         </div>
       `;
       root.querySelector('#btn-q-retry').addEventListener('click', load);
-      return;
+      return false;
     }
     data = res.data || { items: [], total: 0, page: 1, limit: PAGE_LIMIT };
     cache.page = Number(data.page || 1);
     render();
+    return true;
   };
 
   const render = () => {
     const isDoctor = appState.user.role === 'doctor';
+    const isNurse = appState.user.role === 'nurse';
     const items = Array.isArray(data.items) ? data.items : [];
     const total = Number(data.total ?? items.length);
     const totalPages = Math.max(1, Math.ceil(total / PAGE_LIMIT));
     const currentStatusLabel = statusOptions.find((o) => o.val === cache.status)?.label || cache.status;
+
+    const applyFilters = async (status, patientId) => {
+      cache.status = status;
+      cache.patientId = patientId;
+      cache.page = 1;
+      await load();
+    };
 
     root.innerHTML = `
       <div class="page-header">
@@ -91,21 +102,22 @@ export async function renderStaffQueueView(root) {
         <div class="page-actions">
           <button type="button" id="btn-queue-reload" class="btn btn-outline btn-sm">Tải lại</button>
           <button type="button" id="btn-mobile-filter" class="btn btn-outline btn-sm mobile-only">Bộ lọc (${escapeHtml(currentStatusLabel)})</button>
+          ${isNurse ? `<button type="button" id="btn-q-pending" class="btn ${cache.status === 'pending' ? 'btn-primary' : 'btn-outline'} btn-sm" aria-pressed="${cache.status === 'pending'}">Chờ tiếp nhận</button>` : ''}
           ${isDoctor ? `<button type="button" id="btn-open-patient-search" class="btn btn-primary btn-sm">Tìm bệnh nhân</button>` : ''}
         </div>
       </div>
 
-      <section class="care-panel" aria-label="Tóm tắt trang hàng đợi">
-        <span class="care-kicker">Bàn giao ca khám</span><h2>Tình trạng trên trang này</h2>
+      ${items.length ? `<section class="care-panel" aria-label="Tóm tắt trang hàng đợi">
+        <span class="care-kicker">Bàn giao ca khám</span><h2>Trong ${items.length} hồ sơ trên trang này</h2>
         <div class="care-strip">
           <span class="care-chip"><b>${items.filter(r=>r.status==='pending').length}</b> chờ tiếp nhận</span>
           <span class="care-chip"><b>${items.filter(r=>r.status==='in_progress').length}</b> đang khám</span>
           <span class="care-chip"><b>${items.filter(r=>r.status==='pending' && !r.assigned_doctor_id).length}</b> đang chờ phân công</span>
         </div>
-      </section>
+      </section>` : ''}
       <!-- Desktop Filter Bar -->
       <div class="card desktop-table-only">
-        <div class="filter-bar">
+        <form class="filter-bar" id="q-filter-form" aria-label="Bộ lọc hàng đợi khám" aria-describedby="q-filter-help">
           <div class="field">
             <label for="q-filter-status">Trạng thái</label>
             <select id="q-filter-status">
@@ -115,17 +127,18 @@ export async function renderStaffQueueView(root) {
             </select>
           </div>
           <div class="field">
-            <label for="q-filter-patient">Mã tài khoản bệnh nhân</label>
-            <input id="q-filter-patient" type="number" inputmode="numeric" value="${escapeHtml(cache.patientId)}" placeholder="VD: 12 (tùy chọn)" />
+            <label for="q-filter-patient">Mã tài khoản bệnh nhân (tùy chọn)</label>
+            <input id="q-filter-patient" type="text" inputmode="numeric" pattern="[0-9]+" title="Chỉ nhập chữ số, ví dụ: 12" value="${escapeHtml(cache.patientId)}" placeholder="VD: 12" />
           </div>
-          <button type="button" id="btn-q-apply" class="btn btn-primary btn-sm">Áp dụng</button>
+          <button type="submit" id="btn-q-apply" class="btn btn-primary btn-sm">Áp dụng bộ lọc</button>
           <button type="button" id="btn-q-clear" class="btn btn-outline btn-sm">Xóa bộ lọc</button>
-        </div>
+        </form>
+        <p class="muted filter-context-help" id="q-filter-help">Chọn trạng thái hoặc nhập mã, rồi bấm Áp dụng bộ lọc.</p>
       </div>
 
       <div class="card">
         <div class="card-header">
-          <h2 class="card-title">Danh sách hồ sơ (${total})</h2>
+          <h2 class="card-title">Danh sách hồ sơ · ${total} kết quả</h2>
           <span class="muted">Đang lọc: <strong>${escapeHtml(currentStatusLabel)}</strong>${cache.patientId ? ` · BN #${escapeHtml(cache.patientId)}` : ''}</span>
         </div>
 
@@ -160,7 +173,7 @@ export async function renderStaffQueueView(root) {
                     <td><div>${escapeHtml(examDetails(r))}</div><div>${followUpBadge(r)}</div></td>
                     <td><span class="badge badge-${escapeHtml(r.status)}">${escapeHtml(statusLabel(r.status))}</span></td>
                     <td>${escapeHtml(doctorDisplay(r))}</td>
-                    <td><button type="button" class="btn btn-outline btn-sm" data-open-record-btn="${escapeHtml(r.medical_record_id)}">Mở hồ sơ</button></td>
+                    <td><button type="button" class="btn btn-outline btn-sm queue-row-open" data-open-record-btn="${escapeHtml(r.medical_record_id)}">Mở hồ sơ</button></td>
                   </tr>
                 `
                   )
@@ -229,8 +242,7 @@ export async function renderStaffQueueView(root) {
     });
 
     root.querySelector('#btn-queue-reload').addEventListener('click', async () => {
-      await load();
-      showToast('Đã tải lại hàng đợi khám', 'success');
+      if (await load()) showToast('Đã tải lại hàng đợi khám', 'success');
     });
 
     root.querySelector('#btn-open-patient-search')?.addEventListener('click', () => {
@@ -239,25 +251,14 @@ export async function renderStaffQueueView(root) {
       });
     });
 
-    root.querySelector('#q-filter-status')?.addEventListener('change', async (e) => {
-      cache.status = e.target.value;
-      cache.page = 1;
-      await load();
+    root.querySelector('#q-filter-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      await applyFilters(form.querySelector('#q-filter-status').value, form.querySelector('#q-filter-patient').value.trim());
     });
 
-    root.querySelector('#btn-q-apply')?.addEventListener('click', async () => {
-      cache.status = root.querySelector('#q-filter-status').value;
-      cache.patientId = root.querySelector('#q-filter-patient').value.trim();
-      cache.page = 1;
-      await load();
-    });
-
-    root.querySelector('#btn-q-clear')?.addEventListener('click', async () => {
-      cache.status = 'active';
-      cache.patientId = '';
-      cache.page = 1;
-      await load();
-    });
+    root.querySelector('#btn-q-pending')?.addEventListener('click', () => applyFilters(cache.status === 'pending' ? 'active' : 'pending', cache.patientId));
+    root.querySelector('#btn-q-clear')?.addEventListener('click', () => applyFilters('active', ''));
 
     // Mobile filter bottom-sheet
     root.querySelector('#btn-mobile-filter')?.addEventListener('click', (e) => {
@@ -276,29 +277,28 @@ export async function renderStaffQueueView(root) {
             </div>
             <div class="field">
               <label for="mob-q-pat">Mã tài khoản bệnh nhân (tùy chọn)</label>
-              <input id="mob-q-pat" type="number" inputmode="numeric" value="${escapeHtml(cache.patientId)}" />
+              <input id="mob-q-pat" type="text" inputmode="numeric" pattern="[0-9]+" title="Chỉ nhập chữ số, ví dụ: 12" value="${escapeHtml(cache.patientId)}" />
             </div>
           </div>
         `,
+        onMount: (dlg) => {
+          dlg.querySelector('#mob-q-pat').addEventListener('keydown', (event) => {
+            if (event.key === 'Enter') dlg.querySelector('[data-dlg-btn="1"]').click();
+          });
+        },
         footerButtons: [
           {
             label: 'Xóa bộ lọc',
             variant: 'btn-outline',
-            onClick: async () => {
-              cache.status = 'active';
-              cache.patientId = '';
-              cache.page = 1;
-              await load();
-            },
+            onClick: () => { void applyFilters('active', ''); },
           },
           {
-            label: 'Áp dụng',
+            label: 'Áp dụng bộ lọc',
             variant: 'btn-primary',
-            onClick: async (dlg) => {
-              cache.status = dlg.querySelector('#mob-q-status').value;
-              cache.patientId = dlg.querySelector('#mob-q-pat').value.trim();
-              cache.page = 1;
-              await load();
+            onClick: (dlg) => {
+              const patientField = dlg.querySelector('#mob-q-pat');
+              if (!patientField.reportValidity()) return true;
+              void applyFilters(dlg.querySelector('#mob-q-status').value, patientField.value.trim());
             },
           },
         ],

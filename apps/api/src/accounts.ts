@@ -258,9 +258,18 @@ export async function accounts(c:Context){
  if(m==='POST')return register(b,'admin');
  check(m==='GET',9992);
  const page=id(q.page??1),limit=id(q.limit??20),rid=q.role_id===undefined?null:id(q.role_id);
- check(limit<=100);
- c.extra.total=(await one(`select count(*) total from taikhoan a where ${visibleAccount} and ($1::bigint is null or ma_vai_tro=$1)`,[rid])).total
- return sql(userQuery+' and ($1::bigint is null or a.ma_vai_tro=$1) order by user_id limit $2 offset $3',[rid,limit,(page-1)*limit])
+ check(limit<=100 && Number.isSafeInteger(page*limit));
+ const raw=q.keyword??'';
+ check(typeof raw==='string',1003); check(raw.length<=100);
+ const keyword=raw.trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[đĐ]/g,'d').toLowerCase();
+ const digits=keyword && /^[0-9\s.()-]+$/.test(keyword)?keyword.replace(/\D/g,''):'';
+ // No extension or schema change: strip Vietnamese tone/vowel combining marks after NFD.
+ const foldedName=`lower(translate(normalize(n.ho_ten,NFD),'đĐ\u0300\u0301\u0303\u0309\u0323\u0306\u0302\u031b','dd'))`;
+ const filter=` and ($1::bigint is null or a.ma_vai_tro=$1)
+   and ($2::text='' or strpos(${foldedName},$2)>0 or ($3::text<>'' and strpos(n.so_dien_thoai,$3)>0))`;
+ const params=[rid,keyword,digits];
+ c.extra.total=(await one(`select count(*) total from taikhoan a join nguoi n using(ma_nguoi) where ${visibleAccount}${filter}`,params)).total;
+ return sql(userQuery+filter+' order by user_id limit $4 offset $5',[...params,limit,(page-1)*limit])
  }
  const uid=id(p[2])
  if(p.length===3&&m==='GET')return user(uid)

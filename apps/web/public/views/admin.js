@@ -1,3 +1,5 @@
+import {previewVisible, previewField, savePreviewInput} from './template-preview.js';
+import {accountFormHtml,accountFormValues,validateAccountForm,wireAccountForm,accountServerError} from './admin-account-form.js';
 import {listPage, listPageControls, attachListPagination} from './patient.js';
 import {
   apiRequest,
@@ -550,21 +552,52 @@ export async function renderAdminUsersView(root) {
     return found ? found.name : roleKeyFromId(rid);
   };
 
-  const load = async () => {
-    root.innerHTML = renderSkeleton('Đang tải danh sách tài khoản...');
+  const load = async ({searching=false, previous=null} = {}) => {
+    const filter=root.querySelector('#u-filter');
+    if (searching && filter) {
+      root.querySelector('#u-search-error').hidden = true;
+      filter.setAttribute('aria-busy','true');
+      const submit=filter.querySelector('[type="submit"]');
+      submit.innerHTML='<span class="md-mini-spinner" aria-hidden="true"></span> Đang tìm…';
+      for(const field of filter.elements)field.disabled=true;
+      const results=root.querySelector('#u-results'); if(results)results.inert=true;
+    } else root.innerHTML = renderSkeleton('Đang tải danh sách tài khoản...');
+    const pendingView = root.firstElementChild;
+    const stillHere = () => root.firstElementChild === pendingView && location.pathname === '/admin/users';
     const qs = new URLSearchParams({ page: String(cache.page), limit: String(PAGE_LIMIT) });
     if (cache.roleId && cache.roleId !== 'all') qs.set('role_id', String(cache.roleId));
 
+    if (cache.keyword) qs.set('keyword',cache.keyword);
+
+    const requestOptions = { signal: AbortSignal.timeout(10000) };
     const [uRes, rRes, brRes, depRes, rmRes] = await Promise.all([
-      apiRequest(`/api/admin/users?${qs.toString()}`),
-      apiRequest('/api/roles'),
-      apiRequest('/api/branches'),
-      apiRequest('/api/departments'),
-      apiRequest('/api/rooms'),
+      apiRequest(`/api/admin/users?${qs.toString()}`, requestOptions),
+      apiRequest('/api/roles', requestOptions),
+      apiRequest('/api/branches', requestOptions),
+      apiRequest('/api/departments', requestOptions),
+      apiRequest('/api/rooms', requestOptions),
     ]);
 
+    if (!stillHere()) return;
     if (!uRes.ok) {
-      root.innerHTML = `<div class="inline-notice notice-danger" role="alert">${escapeHtml(uRes.message)}</div>`;
+      if (searching && filter && previous) {
+        Object.assign(cache, previous);
+        filter.removeAttribute('aria-busy');
+        const submit = filter.querySelector('[type="submit"]');
+        submit.textContent = 'Tìm tài khoản';
+        for (const field of filter.elements) field.disabled = false;
+        const results = root.querySelector('#u-results');
+        if (results) results.inert = false;
+        const alert = root.querySelector('#u-search-error');
+        alert.textContent = 'Chưa cập nhật được kết quả. Danh sách dưới đây vẫn là kết quả trước đó; hãy thử lại.';
+        alert.hidden = false;
+        filter.querySelector('#u-keyword').focus();
+      } else {
+        root.innerHTML = `<div class="card"><h1 class="page-title">Tài khoản &amp; Phân công nhân viên</h1>
+          <div class="inline-notice notice-danger" role="alert">${escapeHtml(uRes.message)}</div>
+          <button type="button" id="u-retry" class="btn btn-outline btn-sm">Thử lại</button></div>`;
+        root.querySelector('#u-retry').addEventListener('click', () => load());
+      }
       return;
     }
 
@@ -579,14 +612,13 @@ export async function renderAdminUsersView(root) {
     if (cache.selectedId && !users.some((u) => String(u.user_id) === String(cache.selectedId))) {
       cache.selectedId = null;
     }
-    if (!cache.selectedId && users[0]) {
-      cache.selectedId = String(users[0].user_id);
-    }
     if (cache.selectedId) {
-      const det = await apiRequest(`/api/admin/users/${encodeURIComponent(cache.selectedId)}`);
+      const det = await apiRequest(`/api/admin/users/${encodeURIComponent(cache.selectedId)}`, requestOptions);
+      if (!stillHere()) return;
       selectedDetail = det.ok ? det.data : null;
     }
     render();
+    if (searching) root.querySelector('#u-keyword')?.focus();
   };
 
   const renderCascadeSelectsHtml = (prefix, init = {}) => {
@@ -681,7 +713,11 @@ export async function renderAdminUsersView(root) {
       </div>
 
       <div class="card">
-        <div class="filter-bar">
+        <form id="u-filter" class="filter-bar" role="search" aria-label="Tìm tài khoản">
+          <div class="field">
+            <label for="u-keyword">Tên hoặc số điện thoại</label>
+            <input id="u-keyword" type="search" maxlength="100" autocomplete="off" placeholder="Ví dụ: Nguyễn An hoặc 4 số cuối" value="${escapeHtml(cache.keyword||'')}" />
+          </div>
           <div class="field">
             <label for="u-filter-role">Lọc theo vai trò</label>
             <select id="u-filter-role">
@@ -694,14 +730,17 @@ export async function renderAdminUsersView(root) {
                 .join('')}
             </select>
           </div>
-        </div>
+          <button type="submit" class="btn btn-primary btn-sm">Tìm tài khoản</button>
+          ${cache.keyword || cache.roleId !== 'all' ? '<button type="button" id="u-clear" class="btn btn-outline btn-sm">Xóa bộ lọc</button>' : ''}
+        </form>
+        <div id="u-search-error" class="inline-notice notice-danger filter-context-help" role="alert" hidden></div>
       </div>
 
-      <div class="split-grid">
+      <div class="split-grid" id="u-results">
         <div class="card">
           ${
             users.length === 0
-              ? `<div class="empty-state">Không có tài khoản nào khớp bộ lọc.</div>`
+              ? `<div class="empty-state">Không tìm thấy tài khoản. Thử tên khác, một phần số điện thoại hoặc xóa bộ lọc.</div>`
               : `
             <div class="table-wrap desktop-table-only">
               <table class="data-table">
@@ -718,7 +757,7 @@ export async function renderAdminUsersView(root) {
                     .map(
                       (u) => `
                     <tr class="clickable ${String(u.user_id) === String(cache.selectedId) ? 'selected' : ''}" data-select-user="${escapeHtml(u.user_id)}">
-                      <td><strong>${escapeHtml(u.full_name)}</strong></td>
+                      <td><button type="button" class="btn-link" aria-label="Xem tài khoản ${escapeHtml(u.full_name)}"><strong>${escapeHtml(u.full_name)}</strong></button></td>
                       <td>${escapeHtml(roleNameById(u.role_id))}</td>
                       <td class="mono">${escapeHtml(maskPhone(u.phone))}</td>
                       <td><span class="badge ${Number(u.is_active) === 1 ? 'badge-ok' : 'badge-cancelled'}">${Number(u.is_active) === 1 ? 'Hoạt động' : 'Ngừng'}</span></td>
@@ -813,14 +852,22 @@ export async function renderAdminUsersView(root) {
     focusHeadingOrMain();
 
     root.querySelector('#btn-go-templates').addEventListener('click', () => navigate('/admin/templates'));
-    root.querySelector('#u-filter-role').addEventListener('change', async (e) => {
-      cache.roleId = e.target.value;
+    const filter=root.querySelector('#u-filter');
+    const apply=async(clear=false)=>{
+      if(filter.getAttribute('aria-busy')==='true')return;
+      const previous = {...cache};
+      cache.keyword = clear ? '' : filter.querySelector('#u-keyword').value.trim();
+      cache.roleId = clear ? 'all' : filter.querySelector('#u-filter-role').value;
       cache.page = 1;
       cache.selectedId = null;
-      await load();
-    });
+      await load({searching:true,previous});
+    };
+    filter.addEventListener('submit',e=>{e.preventDefault();apply();});
+    filter.querySelector('#u-filter-role').addEventListener('change',()=>apply());
+    filter.querySelector('#u-clear')?.addEventListener('click',()=>apply(true));
 
     root.querySelectorAll('[data-select-user]').forEach((el) => {
+      if (el.matches('[role=button]')) el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();el.click();}});
       el.addEventListener('click', async () => {
         cache.selectedId = el.dataset.selectUser;
         await load();
@@ -1054,62 +1101,23 @@ export async function renderAdminUsersView(root) {
       });
     });
 
-    // Create General User (/api/admin/users)
+    // General accounts do not receive a clinic assignment here.
     root.querySelector('#btn-add-user').addEventListener('click', (e) => {
       openDialog({
-        title: 'Thêm tài khoản quản trị chung (POST /api/admin/users)',
+        title: 'Thêm tài khoản',
         opener: e.currentTarget,
-        bodyHtml: `
-          <div id="au-err" class="inline-notice notice-danger" role="alert" hidden></div>
-          <div class="form-stack">
-            <div class="field"><label for="au-name">Họ tên <span class="req-mark">*</span></label><input id="au-name" type="text" placeholder="VD: Tài khoản thử A3" /></div>
-            <div class="two-col-grid">
-              <div class="field"><label for="au-phone">Số điện thoại <span class="req-mark">*</span></label><input id="au-phone" type="tel" placeholder="VD: 0900000099" /></div>
-              <div class="field">
-                <label for="au-gender">Giới tính</label>
-                <select id="au-gender">
-                  <option value="female">Nữ</option>
-                  <option value="male">Nam</option>
-                  ${appState.nativeSchema ? '' : '<option value="other">Khác</option>'}
-                </select>
-              </div>
-            </div>
-            <div class="two-col-grid">
-              <div class="field">
-                <label for="au-role">Vai trò (ngoài QT) <span class="req-mark">*</span></label>
-                <select id="au-role">
-                  ${nonAdminRoles.map((r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(roleLabelFromKey(r.name))}</option>`).join('')}
-                </select>
-              </div>
-              <div class="field"><label for="au-pwd">Mật khẩu <span class="req-mark">*</span></label><input id="au-pwd" type="password" placeholder="Tối thiểu 6 ký tự" /></div>
-            </div>
-            <label style="display:flex; align-items:center; gap:8px; font-size:14px;">
-              <input id="au-active" type="checkbox" checked />
-              Kích hoạt ngay sau khi tạo
-            </label>
-          </div>
-        `,
+        bodyHtml: accountFormHtml(nonAdminRoles,appState.nativeSchema),
+        onMount: wireAccountForm,
         footerButtons: [
           { label: 'Hủy', variant: 'btn-outline' },
           {
             label: 'Lưu tài khoản',
             variant: 'btn-primary',
             onClick: async (dlg) => {
-              const res = await apiRequest('/api/admin/users', {
-                method: 'POST',
-                body: {
-                  full_name: dlg.querySelector('#au-name').value.trim(),
-                  phone: dlg.querySelector('#au-phone').value.trim(),
-                  gender: dlg.querySelector('#au-gender').value,
-                  role_id: Number(dlg.querySelector('#au-role').value),
-                  password: dlg.querySelector('#au-pwd').value,
-                  is_active: dlg.querySelector('#au-active').checked ? 1 : 0,
-                },
-              });
+              if (!validateAccountForm(dlg)) return true;
+              const res = await apiRequest('/api/admin/users', {method:'POST',body:accountFormValues(dlg)});
               if (!res.ok) {
-                const err = dlg.querySelector('#au-err');
-                err.textContent = res.message;
-                err.hidden = false;
+                accountServerError(dlg,res);
                 return true;
               }
               cache.selectedId = String(res.data.user_id);
@@ -1618,7 +1626,8 @@ export async function renderAdminTemplateDetailView(root, code) {
   let metaDraft = null;
   let tpl = null;
   let mode = appState.nativeSchema ? 'preview' : 'edit';
-  let previewAnswers = {};
+  const previewAnswers = new Map();
+  let previewMounted = false;
   let structAlert = '';
 
   const load = async () => {
@@ -1664,6 +1673,11 @@ export async function renderAdminTemplateDetailView(root, code) {
     if (mode === 'preview') {
       const role = cache.previewRole || 'patient';
       const visibleSections = appState.nativeSchema ? tpl.sections : tpl.sections.filter((s) => s.filled_by === role || s.filled_by === 'patdoc');
+      const questions = visibleSections.flatMap(s => s.questions || []);
+      const visibleNow = () => previewVisible(questions, previewAnswers, appState.nativeSchema, evaluateShowIf);
+      const visible = visibleNow();
+      const parents = new Set(questions.flatMap(q => [q.parent_question_id,
+        ...(q.visibility?.conditions || []).map(([key]) => key)]).filter(Boolean));
       const secPage = pageOf('pv-sections',visibleSections,'Phân trang các phần xem trước',4);
       const qPages = [];
       root.innerHTML = `
@@ -1675,15 +1689,15 @@ export async function renderAdminTemplateDetailView(root, code) {
         <div class="page-header">
           <div class="page-header-left">
             <h1 class="page-title">Xem trước mẫu: ${escapeHtml(tpl.name)}</h1>
-            <p class="page-subtitle">Chuyển vai trò và chọn đáp án cha để kiểm tra nhánh điều kiện ẩn/hiện trước khi dùng.</p>
+            <p class="page-subtitle">Chọn thử câu trả lời để xem các câu hỏi liên quan. Câu trả lời ở đây không được lưu vào bệnh án.</p>
           </div>
-          <div class="page-actions">
+          ${appState.nativeSchema ? '<span class="badge badge-neutral">Xem toàn bộ mẫu</span>' : `<div class="page-actions">
             <label for="pv-role" class="field-label">Vai trò xem trước:</label>
             <select id="pv-role" style="min-height:38px; padding:6px 10px; border-radius:8px; border:1px solid var(--color-border-strong);">
               <option value="patient" ${role === 'patient' ? 'selected' : ''}>Bệnh nhân (BN)</option>
               <option value="doctor" ${role === 'doctor' ? 'selected' : ''}>Bác sĩ (BS)</option>
             </select>
-          </div>
+          </div>`}
         </div>
 
         ${
@@ -1692,7 +1706,7 @@ export async function renderAdminTemplateDetailView(root, code) {
             : secPage.items
                 .map((sec) => {
                   const qs = sec.questions || [];
-                  const visibleQs = qs.filter((q) => !q.parent_question_id || evaluateShowIf(q.show_if_answer, previewAnswers[q.parent_question_id]));
+                  const visibleQs = qs.filter(q => visible.has(q.question_id));
                   const qPage=pageOf('pv-qs-'+tpl.sections.indexOf(sec),visibleQs,'Phân trang câu hỏi: '+sec.title);
                   qPages.push(qPage);
                   const hiddenCount = qs.length - visibleQs.length;
@@ -1703,50 +1717,8 @@ export async function renderAdminTemplateDetailView(root, code) {
                         <span class="muted">Hiển thị ${visibleQs.length}/${qs.length} câu ${hiddenCount ? `(${hiddenCount} nhánh đang ẩn)` : ''}</span>
                       </div>
                       <div class="form-stack">
-                        ${qPage.items
-                          .map((q) => {
-                            const val = previewAnswers[q.question_id] || '';
-                            const opts = Array.isArray(q.options) ? q.options : [];
-                            if (q.type_question === 'radio') {
-                              return `
-                                <div class="field">
-                                  <span class="field-label">${escapeHtml(q.question_text)} ${q.is_required === '1' ? '*' : ''}</span>
-                                  <div class="radio-group">
-                                    ${opts
-                                      .map(
-                                        (o) => `
-                                      <label class="radio-pill">
-                                        <input type="radio" name="pv_${escapeHtml(q.question_id)}" value="${escapeHtml(o.option_value)}" ${val === o.option_value ? 'checked' : ''} data-pv-q="${escapeHtml(q.question_id)}" />
-                                        ${escapeHtml(o.option_text)}
-                                      </label>
-                                    `
-                                      )
-                                      .join('')}
-                                  </div>
-                                  ${q.help_text ? `<span class="field-help">${escapeHtml(q.help_text)}</span>` : ''}
-                                </div>
-                              `;
-                            }
-                            if (q.type_question === 'select') {
-                              return `
-                                <div class="field">
-                                  <label for="pv-${escapeHtml(q.question_id)}">${escapeHtml(q.question_text)} ${q.is_required === '1' ? '*' : ''}</label>
-                                  <select id="pv-${escapeHtml(q.question_id)}" data-pv-q="${escapeHtml(q.question_id)}">
-                                    <option value="">-- Chọn --</option>
-                                    ${opts.map((o) => `<option value="${escapeHtml(o.option_value)}" ${val === o.option_value ? 'selected' : ''}>${escapeHtml(o.option_text)}</option>`).join('')}
-                                  </select>
-                                </div>
-                              `;
-                            }
-                            return `
-                              <div class="field">
-                                <label for="pv-${escapeHtml(q.question_id)}">${escapeHtml(q.question_text)} ${q.is_required === '1' ? '*' : ''}</label>
-                                <textarea id="pv-${escapeHtml(q.question_id)}" data-pv-q="${escapeHtml(q.question_id)}" placeholder="${escapeHtml(q.placeholder || 'Nhập thử trong chế độ xem trước...')}">${escapeHtml(val)}</textarea>
-                                ${q.help_text ? `<span class="field-help">${escapeHtml(q.help_text)}</span>` : ''}
-                              </div>
-                            `;
-                          })
-                          .join('')}
+                        ${qPage.items.map(q => previewField(q, previewAnswers)).join('') ||
+                          `<p class="field-help">${qs.length ? 'Phần này chưa có câu hỏi áp dụng cho các câu trả lời đã chọn.' : 'Phần này chưa có câu hỏi.'}</p>`}
                       </div>
                       ${qPage.nav}
                     </div>
@@ -1757,22 +1729,37 @@ export async function renderAdminTemplateDetailView(root, code) {
         ${secPage.nav}
       `;
 
-      focusHeadingOrMain();
+      if (!previewMounted) focusHeadingOrMain();
+      previewMounted = true;
       for (const page of [secPage,...qPages]) page.bind(render);
       root.querySelector('#btn-back-edit').addEventListener('click', () => {
         if (appState.nativeSchema) return navigate('/admin/templates');
         mode = 'edit';
         render();
       });
-      root.querySelector('#pv-role').addEventListener('change', (e) => {
+      root.querySelector('#pv-role')?.addEventListener('change', (e) => {
         for(const key of Object.keys(positions)) if (key.startsWith('pv-')) delete positions[key];
         cache.previewRole = e.target.value;
         render();
       });
-      root.querySelectorAll('[data-pv-q]').forEach((el) => {
-        const save=()=>{previewAnswers[el.dataset.pvQ]=el.value;};
-        el.addEventListener('input',save);
-        el.addEventListener('change',()=>{save(); if (allQuestions().some(q=>String(q.parent_question_id)===el.dataset.pvQ))render();});
+      root.querySelectorAll('[data-pv-q]').forEach(el => {
+        const update = () => {
+          if (!root.contains(el)) return; // A change event can follow input on the replaced node.
+          savePreviewInput(el, previewAnswers);
+          if (!parents.has(el.dataset.pvQ)) return;
+          const next = visibleNow();
+          if (next.size === visible.size && [...next].every(id => visible.has(id))) return;
+          const active = document.activeElement === el;
+          const caret = active && el.tagName === 'TEXTAREA' ? [el.selectionStart,el.selectionEnd] : null;
+          render();
+          if (active) {
+            const replacement = document.getElementById(el.id);
+            replacement?.focus({preventScroll:true});
+            if (caret) replacement?.setSelectionRange(...caret);
+          }
+        };
+        el.addEventListener('input',update);
+        el.addEventListener('change',update);
       });
       return;
     }

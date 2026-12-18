@@ -32,7 +32,7 @@ export const appState = {
     },
     patientRecords: { page: 1, scrollY: 0 },
     notifications: { page: 1, selectedId: null, scrollY: 0 },
-    adminUsers: { roleId: 'all', page: 1, selectedId: null, scrollY: 0 },
+    adminUsers: { roleId: 'all', keyword: '', page: 1, selectedId: null, scrollY: 0 },
     adminFacilities: { branchId: '', departmentId: '', roomId: '' },
     adminTemplates: { page: 1, previewRole: 'patient', selectedSectionId: null },
     uas7: { tab: 'week', startDate: '' },
@@ -132,7 +132,7 @@ export function clearSessionMemory() {
   };
   appState.viewCache.patientRecords = { page: 1, scrollY: 0 };
   appState.viewCache.notifications = { page: 1, selectedId: null, scrollY: 0 };
-  appState.viewCache.adminUsers = { roleId: 'all', page: 1, selectedId: null, scrollY: 0 };
+  appState.viewCache.adminUsers = { roleId: 'all', keyword: '', page: 1, selectedId: null, scrollY: 0 };
   appState.viewCache.adminFacilities = { branchId: '', departmentId: '', roomId: '' };
   appState.viewCache.adminTemplates = { page: 1, previewRole: 'patient', selectedSectionId: null };
   appState.viewCache.uas7 = { tab: 'week', startDate: '' };

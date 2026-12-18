@@ -1,3 +1,4 @@
+import {renderAdministrativeProfile} from './record-profile.js';
 import {openLabResultEntry} from './lab-result-entry.js';
 import {doctorDisplay, doctorName} from './doctor-label.js';
 import { recordKindLabel, recordTrackingNotice } from './record-kind.js';
@@ -39,8 +40,6 @@ const notBlank = value => value !== null && value !== undefined && String(value)
 const calendarDate = value => { if (!notBlank(value)) return ''; const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value)); return m ? m[3]+'/'+m[2]+'/'+m[1] : String(value); };
 const sexLabel = value => ({Nam:'Nam',Nu:'Nữ',male:'Nam',female:'Nữ',khac:'Khác'})[value] || value;
 const mustFill = q => [true,1,'1','true'].includes(q?.is_required);
-const showFact = ([label,value]) => `<div><dt>${escapeHtml(label)}</dt><dd ${notBlank(value)?'':'class="cw-empty"'}>${escapeHtml(notBlank(value)?value:'Chưa ghi nhận')}</dd></div>`;
-const factsGroup = (title,facts) => `<section><h3>${escapeHtml(title)}</h3><dl class="cw-facts">${facts.map(showFact).join('')}</dl></section>`;
 const readResult = lab => lab.result_value != null && String(lab.result_value).trim() !== '';
 const progress = ([done, total]) => total > 0 ? `<span class="rec-progress" data-progress="${done === total ? 'complete' : done ? 'partial' : 'empty'}"
   title="Đã ghi nhận ${done} trên ${total}"><span class="sr-only">Đã ghi nhận </span>${done}/${total}</span>` : '';
@@ -794,11 +793,13 @@ export async function renderClinicalRecordView(root, recordId) {
     const visitNumber=Number(record.visit_number);
     const visitExplicit=record.visit_type;
     const visitLabel=notBlank(visitExplicit)?({TAI_KHAM:'Tái khám',KHAM_LAN_DAU:'Khám lần đầu',LAN_DAU:'Khám lần đầu',KHAM_DAU:'Khám lần đầu'}[visitExplicit]||visitExplicit): (Number.isInteger(visitNumber)&&visitNumber>0?(visitNumber>1?'Tái khám':'Khám lần đầu'):'');
-    const detailProfile=canSeeProfile?`<section class="card cw-profile" aria-labelledby="cw-profile-title"><span class="care-kicker">Thông tin người bệnh</span><h2 id="cw-profile-title">Hồ sơ hành chính</h2>
-      ${factsGroup('Định danh & liên hệ',[['Họ và tên',record.patient_name],['Mã HIS',p.his_code],['Ngày sinh',calendarDate(p.date_of_birth)],['Năm sinh · Tuổi',birthAge],['Giới tính',sexLabel(record.patient_gender)],['Số điện thoại',p.phone],['Nghề nghiệp',p.career],['Dân tộc',p.ethnicity],['Nơi làm việc',p.work_place]])}
-      ${factsGroup('Địa chỉ thường trú',[['Số nhà, thôn, phố',p.hamlet_address],['Xã / phường',p.commune_address],['Tỉnh / thành phố',p.city_address]])}
-      ${factsGroup('Bảo hiểm y tế & người nhà',[['Số thẻ BHYT',p.health_insurance_number],['BHYT giá trị đến',calendarDate(p.health_insurance_valid_until)],['Họ tên, địa chỉ người nhà',p.next_of_kin],['Điện thoại người nhà',p.next_of_kin_phone]])}
-      ${factsGroup('Lần khám',[['Loại lượt khám',visitLabel],['Lần khám thứ',record.visit_number],['Ngày khám',calendarDate(record.exam_date)],['Thời điểm khám lần đầu',record.exam_started_at?formatTime(record.exam_started_at):''],['Ngày hẹn tái khám',calendarDate(record.follow_up_date)]])}</section>`:'';
+    const detailProfile = canSeeProfile ? renderAdministrativeProfile({
+      record, profile:p, recordKey:recKey, birthAge, visitLabel,
+      birthDate:calendarDate(p.date_of_birth), gender:sexLabel(record.patient_gender),
+      insuranceUntil:calendarDate(p.health_insurance_valid_until), examDate:calendarDate(record.exam_date),
+      firstVisitAt:record.exam_started_at ? formatTime(record.exam_started_at) : '',
+      followUp:calendarDate(record.follow_up_date),
+    }) : '';
     const openFormAction=editorAllowed||answers.length
       ? `<button class="btn btn-primary btn-sm" type="button" data-open-clinical-form>${editorAllowed?'Mở phiếu khám':'Xem câu trả lời'}</button>`
       : '';

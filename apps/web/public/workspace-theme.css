@@ -1,0 +1,109 @@
+/* Harbor Light: one visual language for every route. Keep medical status colors independent.
+   Deliberately screen-only: printed records retain their plain white, ink-friendly layout. */
+@media screen {
+  :root {
+    --md-navy:#163849; --md-deep:#123949; --md-sea:#085e65;
+    --md-mint:#9debd5; --md-ink:#143544; --md-muted:#415d6a;
+    --md-paper:#fff; --md-line:#c4d9dc; --md-tide:#e4f2ef;
+    --color-bg:#f3f8f8; --color-text:var(--md-ink); --color-text-muted:var(--md-muted);
+    --color-primary:#105d68; --color-primary-hover:#084854; --color-primary-ink:#09515f;
+    --color-primary-soft:#dcf1eb; --color-primary-border:#a7cbc5;
+    --shadow-sm:0 1px 2px #183f5209,0 5px 16px -10px #1a4b6147;
+  }
+  .app-shell {
+    background-color:#f3f8f8;
+    background-image:radial-gradient(ellipse 70% 460px at 0 0,#d6ece5 0%,transparent 76%),
+      radial-gradient(ellipse 70% 520px at 100% 0,#dbe6f3 0%,transparent 76%),
+      linear-gradient(180deg,#eef5f5 0,#f6f9fa 630px);
+  }
+  #app-header {
+    background:linear-gradient(105deg,#103341 0%,#174757 62%,#164951);
+    border-color:#174b54; box-shadow:0 2px 10px #13374725;
+  }
+  #app-header .brand-title {color:#f4fffc}
+  #app-header .md-mark,.auth-panel .brand-compact img {border-radius:9px;box-shadow:0 0 0 1px #c0e8df61}
+  #app-header .nav-item {color:#e0f1f2}
+  #app-header .nav-item .ui-icon {color:#b6e7df}
+  #app-header .nav-item:hover {background:#255765;color:#fff}
+  #app-header .nav-item[aria-current] {background:#d5f1e9;color:#123f48}
+  #app-header .nav-item[aria-current] .ui-icon {color:#0b6364}
+  #app-header .nav-item[aria-current]::after {background:#137a70}
+  #app-header .md-tools {background:#f2faf7;color:#315864}
+  #app-header :is(.md-action,#btn-header-profile) {background:#d3e9e7;color:#163e4a}
+  #app-header :is(.md-action,#btn-header-profile):is(:hover,[aria-expanded="true"]) {background:#fff;color:#085a60}
+  #app-header :is(.nav-item,.md-action,#btn-header-profile):focus-visible {outline:3px solid #f9cf78;outline-offset:-3px}
+  #app-header .md-tools:focus-within {outline:3px solid #f9cf78;outline-offset:2px}
+  .workspace-context {color:#365766;letter-spacing:.015em}
+  #workspace-label {background:#ecf7f4;color:#174f53;padding:2px 8px;border-radius:5px;border:1px solid #adcfc8}
+  .workspace-context .context-rule {display:none}
+  #section-label {color:#183d50}
+  /* The page title bands leave a quiet, uninterrupted reading area for text.
+     The arcs are a static decorative motif, not a loading or status indicator. */
+  .view-root > .page-header {
+    padding:clamp(15px,1.65vw,24px) clamp(16px,2vw,28px);
+    border:1px solid #abcfd1;border-inline-start:4px solid #187e7e;border-radius:15px;
+    background-color:#e6f3ef;
+    background-image:
+      repeating-radial-gradient(ellipse 210px 125px at 107% 110%,transparent 0 18px,#286d7b0e 19px 20px,transparent 21px 29px),
+      linear-gradient(110deg,#e2f2e9 0%,#e5f1f3 64%,#dbe9f5);
+  }
+  .view-root > .page-header .page-title {color:#153e4b}
+  .view-root > .page-header .page-subtitle,.view-root > .page-header > p {color:#365664}
+  .view-root :is(.card,.care-panel,.track-tile) {border-color:var(--md-line)}
+  .view-root :is(.card,.track-tile) {box-shadow:var(--shadow-sm)}
+  .view-root .care-panel {background:linear-gradient(100deg,#f3faf6 0%,#fff 70%);border-inline-start:3px solid #3e8b83}
+  .view-root .care-chip {background:#dceee8;color:#184f4b}
+  .intake-tile {background:linear-gradient(115deg,#eef9f3 3%,#dcf2e8 55%,#bee1db);border-color:#99c9c0}
+  .view-root .track-icon:not(.mint) {background:#deebf5;color:#245a7f}
+  .view-root .track-icon.mint {background:#d6eee2;color:#145e4d}
+  .view-root table.data-table th {background:#e4f0f1;color:#284a59;border-bottom-color:#bdd2d6}
+  .view-root table.data-table tbody tr:nth-child(even):not(.selected):not(:hover) {background:#f8fbfb}
+  .view-root table.data-table tr.clickable:hover {background:#e9f5f1}
+  .view-root .empty-state {background:#f3f8fa;border-color:#adc4cf;color:#415c69}
+  .view-root .btn-primary,.auth-card .btn-primary,.modal-card .btn-primary {
+    color:#fff;border-color:#115664;background:linear-gradient(120deg,#12646c,#115468);
+    box-shadow:0 2px 5px #19495628;
+  }
+  .view-root .btn-primary:hover:not(:disabled),.auth-card .btn-primary:hover:not(:disabled),.modal-card .btn-primary:hover:not(:disabled) {
+    background:#0b4d59;border-color:#0b4d59;color:#fff;
+  }
+  .view-root .btn-primary:disabled,.modal-card .btn-primary:disabled {box-shadow:none}
+  .md-footer {background:#e5f1ee;color:#2b4d57;border-color:#c0d7d3}
+  .md-footer-brand strong {color:#133c47}
+  .auth-wrapper {border-color:#b2cdd1;box-shadow:0 16px 48px -22px #143f526b}
+  .auth-panel {
+    background-color:#164852;
+    background-image:repeating-radial-gradient(ellipse 210px 230px at 118% 93%,transparent 0 15px,#abf1dd12 16px 17px,transparent 18px 29px),
+      linear-gradient(140deg,#153a4b,#115657 85%);
+    border-color:#194b53;
+  }
+  .auth-panel .brand-title,.auth-panel .display-type {color:#f7fffb}
+  .auth-panel .display-type em {color:#9be7d2}
+  .auth-panel .eyebrow {color:#b6ecdd}
+  .auth-panel .eyebrow span {background:#89d9bf}
+  .auth-panel .auth-deck {color:#d7ecea}
+  .auth-card .page-title {color:var(--md-navy)}
+  .md-popover,.modal-card,.md-dialog {box-shadow:0 15px 42px -12px #112e4757}
+
+  @media(max-width:600px) {
+    .view-root > .page-header {padding:13px 14px;gap:10px}
+    .view-root > .page-header .page-actions {row-gap:5px}
+  }
+  @media(prefers-reduced-motion:no-preference) {
+    /* No full-page fade or looping ornament. State updates remain immediately readable. */
+    body:not(.md-no-motion) .view-root > .page-header .page-title {animation:md-title-in .19s ease-out}
+    @keyframes md-title-in {from{transform:translateX(-3px)}to{transform:none}}
+    body:not(.md-no-motion) .md-dialog[open],
+    body:not(.md-no-motion) :is(.md-popover:not([hidden]),#dialog-root:not([hidden]) .modal-card) {
+      animation:md-arrive .16s ease-out;
+    }
+    body:not(.md-no-motion) :is(.btn,.track-tile,.md-action,.nav-item) {
+      transition:background-color .14s ease-out,border-color .14s ease-out,box-shadow .14s ease-out;
+    }
+    @keyframes md-arrive {from{opacity:.85;transform:translateY(3px)}to{opacity:1;transform:none}}
+  }
+}
+@media screen and (forced-colors:active) {
+  #app-header .nav-item[aria-current] {outline:1px solid SelectedItem}
+  .view-root > .page-header,#app-header,.auth-panel,.app-shell,.view-root .btn-primary {background:Canvas;color:CanvasText}
+}

@@ -49,6 +49,7 @@ import {
 } from './views/staff.js';
 import { renderClinicalRecordView } from './views/record.js';
 import { renderAssignedDoctor } from './views/record-actions.js';
+import { ORDER_TRACKING_NAV, renderOrderTracking } from './views/order-tracking.js';
 import { renderTemplateStudio } from './views/template-studio.js';
 
 const viewRoot = document.getElementById('view-root');
@@ -84,13 +85,13 @@ function getRoleNavItems(role) {
       { path: '/patient/records', label: 'Hồ sơ của tôi' },
       { path: '/patient/tracking/uas7', label: 'Theo dõi · UAS7' },
       { path: '/patient/tracking/lesions', label: 'Theo dõi · Tổn thương' },
-      { path: '/library', label: 'Thư viện ảnh' },
+      ...ORDER_TRACKING_NAV,
     ];
   }
   if (role === 'nurse') {
     return [
       { path: '/staff/queue', label: 'Hàng đợi khám' },
-      { path: '/library', label: 'Thư viện ảnh' },
+      ...ORDER_TRACKING_NAV,
     ];
   }
   if (role === 'doctor') {
@@ -98,7 +99,7 @@ function getRoleNavItems(role) {
       { path: '/staff/queue', label: 'Hàng đợi khám' },
       { path: '/staff/patients', label: 'Tìm bệnh nhân' },
       ...(appState.nativeSchema ? [{ path: '/staff/templates', label: 'Mẫu khám của tôi' }] : []),
-      { path: '/library', label: 'Thư viện ảnh' },
+      ...ORDER_TRACKING_NAV,
     ];
   }
   return [];
@@ -106,11 +107,13 @@ function getRoleNavItems(role) {
 
 const navGlyph = {
   '/patient/records':'record', '/patient/tracking/uas7':'chart', '/patient/tracking/lesions':'layers',
-  '/library':'photos', '/staff/queue':'queue',
+  '/care/prescriptions':'record', '/care/labs':'chart', '/staff/queue':'queue',
   '/staff/patients':'search', '/staff/templates':'record', '/admin/facilities':'building',
   '/admin/users':'team', '/admin/roles':'shield', '/admin/templates':'record'
 };
 function sectionLabel(path) {
+  if (path === '/care/prescriptions') return 'Theo dõi toa thuốc';
+  if (path === '/care/labs') return 'Theo dõi xét nghiệm';
   if (path.startsWith('/records/')) return 'Chi tiết hồ sơ';
   if (path.startsWith('/patient/intake')) return 'Tiếp nhận';
   if (path.startsWith('/patient/tracking/')) return 'Theo dõi';
@@ -265,6 +268,11 @@ async function renderPage(pathname, { forceReadback = false } = {}) {
   }
   if (path === '/library') {
     return renderImageLibraryView(viewRoot);
+  }
+
+  if (path === '/care/prescriptions' || path === '/care/labs') {
+    if (!['patient', 'nurse', 'doctor'].includes(appState.user.role)) return renderAccessDenied(path);
+    return renderOrderTracking(viewRoot, path === '/care/prescriptions' ? 'prescriptions' : 'labs');
   }
 
   // Record detail: /records/:id

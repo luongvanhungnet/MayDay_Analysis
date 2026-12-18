@@ -218,7 +218,7 @@ function createUiSmokeHarness() {
       return send(res, { code: '1000', message: 'OK', data: [{ medical_record_id: 1, patient_id: 8, patient_name: 'Nguyễn Mẫu An', template_id: 'MAU_DA_LIEU', status: 'in_progress', assigned_doctor_id: 3, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }] });
     }
     if ((p === '/medical_records/1' || p === '/medical_records/1/summary') && m === 'GET') {
-      return send(res, { code: '1000', message: 'OK', data: { medical_record_id: 1, patient_id: 8, patient_name: 'Nguyễn Mẫu An', template_id: 'MAU_DA_LIEU', status: 'in_progress', assigned_doctor_id: 3, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), instructions: null } });
+      return send(res, { code: '1000', message: 'OK', data: { medical_record_id: 1, patient_id: 8, patient_name: 'Nguyễn Mẫu An', template_id: 'MAU_DA_LIEU', status: 'in_progress', assigned_doctor_id: 3, created_at: new Date().toISOString(), updated_at: '2026-12-17T17:05:07Z', instructions: null } });
     }
     if (p === '/medical_records/1/answers' && m === 'GET') {
       return send(res, { code: '1000', message: 'OK', data: [{ id: 1, answer_id: 1, medical_record_id: 1, question_id: 'Q_SYMPTOM', answer_text: 'Ngứa mẫu' }] });
@@ -234,7 +234,18 @@ function createUiSmokeHarness() {
     if (p === '/uas7-scores/eligibility' && m === 'GET') return send(res, { code: '1000', message: 'OK', data: { eligible: 'true', medical_record_id: '1' } });
     if (p.startsWith('/uas7-scores/patient/') && m === 'GET') return send(res, { code: '1000', message: 'OK', data: [] });
     if (p.startsWith('/uas7-scores/week/') && m === 'GET') return send(res, { code: '1000', message: 'OK', data: { patient_id: '8', week_score: '9', severity_label: 'Nhẹ', completed_days: '3', items: [] } });
-    if (p === '/lab-results/1' && m === 'GET') return send(res, { code: '1000', message: 'OK', data: [{ id: 1, test_name: 'XN Mẫu', lab_request_id: 1, result_value: null, unit: null, reference_range: null, note: null }] });
+    if (p === '/prescriptions/1' && m === 'GET') {
+      const page = Number(u.searchParams.get('page') || '1');
+      const rx = {prescription_id: page === 1 ? 12 : 3, doctor_name:'BS Minh', created_at:'2026-12-18T03:05:00Z',
+        prescription_status:page === 1 ? 'DANG_DIEU_TRI' : 'HOAN_THANH',
+        items:[{medicine_name:page === 1 ? 'Thuốc mẫu A' : 'Thuốc mẫu B',dosage:'Liều mẫu',duration:'Thời gian mẫu'}]};
+      return send(res, { code:'1000', message:'OK', data:u.searchParams.get('history') === '1'
+        ? {items:[rx], page, has_more:page === 1} : rx });
+    }
+    if (p === '/lab-results/1' && m === 'GET') return send(res, { code: '1000', message: 'OK', data: [
+      {id:1,test_name:'XN Mẫu',lab_request_id:1,result_value:null,unit:null,reference_range:null,note:'Chỉ định mẫu'},
+      {id:2,test_name:'XN Đã trả',lab_request_id:2,result_value:'0',unit:'đv',reference_range:'0–4',note:'Kết quả mẫu'},
+    ] });
     if (p.startsWith('/lesion-episodes') && m === 'GET') return send(res, { code: '1000', message: 'OK', data: [] });
     if (p.startsWith('/image-attachments/user/') && m === 'GET') return send(res, { code: '1000', message: 'OK', data: [] });
 
@@ -573,6 +584,26 @@ async function main() {
     await dPage.waitForSelector('[data-open-pat-history]');
     await checkPrivacyHygiene(dPage, 'desktop/patient-search');
 
+    // Two tracking tabs must be read-only in scoped records and paginate/filter independently.
+    assert(await dPage.locator('[data-nav-path="/library"]').count() === 0, 'Library must leave the header');
+    await dPage.locator('[data-nav-path="/care/prescriptions"]').click();
+    await dPage.getByText('Thuốc mẫu A',{ exact:true }).waitFor();
+    await dPage.click('#ot-rx-next');
+    await dPage.getByText('Thuốc mẫu B',{ exact:true }).waitFor();
+    await dPage.click('#ot-rx-prev');
+    await dPage.getByText('Thuốc mẫu A',{ exact:true }).waitFor();
+    await dPage.locator('[data-nav-path="/care/labs"]').click();
+    await dPage.getByText('XN Đã trả',{ exact:true }).waitFor();
+    await dPage.selectOption('#ot-lab-filter','pending');
+    assert(await dPage.getByText('XN Đã trả',{ exact:true }).isHidden(), 'Filter must hide returned results');
+    await dPage.getByText('XN Mẫu',{ exact:true }).waitFor();
+    await dPage.selectOption('#ot-lab-filter','ready');
+    assert(await dPage.getByText('0 đv',{ exact:true }).isVisible(), 'Zero is a valid returned result');
+    await dPage.click('#ot-open-record');
+    await dPage.waitForSelector('#record-tab-content[data-active-tab="labs"]');
+    await dPage.click('[data-rec-tab="overview"]');
+    await dPage.locator('.rec-milestones').getByText('18/12/2026 00:05:07',{exact:true}).waitFor();
+
     // Header popovers preserve the current route, and close by focus/Escape/outside click.
     const navGeometry = await dPage.locator('#app-header .nav-item').evaluateAll((items) => items.map((it) => it.getBoundingClientRect().top));
     assert(navGeometry.length > 1 && navGeometry.every((top) => top === navGeometry[0]), 'Desktop navigation must be horizontal');
@@ -617,7 +648,7 @@ async function main() {
     await checkNoOverflow(mPage, 'mobile/patient-records');
     await checkAccessibleNames(mPage, 'mobile/patient-records');
 
-    assert(await mPage.locator('#app-header #nav-links .nav-item').count() === 4, 'Patient navigation must be in the header');
+    assert(await mPage.locator('#app-header #nav-links .nav-item').count() === 5, 'Patient navigation must be in the header');
     assert(await mPage.locator('#sidebar-nav').count() === 0, 'Left sidebar must not be present');
     await mPage.click('#btn-header-notifications');
     await mPage.waitForSelector('#md-notification-preview summary');
@@ -627,6 +658,14 @@ async function main() {
     await mPage.keyboard.press('Escape');
     assert(await mPage.locator('#md-account-popup').isHidden(), 'Escape must close account popup');
     assert((await mPage.evaluate(() => document.activeElement?.id)) === 'btn-header-profile', 'Escape must restore account focus');
+
+    await mPage.locator('[data-nav-path="/care/prescriptions"]').click();
+    await mPage.getByText('Thuốc mẫu A',{ exact:true }).waitFor();
+    await checkNoOverflow(mPage, 'mobile/prescription-tracking');
+    assert(await mPage.locator('#ot-filter').count() === 0, 'Patients must not have a staff patient-ID field');
+    await mPage.locator('[data-nav-path="/care/labs"]').click();
+    await mPage.getByText('XN Đã trả',{ exact:true }).waitFor();
+    await checkNoOverflow(mPage, 'mobile/lab-tracking');
 
     // Short viewport 390x460 (virtual keyboard simulation): header unsticks, zero overflow
     await mPage.setViewportSize({ width: 390, height: 460 });

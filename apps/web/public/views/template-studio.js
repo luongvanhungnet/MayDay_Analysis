@@ -1,4 +1,5 @@
 import {apiRequest, confirmDialog, escapeHtml, renderSkeleton} from '../api.js';
+import {CODE_HINT, setupStudioValidation, validateOptions} from './studio-validation.js';
 import {clearDirtyGuard, focusHeadingOrMain, setDirtyGuard} from '../router.js';
 
 const endpoint = '/api/templates/studio';
@@ -13,11 +14,12 @@ export async function renderTemplateStudio(root) {
   const catalogPageSize=10;
   setDirtyGuard(() => dirty);
 
-  async function request(path, method, body) {
+  async function request(path, method, body, onError) {
     const response = await apiRequest(path, {method,body});
     if (!response.ok) {
       const alert = root.querySelector('#studio-error');
-      alert.textContent = response.message;
+      const message = onError?.(response) || response.message;
+      alert.textContent = message;
       alert.hidden = false;
       return null;
     }
@@ -27,40 +29,53 @@ export async function renderTemplateStudio(root) {
 
   function submit(formId, path, method, payload, next = load) {
     const form = root.querySelector(`#${formId}`);
-    form?.addEventListener('submit', async (event) => {
+    if (!form) return;
+    const validation=setupStudioValidation(form);
+    form.addEventListener('submit', async (event) => {
       event.preventDefault();
-      const button = form.querySelector('button[type="submit"]');
-      button.disabled = true;
-      const data = await request(path, method, payload(new FormData(form)));
-      button.disabled = false;
-      if (data) await next(data);
+      const alert=root.querySelector('#studio-error');
+      alert.hidden=true;
+      const button=form.querySelector('button[type="submit"]');
+      if (button.disabled || !validation.check()) return;
+      button.disabled=true;
+      try {
+        const data=await request(path,method,payload(new FormData(form)),response=>{
+          const code=form.elements.namedItem('code');
+          if (response.code===9996 && code) {
+            const msg=formId==='studio-new'?'Mã mẫu đã được sử dụng. Hãy chọn mã khác hoặc tạo phiên bản mới từ mẫu cũ.':'Mã đã tồn tại trong mẫu. Hãy chọn mã khác.';
+            validation.showError(code,msg);code.focus();return msg;
+          }
+          return null;
+        });
+        if (data) await next(data);
+      } finally {button.disabled=false;}
     });
   }
 
   function templateFields(template) {
-    return `${template ? '' : '<label>Mã mẫu <input name="code" maxlength="50" pattern="[A-Z][A-Z0-9_]{2,49}" required /></label>'}
-      <label>Tên mẫu <input name="name" maxlength="200" required value="${escapeHtml(template?.name || '')}" /></label>
+    return `<label>Tên mẫu <input name="name" maxlength="200" required placeholder="Khám da liễu" value="${escapeHtml(template?.name || '')}" /></label>
+      ${template ? '' : `<div><label>Mã mẫu <input name="code" maxlength="50" autocapitalize="characters" spellcheck="false" required placeholder="KHAM_DA_LIEU" aria-describedby="studio-code-hint" /></label>
+        <small id="studio-code-hint" class="muted">${CODE_HINT} Ví dụ: KHAM_DA_LIEU.</small>
+        <button type="button" data-suggest-code class="btn btn-outline btn-sm">Gợi ý mã từ tên</button></div>`}
       <label>Mô tả <textarea name="description" maxlength="1000">${escapeHtml(template?.description || '')}</textarea></label>
       <label><input name="shared" type="checkbox" ${template?.shared?'checked':''} /> Chia sẻ mẫu cho cơ sở y tế</label>`;
   }
 
-  function questionFields(question) {
-    return `${question ? '' : `<label>Mã câu hỏi <input name="code" maxlength="50" pattern="[A-Z][A-Z0-9_]{2,49}" required /></label>
+  function questionFields(question,sectionId) {
+    return `${question ? '' : `<label>Mã câu hỏi <input name="code" maxlength="50" autocapitalize="characters" spellcheck="false" placeholder="MUC_DO_NGUA" aria-describedby="studio-qhint-${sectionId}" required /></label>
+      <small id="studio-qhint-${sectionId}" class="muted">${CODE_HINT} Ví dụ: MUC_DO_NGUA.</small>
       <label>Loại câu hỏi <select name="type">${Object.entries(types).map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></label>`}
       <label>Nội dung <input name="text" maxlength="1000" required value="${escapeHtml(question?.question_text || '')}" /></label>
       <label><input name="required" type="checkbox" ${question?.is_required==='1'?'checked':''} /> Bắt buộc trả lời</label>
-      ${question && !['radio','checkbox'].includes(question.type_question) ? '' : `<label>Lựa chọn, mỗi dòng theo dạng MÃ: Nội dung
-        <textarea name="options" placeholder="CO: Có">${escapeHtml((question?.options||[]).map(o=>`${o.option_value}: ${o.option_text}`).join('\n'))}</textarea></label>`}`;
+      ${question && !['radio','checkbox'].includes(question.type_question) ? '' : `<label>Lựa chọn, mỗi dòng theo dạng MÃ: Nội dung (1–50 dòng, mã không trùng nhau)
+        <textarea name="options" placeholder="LUA_CHON_1: Có">${escapeHtml((question?.options||[]).map(o=>`${o.option_value}: ${o.option_text}`).join('\n'))}</textarea></label>`}`;
   }
 
-  const templatePayload = (data) => ({code:data.get('code'),name:data.get('name'),description:data.get('description'),shared:data.has('shared')});
+  const templatePayload = (data) => ({code:data.get('code')?.trim(),name:data.get('name').trim(),description:data.get('description')?.trim(),shared:data.has('shared')});
   function questionPayload(data, section) {
-    const options = String(data.get('options') || '').split(/\r?\n/).filter(line=>line.trim()).map(line=>{
-      const at=line.indexOf(':');
-      return {code:at<0?'':line.slice(0,at).trim(),text:at<0?line.trim():line.slice(at+1).trim()};
-    });
-    return {section,code:data.get('code'),type:data.get('type'),text:data.get('text'),required:data.has('required'),
-      ...(options.length ? {options} : {})};
+    const options = data.has('options') ? validateOptions(data.get('options')).options : undefined;
+    return {section,code:data.get('code')?.trim(),type:data.get('type'),text:data.get('text').trim(),required:data.has('required'),
+      ...(options?.length ? {options} : {})};
   }
 
   async function load() {
@@ -109,21 +124,21 @@ export async function renderTemplateStudio(root) {
         </div>
         ${draft ? `<form id="studio-metadata" class="card form-stack">${templateFields(template)}<button type="submit" class="btn btn-outline">Lưu thông tin</button></form>` : ''}
         ${template.sections.map(s=>`<section class="card"><h2 class="card-title">${escapeHtml(s.title)}</h2>
-          ${draft ? `<form id="studio-section-${s.section_id}" class="form-stack"><label>Tên phần <input required name="title" value="${escapeHtml(s.title)}" /></label>
+          ${draft ? `<form id="studio-section-${s.section_id}" class="form-stack"><label>Tên phần <input required maxlength="200" name="title" value="${escapeHtml(s.title)}" /></label>
             <button type="submit" class="btn btn-outline">Lưu phần</button></form>` : ''}
           <div class="card-list">${s.questions.map(q=>draft ? `<details class="list-card"><summary>${escapeHtml(q.question_text)}</summary>
-            <form id="studio-question-${q.id}" class="form-stack">${questionFields(q)}<button type="submit" class="btn btn-outline">Lưu câu hỏi</button></form>
+            <form id="studio-question-${q.id}" class="form-stack" data-question-type="${escapeHtml(q.type_question)}">${questionFields(q)}<button type="submit" class="btn btn-outline">Lưu câu hỏi</button></form>
             <button type="button" class="btn btn-danger-soft" data-studio-remove="questions/${q.id}">Xóa câu hỏi</button></details>` :
             `<div class="list-card"><strong>${escapeHtml(q.question_text)}</strong>${q.options.length?`<ul>${q.options.map(o=>`<li>${escapeHtml(o.option_text)}</li>`).join('')}</ul>`:''}</div>`).join('')}</div>
-          ${draft ? `<details><summary>Thêm câu hỏi</summary><form id="studio-new-question-${s.section_id}" class="form-stack">${questionFields(null)}
+          ${draft ? `<details><summary>Thêm câu hỏi</summary><form id="studio-new-question-${s.section_id}" class="form-stack">${questionFields(null,s.section_id)}
             <button type="submit" class="btn btn-outline">Thêm câu hỏi</button></form></details>
             <button type="button" class="btn btn-danger-soft" data-studio-remove="sections/${s.section_id}">Xóa phần</button>` : ''}</section>`).join('')}
-        ${draft ? '<form id="studio-new-section" class="card form-stack"><label>Tên phần mới <input name="title" required /></label><button type="submit" class="btn btn-outline">Thêm phần</button></form>' : ''}`;
+        ${draft ? '<form id="studio-new-section" class="card form-stack"><label>Tên phần mới <input name="title" maxlength="200" required /></label><button type="submit" class="btn btn-outline">Thêm phần</button></form>' : ''}`;
       root.querySelector('#studio-back').addEventListener('click',async()=>{if(!dirty||await confirmDialog({title:'Bỏ thay đổi chưa lưu?',confirmLabel:'Bỏ thay đổi'})){selected=null;await load();}});
       submit('studio-metadata',base,'PUT',templatePayload);
-      submit('studio-new-section',`${base}/sections`,'POST',data=>({title:data.get('title')}));
+      submit('studio-new-section',`${base}/sections`,'POST',data=>({title:data.get('title').trim()}));
       for (const s of template.sections) {
-        submit(`studio-section-${s.section_id}`,`${base}/sections/${s.section_id}`,'PUT',data=>({title:data.get('title')}));
+        submit(`studio-section-${s.section_id}`,`${base}/sections/${s.section_id}`,'PUT',data=>({title:data.get('title').trim()}));
         submit(`studio-new-question-${s.section_id}`,`${base}/questions`,'POST',data=>questionPayload(data,s.section_id));
         for (const q of s.questions)submit(`studio-question-${q.id}`,`${base}/questions/${q.id}`,'PUT',questionPayload);
       }

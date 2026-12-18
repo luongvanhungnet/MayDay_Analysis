@@ -1992,10 +1992,10 @@ export async function renderPatientLesionsView(root) {
           canWrite
             ? `
           <div class="card">
-            <h2 class="card-title" style="margin-bottom:10px;">Thêm ảnh vào dòng thời gian</h2>
+            <div class="card-header"><h2 class="card-title">Thêm ảnh vào dòng thời gian</h2><button type="button" id="btn-go-lib" class="btn btn-outline btn-sm">Mở thư viện ảnh</button></div>
             ${
               libraryImages.length === 0
-                ? `<div class="inline-notice notice-warn">Thư viện chưa có ảnh nào. Hãy vào <button type="button" id="btn-go-lib" class="btn btn-outline btn-sm" style="margin-left:6px;">Thư viện ảnh</button> để tải tệp ảnh lên trước.</div>`
+                ? `<div class="inline-notice notice-warn">Thư viện chưa có ảnh. Chọn “Mở thư viện ảnh” để tải ảnh lên, rồi quay lại gắn vào dòng thời gian.</div>`
                 : `
               <form id="add-lp-form" class="form-stack">
                 <div class="three-col-grid">

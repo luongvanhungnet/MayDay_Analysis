@@ -1,3 +1,4 @@
+import { formatMilestone } from './record-timeline.js';
 import {mountQuickInputs} from '../quick-inputs.js';
 import {
   apiRequest,
@@ -113,7 +114,8 @@ export async function renderClinicalRecordView(root, recordId) {
     root.innerHTML = renderSkeleton(`Đang tải hồ sơ ${formatRecordCode(recordId)}...`);
     const [recRes, sumRes] = await Promise.all([
       apiRequest(`/api/medical_records/${encodeURIComponent(recordId)}`),
-      apiRequest(`/api/medical_records/${encodeURIComponent(recordId)}/summary`),
+      // Native detail already contains the full summary, including the same timeline.
+      appState.nativeSchema ? Promise.resolve(null) : apiRequest(`/api/medical_records/${encodeURIComponent(recordId)}/summary`),
     ]);
 
     if (!recRes.ok) {
@@ -136,7 +138,7 @@ export async function renderClinicalRecordView(root, recordId) {
 
     record = recRes.data;
     recordTabDataLoaded = false;
-    summary = sumRes.ok ? sumRes.data : record;
+    summary = sumRes?.ok ? sumRes.data : record;
 
     if (appState.user.role !== 'admin') {
       const [ansRes, tplRes] = await Promise.all([
@@ -773,11 +775,11 @@ export async function renderClinicalRecordView(root, recordId) {
         ${sectionChecklist}
         <div class="rec-overview">
           <section class="card">
-            <div class="card-header"><h2 class="card-title">Mốc thời gian</h2></div>
+            <div class="card-header"><h2 class="card-title">Mốc thời gian</h2><small class="muted">Giờ Việt Nam (UTC+7)</small></div>
             <dl class="rec-milestones">
-              <div><dt>Tạo hồ sơ</dt><dd>${escapeHtml(formatTime(record.created_at))}</dd></div>
-              <div><dt>Cập nhật gần nhất</dt><dd>${escapeHtml(formatTime(record.updated_at))}</dd></div>
-              ${record.completed_at ? `<div><dt>Hoàn tất hồ sơ</dt><dd>${escapeHtml(formatTime(record.completed_at))}</dd></div>` : ''}
+              <div><dt>Tạo hồ sơ</dt><dd>${escapeHtml(formatMilestone(record.created_at))}</dd></div>
+              <div><dt>Cập nhật gần nhất</dt><dd>${escapeHtml(formatMilestone(record.updated_at))}</dd></div>
+              ${record.completed_at ? `<div><dt>Hoàn tất hồ sơ</dt><dd>${escapeHtml(formatMilestone(record.completed_at))}</dd></div>` : ''}
             </dl>
           </section>
           ${record.instructions ? `
@@ -1235,9 +1237,16 @@ export async function renderClinicalRecordView(root, recordId) {
 
     const switchTab = async (newTab, source) => {
       if (!await mayLeave()) {const select=root.querySelector('#mob-rec-tab');if(select)select.value=activeTab;return;}
+      const returningToOverview = newTab === 'overview' && activeTab !== newTab;
       activeTab = newTab;
       subMode = null;
       dirty = false;
+      if (returningToOverview) {
+        const currentPanel = root.querySelector('#record-tab-content');
+        const result = await apiRequest(`/api/medical_records/${encodeURIComponent(recordId)}/summary`);
+        if (activeTab !== newTab || !currentPanel?.isConnected) return;
+        if (result.ok) record.updated_at = result.data.updated_at;
+      }
       await loadTabData();
       await render(undefined, source);
     };

@@ -1,5 +1,6 @@
 import {Context,check,fail,id,int,one,required,sql,str,tx,withIdempotency,assertRecordScope,assertPatientScope,configuredClinicBranch,staffBranch} from './core'
 import {nativeRecord, nativeRecordFrom, setNativeClinician, usesNativeRecords} from './native'
+import {nativeUpdatedAt} from './record-timeline'
 import {nativeIntake} from './native-intake'
 import {nativeTemplateSections} from './native-template-studio'
 
@@ -152,12 +153,12 @@ async function listRecords(c:Context){
  return {items,total,page,limit}
 }
 
-const nativeRecords=`select h.ma_ho_so as medical_record_id,a.ma_tai_khoan as patient_id,
+const nativeRecords=(withTimeline=false)=>`select h.ma_ho_so as medical_record_id,a.ma_tai_khoan as patient_id,
  n.ho_ten as patient_name,${demographicColumns},m.ma_code as template_id,h.trang_thai as status,h.loai_benh_an as record_type,
  clinician.ho_ten as assigned_doctor_name,
  to_jsonb(n)->>'duong_dan_anh_dai_dien' as patient_avatar_url,
  doctor.ma_tai_khoan as assigned_doctor_id,null::bigint as created_by,
- coalesce(submission.submitted_at,h.thoi_diem_kham_lan_dau) as created_at,null::timestamptz as updated_at,
+ coalesce(submission.submitted_at,h.thoi_diem_kham_lan_dau) as created_at,${withTimeline?nativeUpdatedAt:"null::timestamptz"} as updated_at,
  submission.submitted_at as intake_submitted_at,
  encounter.ngay_kham::text as exam_date,encounter.lan_kham_thu as visit_number,
  encounter.ngay_hen_tai_kham::text as follow_up_date,encounter.loai_phien_kham as visit_type,
@@ -181,7 +182,7 @@ async function readNativeRecords({actor,parts:[,key,action],query,res}:Context){
   const page=id(query.page??1),limit=id(query.limit??20);check(limit<=100);
   if(query.status!==undefined)check(['draft','pending','in_progress','completed','cancelled'].includes(query.status));
   const params=[query.patient_id===undefined?null:id(query.patient_id),query.status??null,staff,branch,intakeBranch];
-  const filtered=`select * from (${nativeRecords}) records where ($1::bigint is null or patient_id=$1)
+  const filtered=`select * from (${nativeRecords()}) records where ($1::bigint is null or patient_id=$1)
     and (case when $2::text is null then status<>'cancelled' else status=$2 end)
     and (not $3::boolean or coalesce(branch_id,case when status='pending' then $5::bigint end)=$4::bigint)`;
   const {total}=await one(`select count(*) as total from (${filtered}) counted`,params);
@@ -192,11 +193,11 @@ async function readNativeRecords({actor,parts:[,key,action],query,res}:Context){
   const patientId=id(action);
   check(actor.role!=='patient'||actor.id===patientId,1009);
   check(await one(`select 1 from taikhoan join benhnhan on ma_benh_nhan=ma_nguoi where ma_tai_khoan=$1`,[patientId]),9992);
-  const rows=await sql(`select * from (${nativeRecords}) records where patient_id=$1 and status<>'cancelled'
+  const rows=await sql(`select * from (${nativeRecords()}) records where patient_id=$1 and status<>'cancelled'
     order by created_at desc nulls last,medical_record_id desc`,[patientId]);
   return rows.filter(visible).map(withoutBranch);
  }
- const record=await one(`select * from (${nativeRecords}) records where medical_record_id=$1`,[id(key)]);
+ const record=await one(`select * from (${nativeRecords(true)}) records where medical_record_id=$1`,[id(key)]);
  check(record,9992);
  check(visible(record),1009);
  res.set('Cache-Control','private, no-store');

@@ -3,6 +3,7 @@ import {existsSync} from 'node:fs'
 import {join} from 'node:path'
 import {nativeRecord, nativePatientAccess, usesNativeRecords} from './native'
 import {nativeOrders} from './native-orders'
+import {readRecordPrescriptions} from './prescription-history'
 import {nativeLesions} from './native-lesions'
 
 import {checkImageKey,getImage,newImageKey,putImage,removeImage} from './image-storage'
@@ -71,13 +72,13 @@ async function orders(c:Context){
  if(await usesNativeRecords())return nativeOrders(c);
  if(key==='prescriptions'&&m==='GET'&&k){
   const r=await record(c,k);
-  return await one(`select d.ma_don_thuoc as prescription_id,n.ho_ten as doctor_name,
+  return readRecordPrescriptions(c.query,`select d.ma_don_thuoc as prescription_id,n.ho_ten as doctor_name,
     d.ghi_chu_dieu_tri as note,d.thoi_diem_tao as created_at,
     coalesce((select jsonb_agg(jsonb_build_object('medicine_name',coalesce(t.ten_thuoc,i.ten_thuoc_bo_sung),
       'dosage',i.lieu_dung,'duration',i.thoi_gian_dung,'frequency',i.frequency,'instruction',i.instruction) order by i.ma_chi_tiet_don_thuoc)
       from chitietdonthuoc i left join thuoc t using(ma_thuoc) where i.ma_don_thuoc=d.ma_don_thuoc),'[]') as items
     from donthuoc d left join taikhoan u on u.ma_tai_khoan=d.created_by left join nguoi n using(ma_nguoi)
-    where d.ma_ho_so=$1 order by d.ma_don_thuoc desc limit 1`,[r.ma_ho_so])??{};
+    where d.ma_ho_so=$1 order by d.ma_don_thuoc desc`,r.ma_ho_so);
  }
  if(key==='lab-results'&&m==='GET'){
  const r=await record(c,k)

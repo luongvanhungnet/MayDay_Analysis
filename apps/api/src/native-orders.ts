@@ -1,5 +1,6 @@
 import {Context, check, fail, id, one, required, sql, str, tx} from './core';
 import {nativeRecord} from './native';
+import {readRecordPrescriptions} from './prescription-history';
 
 const noteOf=(value:any)=>value==null||value===''?null:str(value,1000);
 
@@ -8,14 +9,15 @@ export async function nativeOrders(c:Context){
   if(method==='GET'){
     const record=await nativeRecord(actor,id(key));
     if(kind==='prescriptions'){
-      return await one(`select d.ma_don_thuoc as prescription_id,n.ho_ten as doctor_name,
+      return readRecordPrescriptions(c.query,`select d.ma_don_thuoc as prescription_id,n.ho_ten as doctor_name,
+        d.trang_thai_don as prescription_status,d.ngay_ke_don as prescribed_on,
         d.ghi_chu_dieu_tri as note,d.thoi_diem_tao as created_at,
         coalesce((select jsonb_agg(jsonb_build_object('medicine_name',coalesce(t.ten_thuoc,i.ten_thuoc_bo_sung),
             'dosage',i.lieu_dung,'duration',i.thoi_gian_dung) order by i.ma_chi_tiet_don_thuoc)
           from chitietdonthuoc i left join thuoc t using(ma_thuoc) where i.ma_don_thuoc=d.ma_don_thuoc),'[]') as items
         from donthuoc d join phienkham p using(ma_phien_kham) join nguoi n on n.ma_nguoi=p.ma_bac_si
         where d.ma_ho_so=$1 and d.trang_thai_don is distinct from 'HUY'
-        order by d.ngay_ke_don desc,d.ma_don_thuoc desc limit 1`,[record.ma_ho_so])??{};
+        order by d.ngay_ke_don desc,d.ma_don_thuoc desc`,record.ma_ho_so);
     }
     if(kind==='lab-catalog'){
       check(actor.role==='doctor'&&record.assigned_doctor_id===actor.id,1009);

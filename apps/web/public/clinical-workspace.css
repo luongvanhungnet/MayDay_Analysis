@@ -42,3 +42,8 @@
 .rec-progress[data-progress="partial"]{background:#fff0d9;color:#884408}
 .rec-progress[data-progress="complete"]{background:#e4f4e9;color:#176447}
 .rec-tab-select .rec-progress{justify-self:start;margin-top:6px}
+
+/* Doctor template studio: help and validation live beside the field. */
+form[id^="studio-"] .studio-field-error:not([hidden]) {display:block;color:#8f242e;margin-top:.25rem;font-size:.82rem;font-weight:600}
+form[id^="studio-"] [aria-invalid="true"] {border-color:#af3640}
+form[id^="studio-"] [data-suggest-code] {margin:.35rem 0 .15rem .4rem}

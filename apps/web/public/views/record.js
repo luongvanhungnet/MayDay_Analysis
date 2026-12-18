@@ -26,7 +26,6 @@ import {
 import { buildUas7WeekModel, openAuthImageViewer } from './patient.js';
 import { bindEncounterForm, renderEncounterSections } from './encounter-form.js';
 
-import { renderClinicalNote, bindClinicalNote } from './clinical-note.js';
 
 const notBlank = value => value !== null && value !== undefined && String(value).trim() !== '';
 const calendarDate = value => { if (!notBlank(value)) return ''; const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value)); return m ? m[3]+'/'+m[2]+'/'+m[1] : String(value); };
@@ -68,10 +67,7 @@ export async function renderClinicalRecordView(root, recordId) {
   let completionGuidance = '';
   let subMode = null; // null | 'edit_answers' | 'rx_form' | 'rx_review' | 'lab_form' | 'lab_review'
   let dirty = false;
-  let noteDirty = false;
-  let clinicalNote = null;
-  const canReadNote = r => isAssignedDoctor(r);
-  const mayLeave = async () => (!dirty && !noteDirty) || await confirmDialog({
+  const mayLeave = async () => !dirty || await confirmDialog({
     title:'Rời phiếu chưa lưu?', message:'Các thay đổi chưa lưu trên trang sẽ bị bỏ.', confirmLabel:'Bỏ thay đổi', cancelLabel:'Tiếp tục điền', danger:true,
   });
 
@@ -130,7 +126,6 @@ export async function renderClinicalRecordView(root, recordId) {
       return false;
     }
 
-    clinicalNote=null;
     record = recRes.data;
     summary = sumRes.ok ? sumRes.data : record;
 
@@ -159,10 +154,6 @@ export async function renderClinicalRecordView(root, recordId) {
 
   const loadTabData = async () => {
     if (!record || appState.user.role === 'admin') return;
-    if (activeTab === 'answers' && canReadNote(record) && !clinicalNote) {
-      const nr=await apiRequest(`/api/medical_records/${encodeURIComponent(record.medical_record_id)}/clinical-note`);
-      clinicalNote=nr.ok&&typeof nr.data?.available==='boolean'?nr.data:{available:false,message:nr.ok?'dịch vụ phiếu chi tiết chưa sẵn sàng.':nr.message};
-    }
     if (activeTab === 'images' && appState.nativeSchema) {
       const res = await apiRequest(`/api/image-attachments/record/${encodeURIComponent(record.medical_record_id)}`);
       recordImages = res.ok ? res.data : [];
@@ -210,7 +201,7 @@ export async function renderClinicalRecordView(root, recordId) {
 
   const render = async (focusQuestionId, sectionControl) => {
     const perms = computePermissions(record);
-    setDirtyGuard(() => Boolean(noteDirty || (subMode && dirty)));
+    setDirtyGuard(() => Boolean(subMode && dirty));
     appState.viewCache.recordTabs[recKey] = activeTab;
 
     // ---- SUBMODE: PRESCRIPTION FORM / REVIEW (POST /api/prescriptions) ----
@@ -727,7 +718,9 @@ export async function renderClinicalRecordView(root, recordId) {
       ${factsGroup('Bảo hiểm y tế & người nhà',[['Số thẻ BHYT',p.health_insurance_number],['BHYT giá trị đến',calendarDate(p.health_insurance_valid_until)],['Họ tên, địa chỉ người nhà',p.next_of_kin],['Điện thoại người nhà',p.next_of_kin_phone]])}
       ${factsGroup('Lần khám',[['Loại lượt khám',visitLabel],['Lần khám thứ',record.visit_number],['Ngày khám',calendarDate(record.exam_date)],['Thời điểm khám lần đầu',record.exam_started_at?formatTime(record.exam_started_at):''],['Ngày hẹn tái khám',calendarDate(record.follow_up_date)]])}</section>`:'';
     const editorAllowed=perms.canEditAnswers&&(appState.nativeSchema?allTemplateQuestions().length>0:answers.length>0);
-    const openFormAction=editorAllowed||canReadNote(record)?`<button class="btn btn-primary btn-sm" type="button" data-open-clinical-form>${isOpenRecord(record)?'Mở phiếu khám':'Xem phiếu khám'}</button>`:'';
+    const openFormAction=editorAllowed||answers.length
+      ? `<button class="btn btn-primary btn-sm" type="button" data-open-clinical-form>${editorAllowed?'Mở phiếu khám':'Xem câu trả lời'}</button>`
+      : '';
 
 
     if (activeTab === 'overview') {
@@ -778,7 +771,7 @@ export async function renderClinicalRecordView(root, recordId) {
           }else html=`<textarea rows="2" maxlength="2000" id="${id}" data-ea-kind="text" data-ea-qid="${qkey}">${escapeHtml(a.answer_text??'')}</textarea>`;
           return `<div class="field cw-field" data-required="${mustFill(q)}" data-saved="${wasSaved}">${label}${html}</div>`;
         };
-        tabBodyHtml=`<div class="cw-single">${canReadNote(record)?renderClinicalNote(clinicalNote):''}
+        tabBodyHtml=`<div class="cw-single">
           ${editorAllowed?`<section class="card cw-template" aria-labelledby="cw-template-title"><span class="care-kicker">Mẫu bệnh án của hồ sơ</span>
           <h2 id="cw-template-title">Phiếu câu hỏi theo mẫu</h2><p>Tất cả các mục nằm trên cùng một trang. Có thể lưu phần đã điền trước khi hoàn tất hồ sơ.</p>
           <div id="ea-err" class="inline-notice notice-danger" role="alert" hidden></div>
@@ -806,7 +799,6 @@ export async function renderClinicalRecordView(root, recordId) {
                 ? `<button type="button" id="btn-start-edit-answers" class="btn btn-outline btn-sm">Sửa câu trả lời</button>`
                 : '<span class="muted">Chỉ xem</span>'}
             </div>
-            ${canReadNote(record)?openFormAction:''}
             ${answerError ? `<div class="inline-notice notice-danger" role="alert">${escapeHtml(answerError)}</div>` : answers.length === 0
               ? '<div class="empty-state">Chưa có câu trả lời nào.</div>'
               : `<div class="rec-answer-groups">${[...groups.values()].map(({ title, source, entries }) => `
@@ -1146,14 +1138,18 @@ export async function renderClinicalRecordView(root, recordId) {
     else if (retainedControl?.getClientRects().length) retainedControl.focus({ preventScroll: true });
     else focusHeadingOrMain();
     hydrateAuthImages(root);
-    bindClinicalNote(root, clinicalNote, (fields,revision)=>apiRequest(`/api/medical_records/${encodeURIComponent(record.medical_record_id)}/clinical-note`,{method:'PUT',body:{fields,revision}}),value=>{noteDirty=value;});
-    root.querySelectorAll('[data-open-clinical-form]').forEach(btn=>btn.onclick=async()=>{activeTab='answers';subMode='edit_answers';await loadTabData();await render();});
+    root.querySelector('[data-open-clinical-form]')?.addEventListener('click', async () => {
+      activeTab = 'answers';
+      subMode = editorAllowed ? 'edit_answers' : null;
+      await loadTabData();
+      await render();
+    });
 
 
     root.querySelector('#btn-record-back').addEventListener('click', () => goBackToOrigin(origin));
     root.querySelector('#btn-record-reload').addEventListener('click', async () => {
       if (!await mayLeave()) return;
-      noteDirty=false;dirty=false;conflictBanner = '';
+      dirty=false;conflictBanner = '';
       if (await loadRecordCore()) {
         await loadTabData();
         await render();
@@ -1163,7 +1159,6 @@ export async function renderClinicalRecordView(root, recordId) {
 
     const switchTab = async (newTab, source) => {
       if (!await mayLeave()) {const select=root.querySelector('#mob-rec-tab');if(select)select.value=activeTab;return;}
-      noteDirty=false;
       activeTab = newTab;
       subMode = null;
       dirty = false;
@@ -1214,7 +1209,7 @@ export async function renderClinicalRecordView(root, recordId) {
 
     // Complete (PUT /api/medical_records/:id)
     root.querySelector('#btn-rec-complete')?.addEventListener('click', (e) => {
-      if(noteDirty||dirty){showToast('Hãy lưu hoặc hủy phần đang nhập trước khi hoàn tất hồ sơ.','error');return;}
+      if(dirty){showToast('Hãy lưu hoặc hủy phần đang nhập trước khi hoàn tất hồ sơ.','error');return;}
       openDialog({
         title: `Hoàn tất hồ sơ ${formatRecordCode(record.medical_record_id)}`,
         opener: e.currentTarget,
@@ -1278,7 +1273,7 @@ export async function renderClinicalRecordView(root, recordId) {
 
     // Cancel (PATCH /api/medical_records/:id/status)
     root.querySelector('#btn-rec-cancel')?.addEventListener('click', (e) => {
-      if(noteDirty||dirty){showToast('Hãy lưu hoặc hủy phần đang nhập trước khi hủy hồ sơ.','error');return;}
+      if(dirty){showToast('Hãy lưu hoặc hủy phần đang nhập trước khi hủy hồ sơ.','error');return;}
       openDialog({
         title: `Hủy hồ sơ ${formatRecordCode(record.medical_record_id)}?`,
         opener: e.currentTarget,
@@ -1367,7 +1362,7 @@ export async function renderClinicalRecordView(root, recordId) {
     editor?.addEventListener('input', () => {dirty=true;syncProgress();editor.querySelector('#cw-answer-status').textContent='Đã chỉnh sửa · Chưa lưu';});
     root.querySelector('#btn-ea-cancel')?.addEventListener('click', async () => {
       if(!await mayLeave())return;
-      noteDirty=false;subMode = null;
+      subMode = null;
       dirty = false;
       render();
     });
@@ -1375,7 +1370,6 @@ export async function renderClinicalRecordView(root, recordId) {
       e.preventDefault();
       const err = root.querySelector('#ea-err');
       err.hidden = true;
-      if(noteDirty){err.textContent='Hãy lưu phiếu khám chi tiết trước để không mất nội dung đang nhập.';err.hidden=false;return;}
       const blankSaved=[...editor.querySelectorAll('[data-saved="true"] [data-ea-qid]')].find(el=>!hasInput(el));
       if(blankSaved){err.textContent='Máy chủ chưa hỗ trợ xóa câu trả lời đã lưu bằng cách để trống. Hãy cập nhật giá trị hoặc quay lại.';err.hidden=false;blankSaved.focus();return;}
       const updatedAnswers = readEncounterChanges?.() || [];

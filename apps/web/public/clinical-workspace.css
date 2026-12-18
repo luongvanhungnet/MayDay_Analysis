@@ -1,7 +1,7 @@
 /* Dense clinical workstation: bounded columns, native keyboard controls, minimum touch targets. */
-.cw-profile,.cw-note,.cw-template{min-width:0;margin-block:10px;padding:clamp(12px,1.6vw,20px)}
-.cw-profile h2,.cw-note h2,.cw-template h2{font-size:1.12rem;line-height:1.35;margin:2px 0 6px}
-.cw-note p,.cw-template p{line-height:1.45;font-size:.87rem;color:var(--color-text-muted);margin:3px 0 10px}
+.cw-profile,.cw-template{min-width:0;margin-block:10px;padding:clamp(12px,1.6vw,20px)}
+.cw-profile h2,.cw-template h2{font-size:1.12rem;line-height:1.35;margin:2px 0 6px}
+.cw-template p{line-height:1.45;font-size:.87rem;color:var(--color-text-muted);margin:3px 0 10px}
 .cw-profile h3{font-size:.85rem;margin:0 0 6px;color:#174a54}.cw-profile section{padding:9px 0;border-top:1px solid var(--color-border-subtle)}
 .cw-facts,.cw-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:7px 12px;margin:0;align-items:start}
 .cw-facts div,.cw-fields>*{min-width:0}.cw-facts dt,.cw-empty{color:var(--color-text-muted);font-size:.78rem}
@@ -9,17 +9,13 @@
 .cw-intro,.cw-toolbar,.cw-foot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:7px 12px}
 .cw-intro{background:#edf7f6;border:1px solid #c7e5e2;border-radius:12px;padding:10px 14px}.cw-intro strong{display:block;font-size:.98rem}
 .cw-toolbar{justify-content:flex-start;margin:9px 0;font-size:.84rem}.cw-toolbar select{max-width:100%;min-height:36px}
-.cw-note-fields{border:0;margin:0;padding:0;min-width:0}.cw-group{margin:5px 0;border:1px solid #d3e2e3;border-radius:9px;overflow:hidden;scroll-margin-top:85px}
-.cw-group>summary{display:flex;align-items:center;justify-content:space-between;cursor:pointer;min-height:38px;padding:7px 10px;gap:8px;font-weight:650;font-size:.89rem;background:#f4f9f9}
-.cw-group>summary::before{content:'▸';color:#347473}.cw-group[open]>summary::before{content:'▾'}.cw-group>summary>span:first-of-type{flex:1}.cw-group small{font-size:.7rem;color:#44686d;margin-right:3px}
-.cw-group>.cw-fields{padding:9px;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))}.cw-fields .field{margin:0;gap:3px}
+.cw-fields .field{margin:0;gap:3px}
 .cw-fields label{font-size:.81rem;line-height:1.35;overflow-wrap:anywhere}.cw-fields input,.cw-fields select,.cw-fields textarea{width:100%;min-width:0;max-width:100%;min-height:36px;padding:6px 8px;font-size:.87rem;box-sizing:border-box}
 .cw-fields textarea{min-height:54px;resize:vertical}.cw-fields select[multiple]{min-height:84px}.cw-required{font-size:.67rem;color:#914b12}.cw-field[data-required="true"][data-filled="false"] input,.cw-field[data-required="true"][data-filled="false"] textarea,.cw-field[data-required="true"][data-filled="false"] select{border-inline-start:3px solid #c17b37}
-.cw-template-group,.cw-matrix{min-width:0;margin:7px 0;padding:8px 10px;border-radius:8px;border:1px solid #d8e3e3}.cw-template-group legend,.cw-matrix legend{font-size:.83rem;font-weight:650;padding:0 5px}
-.cw-matrix{grid-column:1/-1;background:#fff;margin:0}.cw-matrix-row+.cw-matrix-row{border-top:1px solid #dae5e5;margin-top:7px;padding-top:7px}.cw-matrix-row>.btn{margin-block:5px}
+.cw-template-group{min-width:0;margin:7px 0;padding:8px 10px;border-radius:8px;border:1px solid #d8e3e3}.cw-template-group legend{font-size:.83rem;font-weight:650;padding:0 5px}
 .cw-foot{margin-top:8px;padding:9px 0;border-top:1px solid var(--color-border-subtle);font-size:.83rem}.cw-foot [role=status]{max-width:70%}
-@media(max-width:590px){.cw-fields,.cw-facts,.cw-group>.cw-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.cw-toolbar select{width:100%}.cw-toolbar button,.cw-foot button,.cw-fields input,.cw-fields select{min-height:40px}.cw-foot [role=status]{max-width:100%}.cw-note,.cw-template,.cw-profile{padding:10px}.cw-facts dd{font-size:.85rem}}
-@media(max-width:365px){.cw-fields,.cw-group>.cw-fields{grid-template-columns:1fr}}
+@media(max-width:590px){.cw-fields,.cw-facts{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.cw-toolbar select{width:100%}.cw-toolbar button,.cw-foot button,.cw-fields input,.cw-fields select{min-height:40px}.cw-foot [role=status]{max-width:100%}.cw-template,.cw-profile{padding:10px}.cw-facts dd{font-size:.85rem}}
+@media(max-width:365px){.cw-fields{grid-template-columns:1fr}}
 
 /* Explicit quick-entry choices are controls, not defaults or recommendations. */
 .quick-inputs{display:grid;gap:4px;margin-block:3px 5px;min-width:0;max-width:100%;width:100%}

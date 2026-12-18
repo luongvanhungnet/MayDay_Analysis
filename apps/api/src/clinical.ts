@@ -1,6 +1,5 @@
 import {Context,check,fail,id,int,one,required,sql,str,tx,withIdempotency,assertRecordScope,assertPatientScope,configuredClinicBranch,staffBranch} from './core'
 import {nativeRecord, nativeRecordFrom, setNativeClinician, usesNativeRecords} from './native'
-import {readOrSaveClinicalNote} from './clinical-note'
 import {nativeIntake} from './native-intake'
 import {nativeTemplateSections} from './native-template-studio'
 
@@ -221,10 +220,6 @@ async function nativeRecordAction(c:Context,key:string,action?:string){
  }
  return tx(async()=>{
   const r=await nativeRecord(a,rid,m!=='GET');
-  if(action==='clinical-note'){
-   check(a.role==='doctor'&&r.assigned_doctor_id===a.id,1009);
-   return readOrSaveClinicalNote(c,rid,Number(r.ma_phien_kham??0),r.trang_thai,true);
-  }
   if(m==='POST'&&action==='accept'){
    check(a.role==='doctor',1009);
    check(r.trang_thai!=='in_progress',1010);
@@ -397,10 +392,6 @@ export async function clinical(c:Context):Promise<any>{
   const r=await one(base+' and h.ma_ho_so=$1'+(m==='GET'?'':' for update of h'),[recordId])
   check(r,9992)
   await assertRecordScope(a,r)
-  if(action==='clinical-note'){
-   check(a.role==='doctor'&&r.assigned_doctor_id===a.id,1009);
-   return readOrSaveClinicalNote(c,recordId,0,r.status);
-  }
   if(m==='GET'&&(!action||action==='summary')){
    c.res.set('Cache-Control','private, no-store');
    const {instructions,...summary}=r;

@@ -18,9 +18,13 @@ async function getPatientProfile(uid:number) {
 }
 
 const base=`select h.ma_ho_so as medical_record_id, a.ma_tai_khoan as patient_id,n.ho_ten as patient_name,
+ clinician.ho_ten as assigned_doctor_name,
+ to_jsonb(n)->>'duong_dan_anh_dai_dien' as patient_avatar_url,
  ${demographicColumns},
  h.template_id,h.trang_thai as status,h.assigned_doctor_id,h.created_by,h.created_at,h.updated_at,h.instructions,h.completed_at
  from hosobenhan h join taikhoan a on a.ma_nguoi=h.ma_benh_nhan join nguoi n using(ma_nguoi)
+ left join taikhoan assigned on assigned.ma_tai_khoan=h.assigned_doctor_id
+ left join nguoi clinician on clinician.ma_nguoi=assigned.ma_nguoi
  where h.deleted_at is null and a.deleted_at is null`
 const ordered=' order by h.created_at desc,h.ma_ho_so desc'
 const open=(r:any)=>!['cancelled','completed'].includes(r.status)
@@ -150,6 +154,8 @@ async function listRecords(c:Context){
 
 const nativeRecords=`select h.ma_ho_so as medical_record_id,a.ma_tai_khoan as patient_id,
  n.ho_ten as patient_name,${demographicColumns},m.ma_code as template_id,h.trang_thai as status,h.loai_benh_an as record_type,
+ clinician.ho_ten as assigned_doctor_name,
+ to_jsonb(n)->>'duong_dan_anh_dai_dien' as patient_avatar_url,
  doctor.ma_tai_khoan as assigned_doctor_id,null::bigint as created_by,
  coalesce(submission.submitted_at,h.thoi_diem_kham_lan_dau) as created_at,null::timestamptz as updated_at,
  submission.submitted_at as intake_submitted_at,
@@ -159,6 +165,7 @@ const nativeRecords=`select h.ma_ho_so as medical_record_id,a.ma_tai_khoan as pa
  encounter.dan_do as instructions,null::timestamptz as completed_at,
  coalesce(nv.ma_chi_nhanh,intake.ma_chi_nhanh,prior.ma_chi_nhanh) as branch_id
  ${nativeRecordFrom}
+ left join nguoi clinician on clinician.ma_nguoi=doctor.ma_nguoi
  left join lateral (select f.thoi_diem_nop as submitted_at from phieutraloi f
   where f.ma_ho_so=h.ma_ho_so and f.loai_mau='PHAN_LOAI'
   order by f.ma_phieu limit 1) submission on true`;
@@ -200,6 +207,11 @@ async function readNativeRecords({actor,parts:[,key,action],query,res}:Context){
 async function nativeRecordAction(c:Context,key:string,action?:string){
  const {actor:a,method:m,body:b}=c;
  const rid=id(key);
+ if(m==='GET'&&action==='doctor'){
+  const record=await nativeRecord(a,rid);
+  c.res.set('Cache-Control','private, no-store');
+  return readAssignedDoctor(record.assigned_doctor_id);
+ }
  if(m==='GET'&&action==='template'){
   const record=await nativeRecord(a,rid);
   const template=record.ma_mau??record.ma_mau_ban_dau;
@@ -281,6 +293,20 @@ async function nativeRecordAction(c:Context,key:string,action?:string){
   }
   fail(9992);
  });
+}
+
+async function readAssignedDoctor(accountId:number|null){
+ check(accountId!=null,9992);
+ const profile=await one(`select p.ho_ten as name, cn.ten_chi_nhanh as branch, k.ten_khoa_phong as department,
+  pk.ten_phong_kham as room, cn.dia_chi as clinic_address, cn.so_dien_thoai as clinic_phone
+  from taikhoan a join nguoi p on p.ma_nguoi=a.ma_nguoi
+  left join nhanvien nv on nv.ma_nhan_vien=p.ma_nguoi
+  left join chinhanh cn on cn.ma_chi_nhanh=nv.ma_chi_nhanh
+  left join khoaphong k on k.ma_khoa_phong=nv.ma_khoa_phong
+  left join phongkham pk on pk.ma_phong_kham=nv.ma_phong_kham
+  where a.ma_tai_khoan=$1`,[accountId]);
+ check(profile,9992);
+ return profile;
 }
 
 async function nativeEncounterForm(r:any,person:number){
@@ -392,6 +418,10 @@ export async function clinical(c:Context):Promise<any>{
   const r=await one(base+' and h.ma_ho_so=$1'+(m==='GET'?'':' for update of h'),[recordId])
   check(r,9992)
   await assertRecordScope(a,r)
+  if(m==='GET'&&action==='doctor'){
+    c.res.set('Cache-Control','private, no-store');
+    return readAssignedDoctor(r.assigned_doctor_id);
+  }
   if(m==='GET'&&(!action||action==='summary')){
    c.res.set('Cache-Control','private, no-store');
    const {instructions,...summary}=r;

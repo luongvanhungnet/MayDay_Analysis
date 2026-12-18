@@ -123,21 +123,22 @@ async function scores(c:Context){
  }
  const fields='ma_nhat_ky_uas::text as id,ngay_cham_diem as score_date,diem_ngua_iss::text as iss7,diem_san_phu_hss::text as hss7,diem_uas_ngay::text as daily_score,'+
    (native?'ma_ho_so_man':'coalesce(medical_record_id,ma_ho_so_man)')+'::text medical_record_id'
- if(m==='POST'&&!k){
- check(a.role==='patient',1009)
+ if(m==='POST'&&!k)return tx(async()=>{
+ check(a.role==='patient'||(native&&a.role==='doctor'),1009)
  required(b,'medical_record_id','score_date','iss7','hss7')
- const r=native?await nativeRecord(a,id(b.medical_record_id)):await record(c,b.medical_record_id,true)
+ const r=native?await nativeRecord(a,id(b.medical_record_id),true):await record(c,b.medical_record_id,true)
+ if(a.role==='doctor')check(r.assigned_doctor_id===a.id,1009)
  check(r.trang_thai==='in_progress',9994)
  if(native){check(r.loai_benh_an==='MAN',1004);check(!b.note,1004)}
  for(const val of [b.iss7,b.hss7]){
  check(typeof val==='string',1003);check(/^[0-3]$/.test(val))
  }
- const values=[a.person,r.loai_benh_an==='MAN'?r.ma_ho_so:null,dateString(b.score_date),b.iss7,b.hss7];
+ const values=[native?r.ma_benh_nhan:a.person,r.loai_benh_an==='MAN'?r.ma_ho_so:null,dateString(b.score_date),b.iss7,b.hss7];
  const row=native?await one(`insert into nhatkyuashangngay(ma_benh_nhan,ma_ho_so_man,ngay_cham_diem,diem_ngua_iss,diem_san_phu_hss)
    values($1,$2,$3,$4,$5) on conflict do nothing returning ${fields}`,values):
    await one('insert into nhatkyuashangngay(ma_benh_nhan,ma_ho_so_man,ngay_cham_diem,diem_ngua_iss,diem_san_phu_hss,api_details,medical_record_id) values($1,$2,$3,$4,$5,$6,$7) on conflict do nothing returning '+fields,[...values,{medical_record_id:r.ma_ho_so,note:optional(b.note,500)},r.ma_ho_so])
- check(row,1010);return {...row,patient_id:String(a.id)}
- }
+ check(row,1010);return {...row,patient_id:String(native?r.owner:a.id)}
+ })
  check(m==='GET'&&['week','patient'].includes(k),9992)
  const owner=await one("select ma_nguoi from taikhoan a where ma_tai_khoan=$1 and to_jsonb(a)->>'deleted_at' is null",[id(v)])
  check(owner,9992);await (native?nativePatientAccess:assertPatientScope)(a,Number(v))
@@ -154,6 +155,10 @@ async function scores(c:Context){
    }else if(await isRecordIdInStaffScope(a,row.medical_record_id,owner.ma_nguoi))scoped.push(row)
   }
   items=scoped
+ }
+ if(q.medical_record_id!=null){
+  const requested=id(q.medical_record_id)
+  items=items.filter(row=>Number(row.medical_record_id)===requested)
  }
  if(k==='patient')return items
  const total=items.reduce((s,x)=>s+Number(x.daily_score),0)
@@ -200,10 +205,11 @@ async function attachments(c:Context){
  return multi?rows:rows[0]
  })}catch(e){await Promise.allSettled(written.map(removeImage));throw e}
  }
- if(native&&m==='GET'&&k==='record'){
-  const r=await nativeRecord(a,id(v));
+ if(m==='GET'&&k==='record'){
+  const r=native?await nativeRecord(a,id(v)):await record(c,v);
+  const uploader=!native&&a.role==='patient'?a.id:null;
   return sql(`select ${fileCols} from tepdinhkem where ma_ho_so=$1 and dinh_dang_tep in ('image/jpeg','image/png','image/webp')
-    order by ma_tep_dinh_kem desc`,[r.ma_ho_so]);
+    and ($2::bigint is null or ma_tai_khoan=$2) order by ma_tep_dinh_kem desc`,[r.ma_ho_so,uploader]);
  }
  if(m==='GET'&&k==='user'){
  const uid=id(v);mayRead(c,uid)

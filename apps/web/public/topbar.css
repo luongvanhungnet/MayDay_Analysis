@@ -1,0 +1,75 @@
+/* Single, sticky desktop toolbar; a horizontal second row keeps navigation reachable on touch. */
+#app-header {
+  display:grid; grid-template-columns:minmax(255px,1fr) minmax(0,auto) minmax(174px,1fr);
+  align-items:center; gap:0 14px; min-height:58px; padding:0 clamp(12px,2vw,28px);
+  border-color:#e0e8ea; box-shadow:0 2px 10px #152e3910;
+}
+#app-header[hidden]{display:none}
+#app-header .header-left{gap:12px}
+#app-header .brand-compact{flex:none;gap:7px}
+#app-header .brand-title{font-size:18px}
+#app-header .md-mark{width:30px;height:30px}
+#app-header .md-tools{flex:0 1 174px;max-width:174px;min-width:0;order:initial;grid-column:auto;gap:6px;background:#f0f4f6;border:0;border-radius:100px;padding:0 10px}
+#app-header .md-tools input{min-height:34px;font-size:.82rem}
+#app-header .md-tools kbd{font-size:.67rem;padding:0 4px}
+#app-header .md-results{right:auto;width:max(100%,220px);top:calc(100% + 9px);z-index:12}
+#app-header .nav-links{grid-column:2;grid-row:1;display:flex;flex-direction:row;align-self:stretch;align-items:stretch;gap:2px;margin:0;padding:0;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin}
+#app-header .nav-item{position:relative;flex:0 0 auto;justify-content:center;gap:7px;width:auto;margin:4px 0 0;padding:0 clamp(9px,1vw,16px);min-height:46px;border:0;border-radius:9px 9px 0 0;box-shadow:none;font-size:.8rem;white-space:nowrap}
+#app-header .nav-item:focus-visible{outline-offset:-3px}
+#app-header .nav-item[aria-current]{background:#fff;color:#076b68}
+#app-header .nav-item[aria-current]::after{content:"";position:absolute;bottom:0;inset-inline:6px;height:3px;border-radius:3px 3px 0 0;background:#138c82}
+#app-header .nav-item:hover{background:#ecf4f4}
+#app-header .nav-item .ui-icon{flex:none}
+#app-header .header-right{grid-column:3;grid-row:1;justify-content:flex-end;gap:6px}
+#app-header .md-action,#app-header #btn-header-profile{min-width:36px;min-height:36px;max-width:none;width:36px;height:36px;padding:0;border:0;border-radius:50%;background:#eef3f5;color:#233f4a}
+#app-header :is(.md-action,#btn-header-profile):is(:hover,[aria-expanded="true"]){background:#dbeeed;color:#076b68}
+#app-header .md-action .ui-icon{width:18px;height:18px}
+#app-header #btn-header-profile .md-avatar{width:36px;height:36px}
+.md-avatar-caret{position:absolute;right:-3px;bottom:-2px;width:14px;height:14px;background:#fff;color:#24434d;display:grid;place-items:center;border-radius:50%;border:1px solid #d5e1e7;font-size:11px;line-height:1}
+#btn-hard-sync[aria-busy="true"] .ui-icon,.md-mini-spinner{animation:mayday-orbit .85s linear infinite}
+#header-noti-badge{top:-3px;right:-2px}
+.md-popover{position:absolute;top:calc(100% + 6px);right:clamp(12px,2vw,28px);width:min(306px,calc(100vw - 24px));max-height:min(360px,65dvh);overflow:auto;overscroll-behavior:contain;z-index:10;padding:10px;border:1px solid #dce8ec;border-radius:15px;background:white;color:#213b47;box-shadow:0 14px 35px #1e3e4e29}
+.md-notification-popup{right:calc(clamp(12px,2vw,28px) + 42px);width:min(324px,calc(100vw - 24px))}
+.md-account-popup{width:min(255px,calc(100vw - 24px))}
+.md-popover-heading,.md-account-identity{display:flex;align-items:center;gap:10px;padding:5px 7px 8px}
+.md-popover-heading{justify-content:space-between}
+.md-popover-heading h2{margin:0;font-size:1.13rem;letter-spacing:-.02em}
+.md-popover-heading span,.md-account-identity small,.md-notification-label small,.md-popup-state{color:#506976;font-size:.77rem}
+.md-account-identity{margin-bottom:6px;border-bottom:1px solid #e4ecef}
+.md-account-identity strong,.md-account-identity small{display:block;overflow-wrap:anywhere}
+.md-popup-action,.md-popover-link{border:0;background:transparent;color:#086e69;cursor:pointer;font:inherit;font-size:.83rem;font-weight:650;text-align:left;padding:9px;border-radius:8px}
+.md-popup-action{display:block;width:100%;color:#233e48}
+.md-popup-logout{color:#a7323b}
+.md-popover-link:hover,.md-popup-action:hover,.md-notification-item summary:hover{background:#edf5f5}
+#btn-open-notification-inbox{text-align:center;width:100%;margin-top:4px;border-top:1px solid #e4ecef;border-radius:0 0 8px 8px}
+.md-popup-state{margin:0;padding:14px 7px}
+.md-notification-item summary{display:flex;align-items:center;gap:9px;border-radius:8px;padding:6px;list-style:none;cursor:pointer}
+.md-notification-item summary::-webkit-details-marker{display:none}
+.md-notification-item[open] summary{background:#edf5f5}
+.md-notification-glyph{width:32px;height:32px;flex:none;display:grid;place-items:center;border-radius:50%;background:#e7f3f2;color:#0b7376}
+.md-notification-glyph .ui-icon{width:16px;height:16px}
+.md-notification-label{flex:1;min-width:0;overflow-wrap:anywhere}
+.md-notification-label strong,.md-notification-label small{display:block}
+.md-notification-label strong{font-size:.81rem;font-weight:650}
+.md-unread-dot{width:8px;height:8px;flex:none;border-radius:50%;background:#14847b;margin-right:5px}
+.md-notification-detail{padding:6px 9px 6px 47px;font-size:.82rem;overflow-wrap:anywhere}
+.md-notification-detail p{margin:0 0 3px}
+.md-mini-spinner{display:inline-block;vertical-align:middle;width:13px;height:13px;margin-right:3px;border:2px solid #cee4e4;border-top-color:#14847b;border-radius:50%}
+@media(max-width:1100px){
+  #app-header{grid-template-columns:minmax(0,1fr) auto;padding-block:5px 0}
+  #app-header .header-right{grid-column:2}
+  #app-header .nav-links{grid-column:1/-1;grid-row:2;justify-content:safe center}
+  #app-header .nav-item{margin-top:3px;min-height:38px}
+}
+@media(max-width:600px){
+  #app-header{gap:0 5px;padding-inline:8px}
+  #app-header .brand-title,.md-tools kbd{display:none}
+  #app-header .header-left,#app-header .header-right{gap:5px}
+  #app-header .md-tools input{min-height:35px;font-size:16px}
+  #app-header .md-tools{flex:1 1 150px}
+  #app-header .nav-item{gap:6px;padding-inline:9px;min-height:40px}
+  #app-header .md-action,#app-header #btn-header-profile{min-width:36px;min-height:40px}
+  #app-header .md-results{width:min(260px,calc(100vw - 55px))}
+  .md-notification-popup{right:8px}
+}
+@media(prefers-reduced-motion:reduce){#btn-hard-sync[aria-busy="true"] .ui-icon,.md-mini-spinner{animation:none}}

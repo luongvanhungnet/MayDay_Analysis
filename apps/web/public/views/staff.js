@@ -158,7 +158,7 @@ export async function renderStaffQueueView(root) {
                     <td class="mono">${escapeHtml(r.template_id || '—')}</td>
                     <td><div>${escapeHtml(examDetails(r))}</div><div>${followUpBadge(r)}</div></td>
                     <td><span class="badge badge-${escapeHtml(r.status)}">${escapeHtml(statusLabel(r.status))}</span></td>
-                    <td>${r.assigned_doctor_id ? `Bác sĩ #${escapeHtml(r.assigned_doctor_id)}` : 'Chưa phân công'}</td>
+                    <td>${escapeHtml(r.assigned_doctor_name || (r.assigned_doctor_id ? `Bác sĩ #${r.assigned_doctor_id}` : 'Chưa phân công'))}</td>
                     <td><button type="button" class="btn btn-outline btn-sm" data-open-record-btn="${escapeHtml(r.medical_record_id)}">Mở hồ sơ</button></td>
                   </tr>
                 `
@@ -180,7 +180,7 @@ export async function renderStaffQueueView(root) {
                 </div>
                 <div><strong>${escapeHtml(r.patient_name)}</strong> · <span class="mono">${escapeHtml(r.template_id || '—')}</span></div>
                 <div class="muted">${escapeHtml(patientDemographics(r))}</div>
-                <div class="muted">${r.assigned_doctor_id ? `BS #${escapeHtml(r.assigned_doctor_id)}` : 'Chưa phân công'} · ${escapeHtml(examDetails(r))}</div>
+                <div class="muted">${escapeHtml(r.assigned_doctor_name || (r.assigned_doctor_id ? `Bác sĩ #${r.assigned_doctor_id}` : 'Chưa phân công'))} · ${escapeHtml(examDetails(r))}</div>
                 <div>${followUpBadge(r)}</div>
                 <div class="page-actions" style="margin-top:4px;">
                   <button type="button" class="btn btn-primary btn-sm btn-block" data-open-record-btn="${escapeHtml(r.medical_record_id)}">Mở hồ sơ ${escapeHtml(formatRecordCode(r.medical_record_id))}</button>
@@ -770,7 +770,7 @@ export async function renderPatientHistoryView(root, patientId) {
                       <strong><span class="mono">${escapeHtml(formatRecordCode(r.medical_record_id))}</span> · ${escapeHtml(r.template_id || 'Phiếu khám')}</strong>
                       <span class="badge badge-${escapeHtml(r.status)}">${escapeHtml(statusLabel(r.status))}</span>
                     </div>
-                    <div class="muted">${r.assigned_doctor_id ? `Bác sĩ phụ trách #${escapeHtml(r.assigned_doctor_id)}` : 'Chưa phân công'} · ${escapeHtml(examDetails(r))}</div>
+                    <div class="muted">${escapeHtml(r.assigned_doctor_name || (r.assigned_doctor_id ? `Bác sĩ #${r.assigned_doctor_id}` : 'Chưa phân công'))} · ${escapeHtml(examDetails(r))}</div>
                     <div>${followUpBadge(r)}</div>
                     <div class="page-actions" style="margin-top:4px;">
                       <button type="button" class="btn btn-primary btn-sm" data-open-hist-rec="${escapeHtml(r.medical_record_id)}">Mở tổng quan ${escapeHtml(formatRecordCode(r.medical_record_id))}</button>

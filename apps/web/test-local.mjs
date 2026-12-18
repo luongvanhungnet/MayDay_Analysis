@@ -86,7 +86,7 @@ async function getFreePort() {
 }
 
 async function waitForPort(port, proc) {
-  for (let i = 0; i < 120; i += 1) {
+  for (let i = 0; i < 600; i += 1) {
     if (proc && proc.exitCode !== null) throw new Error('Backend NestJS process exited early. Inspect api.log.');
     const ok = await new Promise((resolve) => {
       const sock = connect(port, '127.0.0.1', () => {
@@ -109,11 +109,7 @@ async function loginUi(page, baseUrl, phone, password) {
   await page.waitForSelector('#app-header:not([hidden])');
 }
 
-async function navTo(page, isMobile, labelText) {
-  if (isMobile) {
-    await page.click('#btn-mobile-menu');
-    await page.waitForSelector('#sidebar-nav.open');
-  }
+async function navTo(page, _isMobile, labelText) {
   await page.locator('#nav-links .nav-item', { hasText: labelText }).first().click();
   await page.waitForTimeout(120);
 }
@@ -400,6 +396,7 @@ async function main() {
 
         // BN edits Profile via UI (PUT /api/profile)
         await pBN.locator('#btn-header-profile').click();
+        await pBN.click('#btn-view-profile');
         await pBN.waitForSelector('#btn-profile-edit');
         await pBN.click('#btn-profile-edit');
         await pBN.waitForSelector('#pe-career');
@@ -978,17 +975,19 @@ async function main() {
         recordEvidence(evidenceMap, 'GET /api/lesion-episodes/record/:record_id', 'UI_E2E_REAL', `${vp.name} BS viewed episodes`);
 
         // BS Minh creates Prescription + Lab Order (with Bug 2b lost-response idempotency test on Desktop!)
-        if (isMobile) await pBS1.selectOption('#mob-rec-tab', 'orders');
-        else await pBS1.click('[data-rec-tab="orders"]');
+        if (isMobile) await pBS1.selectOption('#mob-rec-tab', 'prescriptions');
+        else await pBS1.click('[data-rec-tab="prescriptions"]');
         await pBS1.waitForSelector('#btn-open-rx-form');
         await pBS1.click('#btn-open-rx-form');
         await pBS1.fill('#rx-name-0', 'Sản phẩm mẫu 1');
         await pBS1.fill('#rx-dose-0', '1 đơn vị mẫu');
         await pBS1.click('#btn-rx-review');
         await pBS1.click('#btn-rx-submit');
-        await pBS1.waitForSelector('#btn-open-lab-form');
+        await pBS1.getByText('1. Sản phẩm mẫu 1', { exact: true }).waitFor();
         recordEvidence(evidenceMap, 'POST /api/prescriptions', 'UI_E2E_REAL', `${vp.name} created Rx`);
 
+        if (isMobile) await pBS1.selectOption('#mob-rec-tab', 'labs');
+        else await pBS1.click('[data-rec-tab="labs"]');
         await pBS1.click('#btn-open-lab-form');
         await pBS1.fill('#lab-name-0', 'Xét nghiệm mẫu XN-01');
         await pBS1.click('#btn-lab-review');
@@ -1115,6 +1114,7 @@ async function main() {
 
         // BN opens Notifications -> Mark Read -> Register Token -> Open Record -> sees guidance, Rx & results
         await pBN.click('#btn-header-notifications');
+        await pBN.click('#btn-open-notification-inbox');
         await pBN.waitForSelector('#btn-noti-open');
         recordEvidence(evidenceMap, 'GET /api/notifications', 'UI_E2E_REAL', `${vp.name} inbox loaded`);
         if (await pBN.locator('#btn-noti-read').count()) {
@@ -1125,8 +1125,12 @@ async function main() {
         await pBN.click('#btn-noti-open');
         await pBN.waitForSelector('#rec-status-badge');
         assert((await pBN.textContent('#rec-status-badge')).includes('Đã hoàn tất'), 'BN must see Đã hoàn tất');
-        assert((await pBN.textContent('#record-tab-content')).includes('12.4'), 'BN must see lab result 12.4 in Orders tab');
-        assert((await pBN.textContent('#record-tab-content')).includes('Sản phẩm mẫu 1'), 'BN must see readback prescription fixture');
+        if (isMobile) await pBN.selectOption('#mob-rec-tab', 'labs');
+        else await pBN.click('[data-rec-tab="labs"]');
+        await pBN.locator('#record-tab-content[data-active-tab="labs"]').getByText('12.4', { exact: false }).waitFor();
+        if (isMobile) await pBN.selectOption('#mob-rec-tab', 'prescriptions');
+        else await pBN.click('[data-rec-tab="prescriptions"]');
+        await pBN.locator('#record-tab-content[data-active-tab="prescriptions"]').getByText('1. Sản phẩm mẫu 1', { exact: true }).waitFor();
         if (isMobile) await pBN.selectOption('#mob-rec-tab', 'overview');
         else await pBN.click('[data-rec-tab="overview"]');
         await pBN.waitForSelector('#record-tab-content[data-active-tab="overview"]');

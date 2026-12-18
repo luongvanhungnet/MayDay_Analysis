@@ -62,14 +62,10 @@ function selectedValues(row) {
   return value ? [value] : [];
 }
 
-export function bindEncounterForm(form, questions, saved) {
-  const rows = new Map([...form.querySelectorAll('[data-encounter-q]')].map((row) => [row.dataset.encounterQ, row]));
+export function visibleEncounterQuestions(questions, values) {
   const metadata = new Map(questions.map((question) => [question.question_id, question]));
-
-  function refresh() {
-    const visible = new Map();
-    const values = new Map([...rows].map(([code, row]) => [code, selectedValues(row)]));
-    function isVisible(code) {
+  const visible = new Map();
+  function isVisible(code) {
       if (visible.has(code)) return visible.get(code);
       visible.set(code, false);
       const question = metadata.get(code);
@@ -81,9 +77,19 @@ export function bindEncounterForm(form, questions, saved) {
         && values.get(key)?.some((value) => !allowed?.length || allowed.includes(value)));
       visible.set(code, show);
       return show;
-    }
+  }
+  return questions.filter((question) => isVisible(question.question_id));
+}
+
+export function bindEncounterForm(form, questions, saved) {
+  const rows = new Map([...form.querySelectorAll('[data-encounter-q]')].map((row) => [row.dataset.encounterQ, row]));
+  const metadata = new Map(questions.map((question) => [question.question_id, question]));
+
+  function refresh() {
+    const values = new Map([...rows].map(([code, row]) => [code, selectedValues(row)]));
+    const visible = new Set(visibleEncounterQuestions(questions, values).map((question) => question.question_id));
     for (const [code, row] of rows) {
-      row.hidden = !isVisible(code);
+      row.hidden = !visible.has(code);
       row.querySelectorAll('[data-encounter-input]').forEach((input) => { input.disabled = row.hidden; });
     }
     for (const section of form.querySelectorAll('[data-encounter-section]')) {

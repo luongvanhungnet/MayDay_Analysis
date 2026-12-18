@@ -1,9 +1,9 @@
 import { publicContact } from './site-contact.js';
-import { escapeHtml, apiRequest } from './api.js';
+import { escapeHtml } from './api.js';
 import { icon } from './ui-kit.js';
 
 const el = id => document.getElementById(id);
-let current = null, navItems = [], gotoPath, owner = '', photo = '', generation = 0, locationKey = '', branch = null;
+let current = null, navItems = [], gotoPath, owner = '', photo = '', generation = 0;
 let compact = false, reduceMotion = false;
 function initials(name) { return String(name || '').trim().split(/\s+/u).filter(Boolean).slice(-2).map(w=>[...w][0]).join('').toLocaleUpperCase('vi') || '•'; }
 export function avatar(user) {
@@ -14,14 +14,13 @@ export function avatar(user) {
 function dropPhoto() { if (photo) URL.revokeObjectURL(photo); photo=''; generation++; }
 function clearSearch(){ el('md-results').hidden=true; el('md-results').replaceChildren(); el('md-query').value=''; }
 function displayContact() {
-  const data = branch || {};
-  el('md-org').textContent = publicContact.organization || data.name || 'Liên hệ cơ sở';
+  el('md-org').textContent = publicContact.organization;
   const box=el('md-contact-line'); box.replaceChildren();
-  const phone=String(publicContact.phone || data.phone || '').trim(), email=String(publicContact.email || '').trim();
+  const phone=publicContact.phone, email=publicContact.email;
   if (phone) { const a=document.createElement('a'); a.textContent=phone; if (/^\+?[\d(). -]{3,25}$/.test(phone)) a.href='tel:'+phone.replace(/[^+\d]/g,''); box.append(a); }
   if (email) { if(phone) box.append(' · '); const a=document.createElement('a');a.textContent=email; if(/^[^\s@?&#]+@[^\s@?&#]+\.[^\s@?&#]+$/.test(email)) a.href='mailto:'+email; box.append(a); }
   if (!phone && !email) box.textContent='Chưa công bố kênh liên hệ.';
-  el('md-address').textContent='Địa chỉ: '+(publicContact.address || data.address || 'chưa công bố.');
+  el('md-address').textContent='Địa chỉ: '+publicContact.address;
 }
 export function setupShell(navigate) {
   gotoPath=navigate;
@@ -67,15 +66,11 @@ export function syncShell(user,items=[]) {
   const key=user?user.role+':'+user.id:'';
   if(owner!==key){ dropPhoto();compact=false;reduceMotion=false; document.body.classList.remove('md-compact','md-no-motion');if(el('md-dialog').open)el('md-dialog').close(); }
   owner=key;current=user;navItems=items;clearSearch();
-  const branchId=user?.branchId;
-  const location=branchId?key+':'+branchId:'';
-  if(location !== locationKey){
-    locationKey=location; branch=null; displayContact();
-    if(location)apiRequest('/api/branches/'+encodeURIComponent(branchId)).then(r=>{if(locationKey===location&&r.ok){branch=r.data;displayContact();}}).catch(()=>{});
-  }
-  if(!user){el('btn-header-profile').replaceChildren();return;}
-  const btn=el('btn-header-profile'); btn.innerHTML=avatar(user)+'<span class="md-name">'+escapeHtml(user.name)+'</span>';
-  btn.setAttribute('aria-label','Hồ sơ cá nhân: '+user.name);
+  const btn=el('btn-header-profile'), identity=el('md-account-identity');
+  if(!user){btn.replaceChildren();identity.replaceChildren();return;}
+  btn.innerHTML=avatar(user)+'<span class="md-avatar-caret" aria-hidden="true">⌄</span>';
+  btn.setAttribute('aria-label','Tài khoản: '+user.name);
+  identity.innerHTML=avatar(user)+'<div><strong id="md-account-name">'+escapeHtml(user.name)+'</strong><small>'+escapeHtml(user.roleLabel)+'</small></div>';
 }
 export function attachProfilePhoto(container,user,onChanged) {
   if(!container)return;

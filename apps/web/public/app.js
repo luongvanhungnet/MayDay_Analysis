@@ -1,5 +1,6 @@
 import { setupShell, syncShell } from './shell-kit.js';
 import { icon } from './ui-kit.js';
+import { createHeaderPopovers } from './header-popovers.js';
 import {
   apiRequest,
   hasActiveTokens,
@@ -7,6 +8,7 @@ import {
   registerSessionExpiredHandler,
   escapeHtml,
   showToast,
+  confirmUnsavedLeave,
 } from './api.js';
 import {
   appState,
@@ -46,26 +48,17 @@ import {
   renderPatientHistoryView,
 } from './views/staff.js';
 import { renderClinicalRecordView } from './views/record.js';
+import { renderAssignedDoctor } from './views/record-actions.js';
 import { renderTemplateStudio } from './views/template-studio.js';
 
 const viewRoot = document.getElementById('view-root');
 const appHeader = document.getElementById('app-header');
-const sidebarNav = document.getElementById('sidebar-nav');
-const mainContent = document.getElementById('main-content');
-const mobileBackdrop = document.getElementById('mobile-nav-backdrop');
 const navLinksEl = document.getElementById('nav-links');
 const headerNotiBtn = document.getElementById('btn-header-notifications');
-const footer = document.getElementById('md-footer');
-const skipLink = document.querySelector('.skip-link');
 const headerNotiBadge = document.getElementById('header-noti-badge');
 const headerProfileBtn = document.getElementById('btn-header-profile');
-const mobileMenuBtn = document.getElementById('btn-mobile-menu');
-const closeMobileBtn = document.getElementById('btn-close-mobile-menu');
 const envModePill = document.getElementById('env-mode-pill');
 
-const MOBILE_MQ = window.matchMedia('(max-width: 820px)');
-let mobileDrawerOpen = false;
-let desktopSidebarOpen = true;
 const HEADER_TOOLS = [
   { path: '/notifications', label: 'Thông báo' },
   { path: '/profile', label: 'Hồ sơ cá nhân' },
@@ -111,87 +104,6 @@ function getRoleNavItems(role) {
   return [];
 }
 
-function syncSidebar() {
-  const signedIn = Boolean(appState.user);
-  const mobile = MOBILE_MQ.matches;
-  const drawer = signedIn && mobile && mobileDrawerOpen;
-  const expanded = signedIn && (mobile ? drawer : desktopSidebarOpen);
-
-  // Keep the closed mobile drawer mounted for its slide animation, but remove it
-  // from keyboard interaction and the accessibility tree.
-  sidebarNav.hidden = !signedIn || (!mobile && !expanded);
-  sidebarNav.classList.toggle('open', drawer);
-  sidebarNav.inert = !expanded;
-  mobileBackdrop.hidden = !drawer;
-  if (expanded) sidebarNav.removeAttribute('aria-hidden');
-  else sidebarNav.setAttribute('aria-hidden', 'true');
-  if (drawer) {
-    sidebarNav.setAttribute('role', 'dialog');
-    sidebarNav.setAttribute('aria-modal', 'true');
-    sidebarNav.setAttribute('aria-labelledby', 'sidebar-drawer-title');
-  } else {
-    for (const name of ['role', 'aria-modal', 'aria-labelledby']) sidebarNav.removeAttribute(name);
-  }
-
-  for (const background of [appHeader, mainContent, footer, skipLink]) background.inert = drawer;
-  mobileMenuBtn.setAttribute('aria-expanded', String(expanded));
-  const label = expanded ? 'Thu gọn menu điều hướng' : 'Mở menu điều hướng';
-  mobileMenuBtn.setAttribute('aria-label', label);
-  mobileMenuBtn.title = label;
-}
-
-function toggleSidebar() {
-  if (!appState.user) return;
-  if (MOBILE_MQ.matches) {
-    if (mobileDrawerOpen) return closeMobileNav(true);
-    mobileDrawerOpen = true;
-    syncSidebar();
-    closeMobileBtn.focus();
-  } else {
-    desktopSidebarOpen = !desktopSidebarOpen;
-    syncSidebar();
-  }
-}
-
-function closeMobileNav(restoreFocus = false) {
-  const wasOpen = mobileDrawerOpen;
-  mobileDrawerOpen = false;
-  syncSidebar();
-  if (restoreFocus && wasOpen && MOBILE_MQ.matches) mobileMenuBtn.focus();
-}
-
-document.addEventListener('keydown', (e) => {
-  if (!mobileDrawerOpen || !MOBILE_MQ.matches) return;
-  if (e.key === 'Escape') {
-    e.preventDefault();
-    closeMobileNav(true);
-    return;
-  }
-  if (e.key === 'Tab') {
-    const focusables = sidebarNav.querySelectorAll(
-      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
-    );
-    if (!focusables.length) return;
-    const first = focusables[0];
-    const last = focusables[focusables.length - 1];
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
-  }
-});
-
-MOBILE_MQ.addEventListener('change', () => {
-  const active = document.activeElement;
-  const focusMayBeHidden = sidebarNav.contains(active) && (active === closeMobileBtn || MOBILE_MQ.matches || !desktopSidebarOpen);
-  mobileDrawerOpen = false;
-  syncSidebar();
-  if (focusMayBeHidden && appState.user) mobileMenuBtn.focus();
-});
-
 const navGlyph = {
   '/patient/records':'record', '/patient/tracking/uas7':'chart', '/patient/tracking/lesions':'layers',
   '/library':'photos', '/staff/queue':'queue',
@@ -209,7 +121,8 @@ function sectionLabel(path) {
     '/admin/users':'Tài khoản', '/admin/roles':'Phân quyền', '/admin/templates':'Biểu mẫu',
     '/staff/templates':'Biểu mẫu', '/staff/patients':'Tra cứu' })[path] || 'Chi tiết';
 }
-function syncHeaderAndSidebar(currentPath) {
+function syncHeader(currentPath) {
+  popovers.close(true);
   const user = appState.user;
   const context = document.getElementById('view-context');
   const items = user ? getRoleNavItems(user.role) : [];
@@ -218,10 +131,7 @@ function syncHeaderAndSidebar(currentPath) {
   document.getElementById('app-shell').classList.toggle('is-public', !user);
   if (!user) {
     appHeader.hidden = true;
-    mobileDrawerOpen = false;
-    desktopSidebarOpen = true;
     navLinksEl.replaceChildren();
-    syncSidebar();
     return;
   }
 
@@ -234,10 +144,7 @@ function syncHeaderAndSidebar(currentPath) {
     if (currentPath === route) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
-  const unread = appState.unreadCount;
-  headerNotiBadge.textContent = String(unread);
-  headerNotiBadge.hidden = unread <= 0;
-  headerNotiBtn.setAttribute('aria-label', unread > 0 ? `Hộp thư thông báo · ${unread} chưa đọc` : 'Hộp thư thông báo');
+  updateNotificationBadge();
 
   navLinksEl.innerHTML = items
     .map((it) => {
@@ -252,12 +159,9 @@ function syncHeaderAndSidebar(currentPath) {
 
   navLinksEl.querySelectorAll('[data-nav-path]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      closeMobileNav(true);
       await navigate(btn.dataset.navPath);
     });
   });
-
-  syncSidebar();
 }
 
 async function hydrateSessionProfile() {
@@ -334,7 +238,7 @@ async function renderPage(pathname, { forceReadback = false } = {}) {
     if (path !== '/') {
       appState.postLoginRedirect = path;
     }
-    syncHeaderAndSidebar('/login');
+    syncHeader('/login');
     window.history.replaceState(window.history.state, '', '/login');
     await renderLoginView(viewRoot, hydrateSessionProfile);
     return;
@@ -345,7 +249,7 @@ async function renderPage(pathname, { forceReadback = false } = {}) {
     window.history.replaceState(window.history.state, '', path);
   }
 
-  syncHeaderAndSidebar(path);
+  syncHeader(path);
 
   // Public routes
   if (path === '/login') return renderLoginView(viewRoot, hydrateSessionProfile);
@@ -354,16 +258,18 @@ async function renderPage(pathname, { forceReadback = false } = {}) {
 
   // Shared authenticated routes
   if (path === '/profile') {
-    return renderProfileView(viewRoot, () => syncHeaderAndSidebar('/profile'));
+    return renderProfileView(viewRoot, () => syncHeader('/profile'));
   }
   if (path === '/notifications') {
-    return renderNotificationsView(viewRoot, () => syncHeaderAndSidebar('/notifications'));
+    return renderNotificationsView(viewRoot, () => syncHeader('/notifications'));
   }
   if (path === '/library') {
     return renderImageLibraryView(viewRoot);
   }
 
   // Record detail: /records/:id
+  const doctorMatch = path.match(/^\/records\/(\d+)\/doctor$/);
+  if (doctorMatch) return renderAssignedDoctor(viewRoot, doctorMatch[1]);
   const recMatch = path.match(/^\/records\/([^/]+)$/);
   if (recMatch) {
     return renderClinicalRecordView(viewRoot, decodeURIComponent(recMatch[1]));
@@ -434,21 +340,35 @@ async function renderPage(pathname, { forceReadback = false } = {}) {
 }
 
 // ---- Global Shell Controls ----
+function updateNotificationBadge() {
+  const unread = appState.unreadCount;
+  headerNotiBadge.textContent = unread > 19 ? '19+' : String(unread);
+  headerNotiBadge.hidden = unread <= 0;
+  headerNotiBtn.setAttribute('aria-label', unread > 0 ? `Hộp thư thông báo · ${unread} chưa đọc gần đây` : 'Hộp thư thông báo');
+}
+
+const popovers = createHeaderPopovers({
+  getUser: () => appState.user,
+  openProfile,
+  openInbox: () => navigate('/notifications'),
+  updateUnread: (unread) => { appState.unreadCount = unread; updateNotificationBadge(); },
+});
 setupShell(path => path === '/profile' ? openProfile() : navigate(path));
-mobileMenuBtn.addEventListener('click', toggleSidebar);
-closeMobileBtn.addEventListener('click', () => closeMobileNav(true));
-mobileBackdrop.addEventListener('click', () => closeMobileNav(true));
 
-document.getElementById('btn-header-notifications').addEventListener('click', () => navigate('/notifications'));
-headerProfileBtn.addEventListener('click', openProfile);
-
-document.getElementById('btn-logout').addEventListener('click', async () => {
-  closeMobileNav(false);
-  await apiRequest('/api/auth/logout', { method: 'POST', body: {} });
-  clearAuthTokens();
-  clearSessionMemory();
-  showToast('Đã đăng xuất và dọn toàn bộ dữ liệu phiên trong bộ nhớ', 'success');
-  await navigate('/login', { replace: true, skipDirtyCheck: true });
+const logout = document.getElementById('btn-logout');
+logout.addEventListener('click', async () => {
+  popovers.close(true);
+  if (hasUnsavedViewInput() && !(await confirmUnsavedLeave(headerProfileBtn))) return;
+  logout.disabled = true;
+  try {
+    await apiRequest('/api/auth/logout', { method: 'POST', body: {} });
+    clearAuthTokens();
+    clearSessionMemory();
+    showToast('Đã đăng xuất và dọn toàn bộ dữ liệu phiên trong bộ nhớ', 'success');
+    await navigate('/login', { replace: true, skipDirtyCheck: true });
+  } finally {
+    logout.disabled = false;
+  }
 });
 
 registerSessionExpiredHandler(async () => {

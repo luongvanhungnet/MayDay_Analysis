@@ -573,15 +573,36 @@ async function main() {
     await dPage.waitForSelector('[data-open-pat-history]');
     await checkPrivacyHygiene(dPage, 'desktop/patient-search');
 
-    // Logout clears tokens & redirects to /login
+    // Header popovers preserve the current route, and close by focus/Escape/outside click.
+    const navGeometry = await dPage.locator('#app-header .nav-item').evaluateAll((items) => items.map((it) => it.getBoundingClientRect().top));
+    assert(navGeometry.length > 1 && navGeometry.every((top) => top === navGeometry[0]), 'Desktop navigation must be horizontal');
+    const beforeBell = dPage.url();
+    await dPage.click('#btn-header-notifications');
+    await dPage.waitForSelector('#md-notification-preview summary');
+    assert(dPage.url() === beforeBell, 'Bell must not navigate');
+    await dPage.click('#md-notification-preview summary');
+    await dPage.getByText('Vui lòng xem hồ sơ khám.').waitFor({ state: 'visible' });
+    await dPage.keyboard.press('Escape');
+    assert(await dPage.locator('#md-notification-popup').isHidden(), 'Escape must close notification popup');
+    assert((await dPage.evaluate(() => document.activeElement?.id)) === 'btn-header-notifications', 'Escape must restore bell focus');
+    await dPage.click('#btn-header-profile');
+    await dPage.waitForSelector('#md-account-popup:not([hidden])');
+    assert(dPage.url() === beforeBell, 'Account button must not navigate');
+    await dPage.locator('#workspace-label').click();
+    assert(await dPage.locator('#md-account-popup').isHidden(), 'Outside click must close account popup');
+    await dPage.click('#btn-header-profile');
+    await dPage.click('#btn-view-profile');
+    await dPage.waitForURL('**/profile');
+    // Logout clears tokens & redirects to /login.
+    await dPage.click('#btn-header-profile');
     await dPage.click('#btn-logout');
     await dPage.waitForSelector('#login-form');
     await checkPrivacyHygiene(dPage, 'desktop/after-logout');
     assert(dErrors.length === 0, `Desktop pageerrors: ${dErrors.join('; ')}`);
     await dCtx.close();
-    console.log('  [PASS] 4. Desktop 1440×900 UI smoke, image viewer focus trap, patient search & privacy hygiene');
+    console.log('  [PASS] 4. Desktop 1440×900 UI smoke, image viewer focus trap, patient search & privacy hygiene & popovers');
 
-    // 3. Mobile 390x844 drawer inert/focus trap + cards + short-viewport 390x460 keyboard check
+    // 3. Mobile 390x844 header navigation + cards + short-viewport 390x460 keyboard check
     const mCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const mPage = await mCtx.newPage();
     const mErrors = [];
@@ -596,18 +617,16 @@ async function main() {
     await checkNoOverflow(mPage, 'mobile/patient-records');
     await checkAccessibleNames(mPage, 'mobile/patient-records');
 
-    // Closed mobile drawer must be inert & aria-hidden
-    const closedDrawer = await mPage.evaluate(() => ({
-      inert: document.getElementById('sidebar-nav').inert === true,
-      ariaHidden: document.getElementById('sidebar-nav').getAttribute('aria-hidden'),
-    }));
-    assert(closedDrawer.inert && closedDrawer.ariaHidden === 'true', `Closed mobile drawer must be inert: ${JSON.stringify(closedDrawer)}`);
-
-    // Open mobile drawer -> verify dialog role & Escape focus return
-    await mPage.click('#btn-mobile-menu');
-    await mPage.waitForSelector('#sidebar-nav.open');
+    assert(await mPage.locator('#app-header #nav-links .nav-item').count() === 4, 'Patient navigation must be in the header');
+    assert(await mPage.locator('#sidebar-nav').count() === 0, 'Left sidebar must not be present');
+    await mPage.click('#btn-header-notifications');
+    await mPage.waitForSelector('#md-notification-preview summary');
+    await checkNoOverflow(mPage, 'mobile/notification-popup');
+    await mPage.click('#btn-header-profile');
+    assert(await mPage.locator('#md-notification-popup').isHidden(), 'Only one popup may be open');
     await mPage.keyboard.press('Escape');
-    assert((await mPage.evaluate(() => document.activeElement?.id)) === 'btn-mobile-menu', 'Escape must return focus to Menu button');
+    assert(await mPage.locator('#md-account-popup').isHidden(), 'Escape must close account popup');
+    assert((await mPage.evaluate(() => document.activeElement?.id)) === 'btn-header-profile', 'Escape must restore account focus');
 
     // Short viewport 390x460 (virtual keyboard simulation): header unsticks, zero overflow
     await mPage.setViewportSize({ width: 390, height: 460 });
@@ -624,7 +643,7 @@ async function main() {
     await mPage.waitForSelector('#view-root h1');
     assert(mErrors.length === 0, `Mobile pageerrors: ${mErrors.join('; ')}`);
     await mCtx.close();
-    console.log('  [PASS] 5. Mobile 390×844 drawer inert/focus-trap & short-viewport 390×460 keyboard layout');
+    console.log('  [PASS] 5. Mobile 390×844 header popovers & short-viewport 390×460 keyboard layout');
 
     // 6. Bug 4 Security check: Proxy origin pinning, header stripping, fixture admin key & opt-in fixture disable
     const badProxyRes = await fetch(`${baseUrl}/api//evil.example/steal`);

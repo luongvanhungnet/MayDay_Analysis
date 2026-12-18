@@ -1046,8 +1046,10 @@ export async function renderNotificationsView(root, onUnreadChange) {
         return;
       }
       cache.scrollY = window.scrollY;
-      if (selected.type === 'prescription' || selected.type === 'lab_request') {
-        appState.viewCache.recordTabs[String(targetRecordId)] = 'orders';
+      if (['prescription', 'DON_THUOC'].includes(selected.type)) {
+        appState.viewCache.recordTabs[String(targetRecordId)] = 'prescriptions';
+      } else if (['lab_request', 'KET_QUA_CAN_LAM_SANG'].includes(selected.type)) {
+        appState.viewCache.recordTabs[String(targetRecordId)] = 'labs';
       }
       await navigate(`/records/${encodeURIComponent(targetRecordId)}`, {
         origin: {

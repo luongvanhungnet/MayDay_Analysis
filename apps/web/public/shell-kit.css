@@ -1,0 +1,52 @@
+/* MayDay shell: restrained teal print, white workspace, roomy touch targets. */
+.md-mark{flex:none;display:block}
+#app-header{gap:clamp(12px,2vw,32px);background:#fff}
+#app-header .header-right{gap:6px}
+.md-tools{position:relative;display:flex;align-items:center;gap:10px;flex:1 1 250px;max-width:450px;min-width:140px;background:#f4f8f8;color:#436368;border:1px solid #cddcdd;border-radius:13px;padding:0 12px}
+.md-tools:focus-within{outline:2px solid #188b86;outline-offset:1px}
+.md-tools .ui-icon{width:18px;height:18px;flex:none}
+.md-tools input{width:100%;min-width:0;min-height:40px;padding:0;background:transparent;border:0;outline:0;font:inherit;font-size:.88rem;color:#183a41}
+.md-tools input:focus-visible{outline:0}
+.md-tools kbd{padding:0 .4rem;border:1px solid #cbdad9;background:#fff;border-radius:5px;font-size:12px}
+.md-results{position:absolute;left:-1px;right:-1px;top:calc(100% + 6px);padding:8px;border:1px solid #d1dfdd;border-radius:14px;box-shadow:0 12px 34px #113b4623;background:white;max-height:min(55vh,360px);overflow:auto;z-index:2}
+.md-results strong{display:block;padding:5px 9px;color:#516c70;font-size:.75rem}
+.md-results button{width:100%;display:block;text-align:left;border:0;border-radius:8px;padding:9px;background:white;color:#163b41;font:inherit;cursor:pointer}
+.md-results button:hover,.md-results button:focus-visible{background:#e8f5f1}
+.md-results p{padding:0 9px;color:#415d64;font-size:.85rem}
+#app-header .md-action,.md-dialog .md-action,.md-profile{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 10px;min-width:42px;min-height:42px;border:1px solid #d9e3e4;background:white;color:#284b53;border-radius:12px;position:relative;font:inherit;font-size:.86rem;font-weight:650;cursor:pointer}
+#app-header .md-action:hover,.md-profile:hover,.md-dialog .md-action:hover{border-color:#6da6a4;background:#edf8f5}
+#app-header .md-profile{padding:3px 8px 3px 4px;border-radius:28px;max-width:180px}
+#app-header .md-action .ui-icon{width:20px;height:20px}
+.md-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.md-avatar{flex:none;display:inline-grid;place-items:center;border-radius:50%;width:34px;height:34px;overflow:hidden;color:#075641;background:#d5eee1;font-size:.82rem;font-weight:800;letter-spacing:.015em}
+.md-avatar img{width:100%;height:100%;object-fit:cover}
+#header-noti-badge{position:absolute;top:-4px;right:-3px;font-size:.65rem;min-width:16px;padding:1px 4px;border:1px solid white}
+.md-footer{display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;padding:22px clamp(18px,4vw,70px);border-top:1px solid #d6e2df;background:#f8fbfa;color:#304f56;font-size:.83rem}
+.md-footer-brand{display:flex;align-items:center;gap:11px}.md-footer-brand strong{font-size:1.04rem;letter-spacing:-.03em}.md-footer small,.md-contact>*{display:block}
+.md-contact{line-height:1.65}.md-contact b{color:#173d40}.md-contact a{color:#075c62;text-underline-offset:3px}
+.md-help-btn,.md-pick,.md-drop{font:inherit;color:#07595b;cursor:pointer;background:white;border:1px solid #a6c8c3;border-radius:9px;padding:.55em 1em;font-weight:650}
+.md-help-btn span{margin-left:.6em}
+.md-dialog{width:min(420px,calc(100vw - 32px));color:#173940;border:1px solid #c5d9d5;border-radius:20px;background:white;box-shadow:0 18px 65px #072e3b30;padding:24px}
+.md-dialog::backdrop{background:#102d3899}.md-dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.md-dialog-head h2{margin:0;letter-spacing:-.03em;font-size:1.35rem}.md-dialog .md-action{font-size:24px}
+#md-dialog-body>label,.md-dialog details{display:block;padding:12px 0;border-top:1px solid #d9e6e3}
+#md-dialog-body label input{accent-color:#096866;margin-right:6px}.md-dialog p,.md-dialog summary{line-height:1.5}.md-dialog summary{font-weight:650;cursor:pointer}
+.md-profile-photo{display:flex;gap:12px;align-items:center;margin:10px 0;padding:12px 15px;border:1px solid #d4e4df;border-radius:13px;background:#f6fbf9}
+.md-profile-photo .md-avatar{width:55px;height:55px;font-size:1.15rem}.md-profile-photo small,.md-photo-note{display:block;font-size:.78rem;color:#4b6365}
+.md-pick,.md-drop{display:inline-block;position:relative;margin:6px 5px 0 0;font-size:.76rem}.md-pick input{position:absolute;width:100%;height:100%;inset:0;opacity:0;cursor:pointer}.md-pick:focus-within{outline:2px solid #168b85;outline-offset:2px}
+body.md-compact .view-root td,body.md-compact .view-root th{padding-block:5px}body.md-compact .view-root .list-item{padding-block:5px}
+body.md-no-motion *,body.md-no-motion *::before,body.md-no-motion *::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+@media(max-width:1200px){#app-header .header-descriptor,.md-name{display:none}#app-header .md-profile{padding:3px}}
+@media(max-width:820px){#app-header{flex-wrap:wrap;gap:8px;padding:8px 12px}#app-header .md-tools{order:3;max-width:none;flex:1 0 100%}.md-sync-label,#app-header .env-pill{display:none}#app-header .header-right{gap:3px}#app-header .md-action,#app-header .md-profile{min-width:40px;min-height:40px;padding:4px}.md-tools input{min-height:38px;font-size:16px}.md-footer{gap:18px;padding:18px}.md-contact{flex-basis:100%;order:3}}
+@media(max-width:380px){#app-header .brand-compact{gap:4px}#app-header .brand-title{font-size:15px}#app-header .header-left{gap:0}#app-header .md-mark{width:24px;height:24px}#app-header{padding-inline:6px;gap:4px}}
+@media print{.md-footer,.md-dialog,.md-pick,.md-drop,#app-header{display:none!important}}
+#app-header #btn-header-profile{display:inline-flex;padding:3px 8px 3px 4px}
+@media(max-width:1200px){#app-header #btn-header-profile{padding:3px}}
+@media(max-width:820px){#app-header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}#app-header .md-tools{order:3;grid-column:1/-1}#app-header .header-right{justify-content:flex-end;gap:2px}}
+/* Sidebar navigation is available on every viewport without duplicating header actions. */
+#app-header .md-menu-toggle{display:inline-grid;place-items:center;min-width:42px;min-height:42px;flex:none;border:1px solid #d9e3e4;border-radius:12px;background:#fff;color:#284b53}
+#app-header .md-menu-toggle:hover,#app-header .md-menu-toggle[aria-expanded="true"],#app-header [aria-current="page"]{border-color:#82b3af;background:#edf8f5}
+#app-header .md-menu-toggle .ui-icon{width:20px;height:20px}
+@media(max-width:820px){#app-header .md-menu-toggle{min-width:40px;min-height:40px;border-color:transparent}}
+/* Make the close control focusable immediately; animate only the drawer position on entry. */
+@media(max-width:820px){.sidebar-nav.open{transition:transform .2s ease}}
+@media(prefers-reduced-motion:reduce){.sidebar-nav,.sidebar-nav.open{transition:none}}

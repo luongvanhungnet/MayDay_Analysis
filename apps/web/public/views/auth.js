@@ -1,3 +1,6 @@
+import {mountQuickInputs} from '../quick-inputs.js';
+import { attachProfilePhoto } from '../shell-kit.js';
+import { authPanel } from '../ui-kit.js';
 import {
   apiRequest,
   setAuthTokens,
@@ -72,13 +75,13 @@ export async function renderLoginView(root, onAuthSuccess) {
 
   root.innerHTML = `
     <div class="auth-wrapper">
+        ${authPanel}
       <div class="auth-card">
         <div class="card-header">
           <div>
             <h1 class="page-title">Đăng nhập DrMayDay</h1>
-            <p class="page-subtitle">Kết nối trực tiếp API hệ thống qua same-origin proxy (token giữ trong bộ nhớ phiên).</p>
+            <p class="page-subtitle">Nhập số điện thoại đã đăng ký để mở không gian của bạn.</p>
           </div>
-          <span class="badge badge-primary">Web</span>
         </div>
 
         ${banner ? `<div class="inline-notice ${escapeHtml(bannerCls)}" role="status" style="margin-bottom:12px;">${escapeHtml(banner)}</div>` : ''}
@@ -88,7 +91,7 @@ export async function renderLoginView(root, onAuthSuccess) {
           <div class="field">
             <label for="login-phone">Số điện thoại <span class="req-mark" aria-hidden="true">*</span></label>
             <input id="login-phone" name="phone" type="tel" inputmode="tel" autocomplete="username" placeholder="10 chữ số, bắt đầu bằng 0" required />
-            <span class="field-help">Ví dụ tài khoản thử nghiệm: 09xxxxxxxx</span>
+            <span class="field-help">Dùng số điện thoại gắn với tài khoản của bạn.</span>
           </div>
 
           <div class="field">
@@ -110,7 +113,7 @@ export async function renderLoginView(root, onAuthSuccess) {
         </div>
 
         <p class="muted" style="margin:14px 0 0; font-size:12px;">
-          Mỗi tab trình duyệt giữ một phiên độc lập trong bộ nhớ RAM (không lưu mật khẩu hay token vào localStorage/sessionStorage/URL).
+          Phiên đăng nhập chỉ có hiệu lực trong tab này.
         </p>
       </div>
     </div>
@@ -200,11 +203,12 @@ export async function renderSignupView(root) {
 
   root.innerHTML = `
     <div class="auth-wrapper">
+        ${authPanel}
       <div class="auth-card">
         <div class="card-header">
           <div>
             <h1 class="page-title">Đăng ký tài khoản Bệnh nhân</h1>
-            <p class="page-subtitle">Tạo tài khoản mới qua <code>POST /api/auth/signup</code></p>
+            <p class="page-subtitle">Dùng số điện thoại của bạn để tạo tài khoản và quản lý hồ sơ khám.</p>
           </div>
         </div>
         <div id="signup-error" class="inline-notice notice-danger" role="alert" style="margin-bottom:12px;" hidden></div>
@@ -244,6 +248,7 @@ export async function renderSignupView(root) {
 
   focusHeadingOrMain();
   const form = root.querySelector('#signup-form');
+  mountQuickInputs(form,'#su-gender');
   form.addEventListener('input', () => {
     dirty = true;
   });
@@ -326,9 +331,9 @@ export async function renderSignupView(root) {
 export async function renderForgotPasswordView(root) {
   if (!appState.otpAvailable) {
     clearDirtyGuard();
-    root.innerHTML = `<div class="card"><h1 class="page-title">Quên mật khẩu</h1>
+    root.innerHTML = `<div class="auth-wrapper">${authPanel}<div class="auth-card form-stack"><h1 class="page-title">Quên mật khẩu</h1>
       <div class="inline-notice notice-warn" role="alert">Hệ thống chưa có dịch vụ gửi mã OTP. Vui lòng liên hệ cơ sở y tế để được hỗ trợ khôi phục tài khoản.</div>
-      <button type="button" class="btn btn-outline" id="btn-otp-unavailable-back">Về đăng nhập</button></div>`;
+      <button type="button" class="btn btn-outline" id="btn-otp-unavailable-back">Về đăng nhập</button></div></div>`;
     root.querySelector('#btn-otp-unavailable-back').addEventListener('click', () => navigate('/login'));
     focusHeadingOrMain();
     return;
@@ -340,15 +345,16 @@ export async function renderForgotPasswordView(root) {
     if (forgotFlowState.step === 1) {
       root.innerHTML = `
         <div class="auth-wrapper">
+        ${authPanel}
           <div class="auth-card">
             <h1 class="page-title">Khôi phục mật khẩu</h1>
-            <p class="page-subtitle">Nhập số điện thoại đã đăng ký để gửi yêu cầu mã OTP (<code>POST /api/auth/forgot-password</code>).</p>
+            <p class="page-subtitle">Nhập số điện thoại đã đăng ký để yêu cầu mã xác minh.</p>
             <div id="fp-error" class="inline-notice notice-danger" role="alert" style="margin-top:10px;" hidden></div>
             <form id="fp-step1-form" class="form-stack" novalidate style="margin-top:12px;">
               <div class="field">
                 <label for="fp-phone">Số điện thoại <span class="req-mark" aria-hidden="true">*</span></label>
                 <input id="fp-phone" type="tel" inputmode="tel" value="${escapeHtml(forgotFlowState.phone)}" placeholder="VD: 0900000123" required />
-                <span class="field-help">Trong môi trường thử nghiệm cục bộ, mã OTP được ghi vào kênh test adapter (không gửi SMS/nhà cung cấp thật).</span>
+                ${appState.fixtureConfig.fixtureMode ? '<span class="field-help">Đây là phiên thử nghiệm: hệ thống không gửi SMS thật.</span>' : ''}
               </div>
               <div class="form-actions">
                 <button type="button" id="btn-fp-login" class="btn btn-outline">Về đăng nhập</button>
@@ -403,6 +409,7 @@ export async function renderForgotPasswordView(root) {
 
     root.innerHTML = `
       <div class="auth-wrapper">
+        ${authPanel}
         <div class="auth-card">
           <h1 class="page-title">Nhập OTP &amp; Mật khẩu mới</h1>
           <p class="page-subtitle">Số điện thoại đang khôi phục: <strong class="mono">${escapeHtml(forgotFlowState.phone)}</strong></p>
@@ -581,7 +588,8 @@ export async function renderProfileView(root, onUserUpdated) {
         <div class="page-header">
           <div class="page-header-left">
             <h1 class="page-title">Hồ sơ cá nhân</h1>
-            <p class="page-subtitle">Thông tin tài khoản trong phiên hiện tại (<code>GET /api/profile</code>)</p>
+            <p class="page-subtitle">Xem thông tin liên hệ và quản lý cài đặt tài khoản.</p>
+            <div class="md-profile-photo"></div>
           </div>
           <div class="page-actions">
             <button type="button" id="btn-profile-pwd" class="btn btn-outline">Đổi mật khẩu</button>
@@ -614,6 +622,7 @@ export async function renderProfileView(root, onUserUpdated) {
         </div>
       `;
       focusHeadingOrMain();
+      attachProfilePhoto(root.querySelector('.md-profile-photo'), u, onUserUpdated);
       root.querySelector('#btn-profile-back').addEventListener('click', () => goBackToOrigin());
       root.querySelector('#btn-profile-edit').addEventListener('click', () => {
         mode = 'edit';
@@ -683,6 +692,7 @@ export async function renderProfileView(root, onUserUpdated) {
       `;
       focusHeadingOrMain();
       const form = root.querySelector('#prof-edit-form');
+      mountQuickInputs(form,'#pe-gender,#pe-career');
       form.addEventListener('input', () => {
         dirty = true;
       });
@@ -750,7 +760,7 @@ export async function renderProfileView(root, onUserUpdated) {
       <div class="page-header">
         <div class="page-header-left">
           <h1 class="page-title">Đổi mật khẩu</h1>
-          <p class="page-subtitle">Cập nhật mật khẩu tài khoản hiện tại (<code>POST /api/auth/change-password</code>)</p>
+          <p class="page-subtitle">Nhập mật khẩu hiện tại, sau đó chọn mật khẩu mới cho tài khoản.</p>
         </div>
       </div>
       <div class="card">

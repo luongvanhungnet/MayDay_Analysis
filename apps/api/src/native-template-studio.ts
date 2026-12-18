@@ -13,10 +13,13 @@ export async function nativeTemplateSections(templateId:number) {
       'id',q.ma_cau_hoi,'question_id',q.ma_code,'question_text',q.noi_dung,'order',q.thu_tu,'is_required',q.bat_buoc::int::text,
       'type_question',CASE q.loai_cau_hoi WHEN 'SO' THEN 'number' WHEN 'NGAY' THEN 'date' WHEN 'CO_KHONG' THEN 'boolean'
         WHEN 'CHON_MOT' THEN 'radio' WHEN 'CHON_NHIEU' THEN 'checkbox' ELSE 'text' END,
+      'parent_question_id',parent.ma_code,'visibility',q.dieu_kien_hien_thi,
+      'min',q.gia_tri_nho_nhat,'max',q.gia_tri_lon_nhat,'unit',q.don_vi,
       'options',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',o.ma_lua_chon,'option_text',o.noi_dung,
         'option_value',o.ma_code,'order',o.thu_tu) ORDER BY o.thu_tu,o.ma_lua_chon) FROM luachon o
         WHERE o.ma_cau_hoi=q.ma_cau_hoi),'[]'::jsonb)) ORDER BY q.thu_tu,q.ma_cau_hoi)
-      FROM cauhoi q WHERE q.ma_mau=s.ma_mau AND q.ma_phan=s.ma_phan),'[]'::jsonb) AS questions
+      FROM cauhoi q LEFT JOIN cauhoi parent ON parent.ma_cau_hoi=q.ma_cau_hoi_cha
+      WHERE q.ma_mau=s.ma_mau AND q.ma_phan=s.ma_phan),'[]'::jsonb) AS questions
     FROM phanmau s WHERE s.ma_mau=$1 ORDER BY s.thu_tu,s.ma_phan`,[templateId]);
 }
 

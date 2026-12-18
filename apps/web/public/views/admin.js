@@ -118,7 +118,7 @@ export async function renderAdminFacilitiesView(root) {
       <div class="page-header">
         <div class="page-header-left">
           <h1 class="page-title">Cơ sở y tế</h1>
-          <p class="page-subtitle">Cây thứ bậc Chi nhánh → Khoa → Phòng kết nối trực tiếp API cơ sở y tế (A2).</p>
+          <p class="page-subtitle">Chọn chi nhánh để xem khoa và phòng trực thuộc.</p>
         </div>
         <div class="page-actions">
           <button type="button" id="btn-go-users" class="btn btn-outline btn-sm">Sang Tài khoản &amp; Phân công →</button>
@@ -126,6 +126,11 @@ export async function renderAdminFacilitiesView(root) {
         </div>
       </div>
 
+      ${branchDetail ? `<section class="care-panel" aria-label="Thông tin liên hệ của chi nhánh">
+        <span class="care-kicker">Chi nhánh đang chọn</span><h2>${escapeHtml(branchDetail.name)}</h2>
+        <dl class="rec-facts"><div><dt>Điện thoại</dt><dd>${escapeHtml(branchDetail.phone || 'Chưa cập nhật')}</dd></div><div><dt>Địa chỉ</dt><dd>${escapeHtml(branchDetail.address || 'Chưa cập nhật')}</dd></div></dl>
+        ${!branchDetail.address || !branchDetail.phone ? '<p>Nhắc cập nhật: thông tin liên hệ của chi nhánh chưa đầy đủ.</p>' : ''}
+      </section>` : ''}
       <div class="three-col-grid">
         <!-- Column 1: Branches -->
         <div class="card">
@@ -651,7 +656,7 @@ export async function renderAdminUsersView(root) {
       <div class="card">
         <div class="filter-bar">
           <div class="field">
-            <label for="u-filter-role">Lọc theo vai trò (API)</label>
+            <label for="u-filter-role">Lọc theo vai trò</label>
             <select id="u-filter-role">
               <option value="all" ${cache.roleId === 'all' ? 'selected' : ''}>Tất cả vai trò</option>
               ${roles
@@ -1132,7 +1137,7 @@ export async function renderAdminRolesView(root) {
       <div class="page-header">
         <div class="page-header-left">
           <h1 class="page-title">Vai trò &amp; Quyền</h1>
-          <p class="page-subtitle">Quản trị danh mục vai trò, quyền và gán/thu hồi quyền theo vai trò (A3).</p>
+          <p class="page-subtitle">Chọn một vai trò để xem và quản lý các quyền được gán.</p>
         </div>
         <div class="page-actions">
           <button type="button" id="btn-add-role" class="btn btn-outline btn-sm">+ Thêm vai trò</button>
@@ -1440,7 +1445,7 @@ export async function renderAdminTemplatesListView(root) {
       <div class="page-header">
         <div class="page-header-left">
           <h1 class="page-title">Mẫu phiếu khám</h1>
-          <p class="page-subtitle">Quản trị cây Mẫu → Phần → Câu hỏi, xem trước theo vai trò và sao chép thành mã mới (A4).</p>
+          <p class="page-subtitle">Tra cứu mẫu phiếu, xem các phần và câu hỏi trong từng mẫu.</p>
         </div>
         <div class="page-actions">
           ${appState.nativeSchema ? '' : '<button type="button" id="btn-create-tpl" class="btn btn-primary btn-sm">+ Tạo mẫu mới</button>'}
@@ -1450,7 +1455,7 @@ export async function renderAdminTemplatesListView(root) {
       <div class="card">
         ${
           items.length === 0
-            ? `<div class="empty-state">Chưa có mẫu phiếu nào. Bấm <strong>+ Tạo mẫu mới</strong> để khởi tạo.</div>`
+            ? `<div class="empty-state">Chưa có mẫu phiếu nào.</div>`
             : `<div class="card-list">
                 ${items
                   .map(

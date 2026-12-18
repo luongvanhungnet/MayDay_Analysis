@@ -1,13 +1,11 @@
 import {Context,fail,check,id,required,str,sql,one,tx,testFile,withIdempotency,assertRecordScope,assertPatientScope,assertAttachmentScope,isRecordIdInStaffScope,isAttachmentInScope} from './core'
-import {mkdir,readFile,writeFile,unlink} from 'node:fs/promises'
 import {existsSync} from 'node:fs'
-import {randomUUID} from 'node:crypto'
 import {join} from 'node:path'
 import {nativeRecord, nativePatientAccess, usesNativeRecords} from './native'
 import {nativeOrders} from './native-orders'
 import {nativeLesions} from './native-lesions'
 
-const folder=process.env.UPLOAD_DIR||'.data/uploads'
+import {checkImageKey,getImage,newImageKey,putImage,removeImage} from './image-storage'
 const recordSql='select h.*,a.ma_tai_khoan as owner from hosobenhan h join taikhoan a on a.ma_nguoi=h.ma_benh_nhan where h.ma_ho_so=$1 and a.deleted_at is null and h.deleted_at is null'
 async function record(c:Context,value:any,write=false){
  const r=await one(recordSql,[id(value)])
@@ -180,7 +178,6 @@ async function attachments(c:Context){
  if(b.media_type!=null){check(typeof b.media_type==='string',1003);check(b.media_type==='image')}
  const flag=testFile('minio-failure')
  if(flag&&existsSync(flag))fail(1007)
- await mkdir(folder,{recursive:true,mode:0o700})
  const written:string[]=[]
  try{return await tx(async()=>{
  if(native){
@@ -192,16 +189,16 @@ async function attachments(c:Context){
  check(f.fieldname===(multi?'images[]':'file')&&f.size>0,1002)
  const type=f.buffer.subarray(0,3).toString('hex')==='ffd8ff'?'image/jpeg':f.buffer.subarray(0,8).toString('hex')==='89504e470d0a1a0a'?'image/png':f.buffer.toString('ascii',0,4)==='RIFF'&&f.buffer.toString('ascii',8,12)==='WEBP'?'image/webp':null
  check(type&&type===f.mimetype,1003)
- const key=randomUUID()
+ const key=newImageKey(type)
  const filename=Buffer.from(f.originalname,'latin1').toString('utf8')
  const params=[a.id,b.medical_record_id||null,text(filename),key,type,f.size,optional(b.category,50),optional(b.description,255)];
  const file=await one(`insert into tepdinhkem(ma_tai_khoan,ma_ho_so,ten_tep_goc,duong_dan_luu_tru,dinh_dang_tep,loai_phuong_tien,dung_luong_byte,phan_loai_muc_dich,mo_ta_tep${native?'':',api_details'})
   values($1,$2,$3,$4,$5,'image',$6,$7,$8${native?'':',$9'}) returning ma_tep_dinh_kem as id`,native?params:[...params,{question_id:question}]);
  rows.push(await one('update tepdinhkem set duong_dan_url=$2 where ma_tep_dinh_kem=$1 returning '+fileCols,[file.id,'/api/image-attachments/view/'+file.id]))
- await writeFile(join(folder,key),f.buffer,{flag:'wx',mode:0o600});written.push(key)
+ await putImage(key,f.buffer,type);written.push(key)
  }
  return multi?rows:rows[0]
- })}catch(e){await Promise.allSettled(written.map(key=>unlink(join(folder,key))));throw e}
+ })}catch(e){await Promise.allSettled(written.map(removeImage));throw e}
  }
  if(native&&m==='GET'&&k==='record'){
   const r=await nativeRecord(a,id(v));
@@ -231,18 +228,19 @@ async function attachments(c:Context){
  if(native)await nativeRecord(a,file.ma_ho_so);
  else await assertAttachmentScope(c.actor,file);
  const key=file.duong_dan_luu_tru
- check(/^[\w.-]+$/.test(key)&&!key.startsWith('.'),9992)
+ checkImageKey(key)
  if(m==='GET'){
  check(['image/jpeg','image/png','image/webp'].includes(file.dinh_dang_tep),9992);
- const bytes=await readFile(join(folder,key)).catch(()=>fail(9992))
- c.res.type(file.dinh_dang_tep).send(bytes);return
+ const bytes=await getImage(key)
+ c.res.set('Cache-Control','private, no-store').type(file.dinh_dang_tep).send(bytes);return
  }
  check(a.id===file.ma_tai_khoan||a.role==='admin',1009)
+ return tx(async()=>{
+ check(await one('select 1 from tepdinhkem where ma_tep_dinh_kem=$1 for update',[file.ma_tep_dinh_kem]),9992)
  if(native){
   check(!await one('select 1 from anhchuptonthuong where ma_tep_dinh_kem=$1',[file.ma_tep_dinh_kem]),1009);
   await sql('delete from tepdinhkem where ma_tep_dinh_kem=$1',[file.ma_tep_dinh_kem]);
-  await unlink(join(folder,key)).catch(()=>{});
-  return {};
+  check(await removeImage(key),1007);return {};
  }
  const associations=await sql(`select h.deleted_at from anhchuptonthuong p
  join dottonthuongda e on e.ma_dot_ton_thuong_da=p.ma_dot_ton_thuong_da
@@ -254,7 +252,8 @@ async function attachments(c:Context){
  union all
  select h.deleted_at from hosobenhan h where h.ma_ho_so=$2 and h.deleted_at is not null`,[file.ma_tep_dinh_kem,file.ma_ho_so])
  if(associations.length)fail(associations.every(r=>r.deleted_at)?9992:1009)
- await sql('delete from tepdinhkem where ma_tep_dinh_kem=$1',[file.ma_tep_dinh_kem]);await unlink(join(folder,key)).catch(()=>{});return {}
+ await sql('delete from tepdinhkem where ma_tep_dinh_kem=$1',[file.ma_tep_dinh_kem]);check(await removeImage(key),1007);return {}
+ })
 }
 async function answerImages(c:Context){
  const {parts:[,k],actor:a,method:m,body:b}=c

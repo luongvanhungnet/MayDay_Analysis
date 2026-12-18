@@ -248,7 +248,7 @@ function shouldAttemptRefresh(urlPath, skipAuth, retried, reqEpoch) {
 
 export async function apiRequest(
   path,
-  { method = 'GET', body = null, headers: extraHeaders = null, skipAuth = false, _retried = false } = {}
+  { method = 'GET', body = null, headers: extraHeaders = null, skipAuth = false, signal, _retried = false } = {}
 ) {
   const reqEpoch = sessionEpoch;
   const sentToken = !skipAuth ? tokenVault.accessToken : '';
@@ -267,6 +267,7 @@ export async function apiRequest(
       headers,
       body: body === null ? undefined : body instanceof FormData ? body : JSON.stringify(body),
       cache: 'no-store',
+      signal,
     });
   } catch {
     return {
@@ -286,7 +287,7 @@ export async function apiRequest(
     if (res.status === 401 && shouldAttemptRefresh(path, skipAuth, _retried, reqEpoch)) {
       const refreshed = await refreshSessionShared(reqEpoch, sentToken);
       if (refreshed && reqEpoch === sessionEpoch) {
-        return apiRequest(path, { method, body, headers: extraHeaders, skipAuth, _retried: true });
+        return apiRequest(path, { method, body, headers: extraHeaders, skipAuth, signal, _retried: true });
       }
       if (reqEpoch === sessionEpoch) notifySessionExpiredOnce(reqEpoch);
       return { ok: false, code: 9998, message: formatApiError(9998), data: null, status: res.status };
@@ -307,7 +308,7 @@ export async function apiRequest(
   if ((code === 9998 || res.status === 401) && shouldAttemptRefresh(path, skipAuth, _retried, reqEpoch)) {
     const refreshed = await refreshSessionShared(reqEpoch, sentToken);
     if (refreshed && reqEpoch === sessionEpoch) {
-      return apiRequest(path, { method, body, headers: extraHeaders, skipAuth, _retried: true });
+      return apiRequest(path, { method, body, headers: extraHeaders, skipAuth, signal, _retried: true });
     }
     if (reqEpoch === sessionEpoch) notifySessionExpiredOnce(reqEpoch);
     return {

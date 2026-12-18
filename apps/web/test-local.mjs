@@ -399,7 +399,7 @@ async function main() {
         recordEvidence(evidenceMap, 'GET /api/profile', 'UI_E2E_REAL', `${vp.name} hydrated after login`);
 
         // BN edits Profile via UI (PUT /api/profile)
-        await navTo(pBN, isMobile, 'Hồ sơ cá nhân');
+        await pBN.locator('#btn-header-profile').click();
         await pBN.waitForSelector('#btn-profile-edit');
         await pBN.click('#btn-profile-edit');
         await pBN.waitForSelector('#pe-career');
@@ -920,6 +920,8 @@ async function main() {
         // Fill today UTC and save
         const utcToday = new Date().toISOString().slice(0, 10);
         await pBN.fill('#uas-date', utcToday);
+        await pBN.locator('#uas-iss + .quick-inputs [data-quick-value="2"]').click();
+        await pBN.locator('#uas-hss + .quick-inputs [data-quick-value="1"]').click();
         await pBN.click('#btn-uas-save');
         await pBN.waitForSelector('.week-grid');
         const uasTxt = await pBN.textContent('#view-root');
@@ -929,6 +931,8 @@ async function main() {
         // Duplicate date 1010 check via UI!
         await pBN.click('#btn-uas-log-today');
         await pBN.fill('#uas-date', utcToday);
+        await pBN.locator('#uas-iss + .quick-inputs [data-quick-value="2"]').click();
+        await pBN.locator('#uas-hss + .quick-inputs [data-quick-value="1"]').click();
         await pBN.click('#btn-uas-save');
         await pBN.waitForSelector('#uas-err:not([hidden])');
         assert((await pBN.textContent('#uas-err')).includes('1010'), 'Duplicate UAS7 date must show 1010');

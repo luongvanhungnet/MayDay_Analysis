@@ -1,9 +1,25 @@
 import {Context,check,fail,id,int,one,required,sql,str,tx,withIdempotency,assertRecordScope,assertPatientScope,configuredClinicBranch,staffBranch} from './core'
 import {nativeRecord, nativeRecordFrom, setNativeClinician, usesNativeRecords} from './native'
+import {readOrSaveClinicalNote} from './clinical-note'
 import {nativeIntake} from './native-intake'
 import {nativeTemplateSections} from './native-template-studio'
 
+const demographicColumns=`extract(year from n.ngay_sinh)::int as patient_year_of_birth,
+ extract(year from age((now() at time zone 'Asia/Ho_Chi_Minh')::date,n.ngay_sinh))::int as patient_age,
+ case n.gioi_tinh when 'Nam' then 'male' when 'Nu' then 'female' when 'Khac' then 'other' end as patient_gender`;
+async function getPatientProfile(uid:number) {
+ return one(`select n.ngay_sinh::text as date_of_birth,n.so_dien_thoai as phone,
+   n.dia_chi_so_nha_thon_pho as hamlet_address,n.dia_chi_xa_phuong as commune_address,n.dia_chi_tinh_tp as city_address,
+   b.ma_his as his_code,coalesce(to_jsonb(b)->>'api_career',b.nghe_nghiep) as career,b.dan_toc as ethnicity,
+   to_jsonb(b)->>'work_place' as work_place,b.bhyt_so_the as health_insurance_number,
+   b.bhyt_gia_tri_den::text as health_insurance_valid_until,b.nguoi_nha_ho_ten_dia_chi as next_of_kin,
+   b.nguoi_nha_so_dien_thoai as next_of_kin_phone
+   from taikhoan a join nguoi n using(ma_nguoi) join benhnhan b on b.ma_benh_nhan=n.ma_nguoi
+   where a.ma_tai_khoan=$1`,[uid]);
+}
+
 const base=`select h.ma_ho_so as medical_record_id, a.ma_tai_khoan as patient_id,n.ho_ten as patient_name,
+ ${demographicColumns},
  h.template_id,h.trang_thai as status,h.assigned_doctor_id,h.created_by,h.created_at,h.updated_at,h.instructions,h.completed_at
  from hosobenhan h join taikhoan a on a.ma_nguoi=h.ma_benh_nhan join nguoi n using(ma_nguoi)
  where h.deleted_at is null and a.deleted_at is null`
@@ -134,14 +150,21 @@ async function listRecords(c:Context){
 }
 
 const nativeRecords=`select h.ma_ho_so as medical_record_id,a.ma_tai_khoan as patient_id,
- n.ho_ten as patient_name,m.ma_code as template_id,h.trang_thai as status,h.loai_benh_an as record_type,
+ n.ho_ten as patient_name,${demographicColumns},m.ma_code as template_id,h.trang_thai as status,h.loai_benh_an as record_type,
  doctor.ma_tai_khoan as assigned_doctor_id,null::bigint as created_by,
- h.thoi_diem_kham_lan_dau as created_at,null::timestamptz as updated_at,
+ coalesce(submission.submitted_at,h.thoi_diem_kham_lan_dau) as created_at,null::timestamptz as updated_at,
+ submission.submitted_at as intake_submitted_at,
+ encounter.ngay_kham::text as exam_date,encounter.lan_kham_thu as visit_number,
+ encounter.ngay_hen_tai_kham::text as follow_up_date,encounter.loai_phien_kham as visit_type,
+ case when encounter.lan_kham_thu=1 then h.thoi_diem_kham_lan_dau end as exam_started_at,
  encounter.dan_do as instructions,null::timestamptz as completed_at,
  coalesce(nv.ma_chi_nhanh,intake.ma_chi_nhanh,prior.ma_chi_nhanh) as branch_id
- ${nativeRecordFrom}`;
+ ${nativeRecordFrom}
+ left join lateral (select f.thoi_diem_nop as submitted_at from phieutraloi f
+  where f.ma_ho_so=h.ma_ho_so and f.loai_mau='PHAN_LOAI'
+  order by f.ma_phieu limit 1) submission on true`;
 
-async function readNativeRecords({actor,parts:[,key,action],query}:Context){
+async function readNativeRecords({actor,parts:[,key,action],query,res}:Context){
  const staff=actor.role==='doctor'||actor.role==='nurse';
  const branch=staff?await staffBranch(actor.person):null;
  const intakeBranch=configuredClinicBranch();
@@ -170,8 +193,9 @@ async function readNativeRecords({actor,parts:[,key,action],query}:Context){
  const record=await one(`select * from (${nativeRecords}) records where medical_record_id=$1`,[id(key)]);
  check(record,9992);
  check(visible(record),1009);
+ res.set('Cache-Control','private, no-store');
  const {instructions,...summary}=withoutBranch(record);
- return action==='summary'?summary:{...summary,instructions};
+ return action==='summary'?summary:{...summary,instructions,patient_profile:await getPatientProfile(summary.patient_id)};
 }
 
 async function nativeRecordAction(c:Context,key:string,action?:string){
@@ -196,7 +220,11 @@ async function nativeRecordAction(c:Context,key:string,action?:string){
     order by r.ma_cau_tra_loi`,[rid]);
  }
  return tx(async()=>{
-  const r=await nativeRecord(a,rid,true);
+  const r=await nativeRecord(a,rid,m!=='GET');
+  if(action==='clinical-note'){
+   check(a.role==='doctor'&&r.assigned_doctor_id===a.id,1009);
+   return readOrSaveClinicalNote(c,rid,Number(r.ma_phien_kham??0),r.trang_thai,true);
+  }
   if(m==='POST'&&action==='accept'){
    check(a.role==='doctor',1009);
    check(r.trang_thai!=='in_progress',1010);
@@ -269,16 +297,22 @@ async function nativeEncounterForm(r:any,person:number){
 
 async function saveNativeEncounterAnswers(formId:number,templateId:number,answers:any){
  check(Array.isArray(answers),1003);
- check(answers.length>0,1002);check(answers.length<=200);
+ check(answers.length>0,1002);
  const questions=await sql(`select q.ma_code,q.loai_cau_hoi,
    coalesce((select jsonb_object_agg(o.ma_lua_chon,o.ma_code) from luachon o where o.ma_cau_hoi=q.ma_cau_hoi),'{}'::jsonb) as options
    from cauhoi q where q.ma_mau=$1`,[templateId]);
+ check(answers.length<=questions.length);
+ const fields=new Map(questions.map(q=>[q.ma_code,q]));
  const submission:Record<string,any>=Object.create(null);
  for(const a of answers){
   required(a,'question_id');
   check(!Object.hasOwn(submission,a.question_id));
-  const field=questions.find(q=>q.ma_code===a.question_id);
+  const field=fields.get(a.question_id);
   check(field,9992);
+  if(a.clear===true){
+   submission[a.question_id]=null;
+   continue;
+  }
   const value=a.answer_text;
   switch(field.loai_cau_hoi){
    case 'CHON_MOT': check(Object.hasOwn(field.options,a.question_option_id),1004);submission[a.question_id]=field.options[a.question_option_id];break;
@@ -363,10 +397,14 @@ export async function clinical(c:Context):Promise<any>{
   const r=await one(base+' and h.ma_ho_so=$1'+(m==='GET'?'':' for update of h'),[recordId])
   check(r,9992)
   await assertRecordScope(a,r)
-  if(m==='GET'&&!action)return r
-  if(m==='GET'&&action==='summary'){
-    const {instructions,...summary}=r
-    return summary
+  if(action==='clinical-note'){
+   check(a.role==='doctor'&&r.assigned_doctor_id===a.id,1009);
+   return readOrSaveClinicalNote(c,recordId,0,r.status);
+  }
+  if(m==='GET'&&(!action||action==='summary')){
+   c.res.set('Cache-Control','private, no-store');
+   const {instructions,...summary}=r;
+   return action==='summary'?summary:{...summary,instructions,patient_profile:await getPatientProfile(summary.patient_id)};
   }
   if(m==='POST'&&action==='accept'){
     check(a.role==='doctor',1009)

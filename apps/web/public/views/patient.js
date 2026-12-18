@@ -1,3 +1,5 @@
+import {mountQuickInputs} from '../quick-inputs.js';
+import { icon } from '../ui-kit.js';
 import {
   apiRequest,
   fetchAuthorizedImageBlobUrl,
@@ -10,6 +12,7 @@ import {
   todayIsoDate,
   formatDateOffset,
   statusLabel,
+  genderLabel,
   milestoneLabel,
   MILESTONE_LABELS,
   showToast,
@@ -31,6 +34,102 @@ import { renderNativeIntake } from './native-intake.js';
 
 const ALLOWED_IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/webp'];
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+
+// Localize date-only values without inventing a time or shifting across time zones.
+const clinicCalendar = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit'});
+function clinicDateKey() {
+  const parts = Object.fromEntries(clinicCalendar.formatToParts().map(({type,value}) => [type,value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+function dateKey(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : '';
+}
+function displayDate(value) {
+  const date = dateKey(value);
+  if (!date) return formatTime(value);
+  const [year,month,day] = date.split('-');
+  return `${day}/${month}/${year}`;
+}
+
+export function patientDemographics(record) {
+  const year = Number(record.patient_year_of_birth ?? record.year_of_birth);
+  const currentYear = Number(clinicDateKey().slice(0,4));
+  const reportedAge = Number(record.patient_age ?? record.age ?? NaN);
+  const knownAge = Number.isInteger(reportedAge) && reportedAge >= 0 && reportedAge <= 130;
+  const birthText = Number.isInteger(year) && year >= 1900 && year <= currentYear
+    ? `Sinh năm ${year} · ${knownAge ? reportedAge : `khoảng ${currentYear - year}`} tuổi`
+    : knownAge ? `${reportedAge} tuổi · Chưa cập nhật năm sinh` : 'Chưa cập nhật năm sinh';
+  const gender = record.patient_gender ?? record.gender;
+  return `${genderLabel(({Nam:'male',Nu:'female',Khac:'other'})[gender] ?? gender)} · ${birthText}`;
+}
+
+export function examDetails(record) {
+  const examStarted = record.exam_started_at;
+  const examDate = record.exam_date;
+  const visit = Number(record.visit_number);
+  const visitLabel = Number.isInteger(visit) && visit > 0
+    ? visit === 1 ? 'Khám lần đầu' : `Tái khám lần ${visit - 1}`
+    : '';
+  const timeLabels = [
+    record.intake_submitted_at ? `Gửi phiếu: ${displayDate(record.intake_submitted_at)}` : '',
+    examStarted || examDate ? `Khám: ${displayDate(examStarted || examDate)}` : '',
+    !Object.hasOwn(record,'exam_date') && !examStarted && record.created_at ? `Thời điểm hồ sơ: ${formatTime(record.created_at)}` : '',
+    record.completed_at ? `Hoàn tất: ${formatTime(record.completed_at)}` : record.updated_at ? `Cập nhật: ${formatTime(record.updated_at)}` : '',
+  ].filter(Boolean);
+  return [visitLabel,...timeLabels].filter(Boolean).join(' · ') || 'Chưa có thời điểm khám';
+}
+
+export function followUpDetails(record) {
+  const date = dateKey(record.follow_up_date);
+  if (date) {
+    const today = clinicDateKey();
+    return {
+      date,
+      label: date === today ? `Tái khám hôm nay · ${displayDate(date)}`
+        : date > today ? `Hẹn tái khám ${displayDate(date)}` : `Ngày hẹn tái khám đã qua · ${displayDate(date)}`,
+      tone: date >= today ? 'ok' : 'neutral',
+    };
+  }
+  return {
+    date:'',
+    label:Object.hasOwn(record,'follow_up_date') && record.exam_date ? 'Chưa đặt lịch tái khám' : 'Chưa có thông tin hẹn tái khám',
+    tone:'neutral',
+  };
+}
+
+export function followUpBadge(record) {
+  const {label,tone} = followUpDetails(record);
+  return `<span class="badge badge-${tone}">${escapeHtml(label)}</span>`;
+}
+
+export function listPage(items, page, pageSize) {
+  const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+  const current = Math.max(1, Math.min(totalPages, page || 1));
+  return { current,totalPages,items:items.slice((current-1)*pageSize,current*pageSize) };
+}
+
+export function listPageControls(page, prefix, label) {
+  if (page.totalPages < 2) return '';
+  return `<nav class="pagination" aria-label="${escapeHtml(label)}">
+    <span>Trang ${page.current}/${page.totalPages}</span>
+    <div class="pagination-controls">
+      <button type="button" class="btn btn-outline btn-sm" id="${prefix}-prev" ${page.current <= 1 ? 'disabled' : ''}>Trang trước</button>
+      <button type="button" class="btn btn-outline btn-sm" id="${prefix}-next" ${page.current >= page.totalPages ? 'disabled' : ''}>Trang sau</button>
+    </div>
+  </nav>`;
+}
+
+export function attachListPagination(root, prefix, setPage, render) {
+  for (const [suffix, delta] of [['prev',-1],['next',1]]) {
+    root.querySelector(`#${prefix}-${suffix}`)?.addEventListener('click', () => {
+      setPage(delta);
+      render();
+      const next = root.querySelector(`#${prefix}-${suffix}:not(:disabled)`) ||
+        root.querySelector(`#${prefix}-${delta===1?'prev':'next'}:not(:disabled)`);
+      next?.focus();
+    });
+  }
+}
 
 function newIdempotencyKey(prefix) {
   const rand =
@@ -134,20 +233,57 @@ export async function renderPatientRecordsView(root) {
     if (cache.page > totalPages) cache.page = totalPages;
     const pageItems = allRecords.slice((cache.page - 1) * PAGE_LIMIT, cache.page * PAGE_LIMIT);
 
+    const pendingRecord = allRecords.find((r) => r.status === 'pending');
+    const activeRecord = allRecords.find((r) => r.status === 'in_progress');
+    const nextRecord = pendingRecord || activeRecord;
+    const today = clinicDateKey();
+    const nextFollowUp = allRecords
+      .map((record) => ({record, followUp:followUpDetails(record)}))
+      .filter(({record,followUp}) => record.status === 'completed' && followUp.date >= today)
+      .sort((a,b) => a.followUp.date.localeCompare(b.followUp.date))[0];
     root.innerHTML = `
       <div class="page-header">
         <div class="page-header-left">
           <h1 class="page-title">Hồ sơ của tôi</h1>
-          <p class="page-subtitle">Lịch sử hồ sơ khám của ${escapeHtml(appState.user.name)} (mặc định API loại mục đã hủy).</p>
-        </div>
-        <div class="page-actions">
-          <button type="button" id="btn-go-tracking" class="btn btn-outline btn-sm">Theo dõi UAS7</button>
-          <button type="button" id="btn-go-lesions" class="btn btn-outline btn-sm">Tổn thương</button>
-          <button type="button" id="btn-create-intake" class="btn btn-primary">Tạo phiếu khám</button>
+          <p class="page-subtitle">Xin chào ${escapeHtml(appState.user.name)}. Bạn muốn làm gì hôm nay?</p>
         </div>
       </div>
 
-      <div class="card">
+      <section class="care-grid" aria-label="Thao tác nhanh">
+        <div class="intake-tile">
+          <div class="tile-copy">
+            <p class="eyebrow"><span></span> Tiếp nhận</p>
+            <h2>Bắt đầu một<br>phiếu khám mới</h2>
+            <p>Điền thông tin cho lần khám tiếp theo.</p>
+            <button type="button" id="btn-create-intake" class="btn btn-primary">Tạo phiếu khám ${icon('arrow')}</button>
+          </div>
+          <img class="intake-art" src="/folio.svg" width="360" height="215" alt="" />
+        </div>
+        <div class="track-tiles">
+          <button type="button" id="btn-go-tracking" class="track-tile">
+            <span class="track-icon">${icon('chart')}</span>
+            <span class="track-copy"><strong>Theo dõi UAS7</strong><small>Mở nhật ký và xem điểm theo tuần</small></span>
+            ${icon('arrow')}
+          </button>
+          <button type="button" id="btn-go-lesions" class="track-tile">
+            <span class="track-icon mint">${icon('layers')}</span>
+            <span class="track-copy"><strong>Theo dõi tổn thương</strong><small>Xem từng đợt và dòng thời gian ảnh</small></span>
+            ${icon('arrow')}
+          </button>
+        </div>
+      </section>
+      ${nextRecord ? `<section class="care-panel care-reminder" aria-label="Lời nhắc về hồ sơ">
+        <span class="care-kicker">Lời nhắc của bạn</span><h2>${pendingRecord ? 'Phiếu của bạn đang chờ tiếp nhận' : 'Bạn có một lượt khám đang diễn ra'}</h2>
+        <p>${pendingRecord ? 'Theo dõi phiếu đã gửi trước khi tạo phiếu mới.' : 'Mở hồ sơ hiện tại để xem những thông tin đã được cập nhật.'}</p>
+        <button class="btn btn-outline btn-sm" type="button" data-open-rec-btn="${escapeHtml(nextRecord.medical_record_id)}">Xem ${escapeHtml(formatRecordCode(nextRecord.medical_record_id))}</button>
+      </section>` : ''}
+      ${nextFollowUp ? `<section class="care-panel care-reminder" aria-label="Lịch hẹn tái khám">
+        <span class="care-kicker">Hẹn tái khám</span><h2>${escapeHtml(nextFollowUp.followUp.label)}</h2>
+        <p>Lịch hẹn đã ghi trong hồ sơ ${escapeHtml(formatRecordCode(nextFollowUp.record.medical_record_id))}.</p>
+        <button class="btn btn-outline btn-sm" type="button" data-open-rec-btn="${escapeHtml(nextFollowUp.record.medical_record_id)}">Xem hồ sơ liên quan</button>
+      </section>` : ''}
+      <section class="card history-card">
+        <div class="card-header"><h2 class="card-title">Lịch sử khám</h2><span class="badge badge-neutral">${total} hồ sơ</span></div>
         ${
           pageItems.length === 0
             ? `<div class="empty-state">Chưa có hồ sơ khám nào. Bấm <strong>Tạo phiếu khám</strong> để bắt đầu sàng lọc.</div>`
@@ -164,9 +300,11 @@ export async function renderPatientRecordsView(root) {
                   <span class="badge badge-${escapeHtml(r.status)}">${escapeHtml(statusLabel(r.status))}</span>
                 </div>
                 <div class="muted">
-                  Tạo lúc: ${formatTime(r.created_at)} · Cập nhật: ${formatTime(r.updated_at)}
+                  ${escapeHtml(examDetails(r))}
                   ${r.assigned_doctor_id ? ` · Bác sĩ phụ trách #${escapeHtml(r.assigned_doctor_id)}` : ' · Chưa phân công bác sĩ'}
                 </div>
+                <div class="muted">${escapeHtml(patientDemographics(r))}</div>
+                <div>${followUpBadge(r)}</div>
                 <div class="page-actions" style="margin-top:4px;">
                   <button type="button" class="btn btn-outline btn-sm" data-open-rec-btn="${escapeHtml(r.medical_record_id)}">Mở tổng quan</button>
                 </div>
@@ -184,7 +322,7 @@ export async function renderPatientRecordsView(root) {
           </div>
         `
         }
-      </div>
+      </section>
     `;
 
     focusHeadingOrMain();
@@ -376,7 +514,7 @@ export async function renderIntakeFlowView(root, routeStep = 'screening') {
         <div class="page-header">
           <div class="page-header-left">
             <h1 class="page-title">Sàng lọc phiếu khám</h1>
-            <p class="page-subtitle">Trả lời câu hỏi phân loại từ <code>GET /api/medical_records/classify-questions</code> để mở đúng mẫu phiếu.</p>
+            <p class="page-subtitle">Trả lời các câu hỏi bên dưới để mở mẫu phiếu phù hợp.</p>
           </div>
         </div>
 
@@ -386,8 +524,8 @@ export async function renderIntakeFlowView(root, routeStep = 'screening') {
           ${
             screeningQuestions.length === 0
               ? `<div class="empty-state">
-                  <p>Hiện chưa có câu hỏi sàng lọc nào được cấu hình trong <code>classification_rules</code>.</p>
-                  <p class="muted">Lưu ý phụ thuộc: API chưa có màn hình quản trị quy tắc sàng lọc; trong môi trường thử nghiệm cần nạp fixture quy tắc trỏ tới mẫu đang hoạt động.</p>
+                  <p>Chưa có bộ câu hỏi sàng lọc.</p>
+                  <p class="muted">Hãy liên hệ cơ sở y tế để được hướng dẫn tiếp nhận.</p>
                 </div>`
               : `
             <form id="screening-form" class="form-stack">
@@ -695,6 +833,7 @@ export async function renderIntakeFlowView(root, routeStep = 'screening') {
       root.querySelector('#btn-back-screening').addEventListener('click', backToScreening);
       root.querySelector('#btn-form-back-scr').addEventListener('click', backToScreening);
 
+      mountQuickInputs(root.querySelector('#intake-main-form'), 'select[data-q],input[type=number][data-q]');
       root.querySelectorAll('[data-q]').forEach((el) => {
         const qId = el.dataset.q;
         const onVal = () => {
@@ -1276,9 +1415,29 @@ export async function renderIntakeFlowView(root, routeStep = 'screening') {
 export async function renderImageLibraryView(root) {
   clearDirtyGuard();
   let files = [];
+  let currentPage = 1;
+  const previewUrls = new Set();
+  const releasePreviews = () => {
+    for (const url of previewUrls) releaseBlobUrl(url);
+    previewUrls.clear();
+  };
+  const hydratePagePreviews = async () => {
+    for (const image of root.querySelectorAll('img[data-auth-img]')) {
+      if (!image.isConnected) break;
+      try {
+        const url = await fetchAuthorizedImageBlobUrl(image.dataset.authImg);
+        if (!image.isConnected) { releaseBlobUrl(url); break; }
+        previewUrls.add(url);
+        image.src = url;
+      } catch (err) {
+        if (image.isConnected) image.alt = err?.message || 'Không tải được ảnh';
+      }
+    }
+  };
   let uploadRecords = [];
 
   const load = async () => {
+    releasePreviews();
     root.innerHTML = renderSkeleton('Đang tải thư viện ảnh...');
     const res = await apiRequest(`/api/image-attachments/user/${encodeURIComponent(appState.user.id)}`);
     if (!res.ok) {
@@ -1296,6 +1455,9 @@ export async function renderImageLibraryView(root) {
   };
 
   const render = () => {
+    releasePreviews();
+    const page = listPage(files,currentPage,12);
+    currentPage = page.current;
     root.innerHTML = `
       <div class="page-header">
         <div class="page-header-left">
@@ -1327,7 +1489,7 @@ export async function renderImageLibraryView(root) {
           files.length === 0
             ? `<div class="empty-state">Chưa có tệp ảnh nào trong thư viện.</div>`
             : `<div class="image-grid">
-                ${files
+                ${page.items
                   .map(
                     (f) => `
                   <div class="image-tile">
@@ -1345,11 +1507,13 @@ export async function renderImageLibraryView(root) {
                   .join('')}
               </div>`
         }
+        ${listPageControls(page,'lib-page','Phân trang thư viện ảnh')}
       </div>
     `;
 
     focusHeadingOrMain();
-    hydrateAuthImages(root);
+    attachListPagination(root,'lib-page',delta=>{currentPage+=delta},render);
+    void hydratePagePreviews();
 
     root.querySelector('#lib-upload-form').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -1462,6 +1626,8 @@ export async function renderPatientUas7View(root) {
 
   const render = () => {
     setDirtyGuard(() => mode === 'log' && dirty);
+    const historyPage = listPage(history,cache.historyPage,14);
+    cache.historyPage = historyPage.current;
     const today = todayIsoDate();
     const isEligible = String(eligibility.eligible) === 'true' && Boolean(eligibility.medical_record_id);
 
@@ -1482,24 +1648,26 @@ export async function renderPatientUas7View(root) {
           <form id="uas-form" class="form-stack" novalidate>
             <div class="field">
               <label for="uas-date">Ngày ghi điểm <span class="req-mark">*</span></label>
-              <input id="uas-date" type="date" max="${escapeHtml(today)}" value="${escapeHtml(today)}" required />
+              <input id="uas-date" type="date" data-quick-date="history" data-quick-date-anchor="max" max="${escapeHtml(today)}" value="${escapeHtml(today)}" required />
               <span class="field-help">Hôm nay: ${escapeHtml(today)}. Không cho phép ngày tương lai.</span>
             </div>
             <div class="two-col-grid">
               <div class="field">
                 <label for="uas-iss">Điểm ngứa (ISS7 · 0–3) <span class="req-mark">*</span></label>
-                <select id="uas-iss">
+                <select id="uas-iss" required>
+                  <option value="">Chọn điểm ngứa</option>
                   <option value="0">0 · Không ngứa</option>
                   <option value="1">1 · Nhẹ</option>
-                  <option value="2" selected>2 · Trung bình</option>
+                  <option value="2">2 · Trung bình</option>
                   <option value="3">3 · Nhiều</option>
                 </select>
               </div>
               <div class="field">
                 <label for="uas-hss">Điểm sẩn phù (HSS7 · 0–3) <span class="req-mark">*</span></label>
-                <select id="uas-hss">
+                <select id="uas-hss" required>
+                  <option value="">Chọn điểm sẩn phù</option>
                   <option value="0">0 · Không có</option>
-                  <option value="1" selected>1 · Nhẹ (&lt;20 nốt/24h)</option>
+                  <option value="1">1 · Nhẹ (&lt;20 nốt/24h)</option>
                   <option value="2">2 · Trung bình (20–50 nốt/24h)</option>
                   <option value="3">3 · Nhiều (&gt;50 nốt/24h)</option>
                 </select>
@@ -1518,6 +1686,7 @@ export async function renderPatientUas7View(root) {
 
       focusHeadingOrMain();
       const form = root.querySelector('#uas-form');
+      mountQuickInputs(form, '#uas-date,#uas-iss,#uas-hss');
       form.addEventListener('input', () => {
         dirty = true;
       });
@@ -1556,6 +1725,14 @@ export async function renderPatientUas7View(root) {
           return;
         }
 
+        const iss=root.querySelector('#uas-iss'), hss=root.querySelector('#uas-hss');
+        if (iss.value==='' || hss.value==='') {
+          formError='Chọn cả điểm ngứa và điểm sẩn phù trước khi lưu.';
+          err.textContent=formError;
+          err.hidden=false;
+          (iss.value==='' ? iss : hss).focus();
+          return;
+        }
         btn.disabled = true;
         btn.textContent = 'Đang lưu...';
         const res = await apiRequest('/api/uas7-scores', {
@@ -1675,7 +1852,7 @@ export async function renderPatientUas7View(root) {
             history.length === 0
               ? `<div class="empty-state">Chưa có ngày nào được ghi điểm.</div>`
               : `<div class="card-list">
-                  ${history
+                  ${historyPage.items
                     .map(
                       (h) => `
                     <div class="list-card">
@@ -1690,6 +1867,7 @@ export async function renderPatientUas7View(root) {
                     .join('')}
                 </div>`
           }
+          ${listPageControls(historyPage,'uas-page','Phân trang lịch sử UAS7')}
         </div>
       `
       }
@@ -1697,6 +1875,7 @@ export async function renderPatientUas7View(root) {
 
     focusHeadingOrMain();
 
+    attachListPagination(root,'uas-page',delta=>{cache.historyPage+=delta},render);
     root.querySelector('#btn-uas-back-records').addEventListener('click', () => navigate('/patient/records'));
     root.querySelector('#btn-uas-log-today')?.addEventListener('click', () => {
       mode = 'log';
@@ -1895,6 +2074,7 @@ export async function renderPatientLesionsView(root) {
       });
       root.querySelector('#btn-go-lib')?.addEventListener('click', () => navigate('/library'));
 
+      mountQuickInputs(root.querySelector('#add-lp-form'), '#lp-milestone,#lp-itch');
       root.querySelector('#add-lp-form')?.addEventListener('submit', async (e) => {
         e.preventDefault();
         const itchVal = root.querySelector('#lp-itch').value.trim();
@@ -2193,6 +2373,8 @@ export async function renderPatientLesionsView(root) {
 
     // ---- LEVEL 1: EPISODES LIST ----
     const openRecs = writableRecords();
+    const page = listPage(episodes,cache.episodePage,8);
+    cache.episodePage = page.current;
     root.innerHTML = `
       <div class="back-bar">
         <button type="button" id="btn-les-back" class="btn btn-outline btn-sm">← Quay lại hồ sơ của tôi</button>
@@ -2242,7 +2424,7 @@ export async function renderPatientLesionsView(root) {
           episodes.length === 0
             ? `<div class="empty-state">Chưa có đợt tổn thương nào được ghi nhận.</div>`
             : `<div class="card-list">
-                ${episodes
+                ${page.items
                   .map(
                     (ep) => `
                   <div class="list-card">
@@ -2260,10 +2442,12 @@ export async function renderPatientLesionsView(root) {
                   .join('')}
               </div>`
         }
+        ${listPageControls(page,'les-page','Phân trang đợt tổn thương')}
       </div>
     `;
 
     focusHeadingOrMain();
+    attachListPagination(root,'les-page',delta=>{cache.episodePage+=delta},render);
     root.querySelector('#btn-les-back').addEventListener('click', () => navigate('/patient/records'));
     root.querySelector('#add-ep-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();

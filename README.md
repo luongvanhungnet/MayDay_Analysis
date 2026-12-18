@@ -50,4 +50,8 @@ Schema gốc gắn ảnh với hồ sơ và vị trí tổn thương. `UPLOAD_DI
 
 `CONNECTION_STRING` được dùng để xuất cấu trúc cloud. Trên `/api/health`, `data.ok` xác nhận kết nối, `data.native_schema` cho biết API đang dùng schema gốc và `data.schema_ready` kiểm tra nhóm bảng cần thiết của chế độ đang chạy.
 
+Mẫu **Phiếu khám mề đay – Chuyên môn** (`KHAM_MAY_DAY_CHUYEN_MON`) có 338 trường trong 13 mục, dựa trên tab Chuyên môn của `giao_dien_bac_si.html`. Nhập mẫu trên PostgreSQL schema gốc có sẵn mẫu `KHAM_MAY_DAY_DEMO` bằng `node --env-file=.env scripts/import-doctor-encounter-template.mjs`. Thêm `--cloud` để dùng `CONNECTION_STRING`. Lệnh có thể chạy lại mà không tạo mẫu trùng. Khi tạo hồ sơ **Tùy chỉnh**, chọn mẫu Chuyên môn. Sau khi tiếp nhận, bác sĩ nhập thông tin trong **Câu trả lời → Sửa câu trả lời**.
+
+Để bật lưu phần **Phiếu khám chi tiết**, áp dụng [migration](db/mayday-clinical-note.sql) bằng tài khoản sở hữu bảng của backend trên môi trường cần bật tính năng. Phiếu chi tiết và câu trả lời theo mẫu có nút lưu riêng.
+
 Nhà cung cấp OTP nhận HTTPS POST với `phone`, `otp` và `expires_in` qua `OTP_DELIVERY_URL`. Nếu có, `OTP_DELIVERY_TOKEN` sẽ được gửi làm Bearer token. Chế độ kiểm thử dùng adapter cục bộ. Backend lưu và quản lý nội dung thông báo, thiết bị đăng ký FCM và tệp ảnh cục bộ. Việc kết nối dịch vụ gửi push cần được kiểm thử riêng. Quy tắc phân loại bệnh án cần được bác sĩ cung cấp trước khi dùng thực tế.

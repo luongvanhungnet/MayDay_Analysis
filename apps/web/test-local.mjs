@@ -399,7 +399,7 @@ async function main() {
         recordEvidence(evidenceMap, 'GET /api/profile', 'UI_E2E_REAL', `${vp.name} hydrated after login`);
 
         // BN edits Profile via UI (PUT /api/profile)
-        await navTo(pBN, isMobile, 'Hồ sơ cá nhân');
+        await pBN.locator('#btn-header-profile').click();
         await pBN.waitForSelector('#btn-profile-edit');
         await pBN.click('#btn-profile-edit');
         await pBN.waitForSelector('#pe-career');

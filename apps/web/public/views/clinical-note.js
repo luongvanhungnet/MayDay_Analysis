@@ -86,7 +86,7 @@ export function bindClinicalNote(root,note,save,onDirty){
  noteSections.forEach(s=>{form.querySelector('#cn-section-'+s.key+' [data-note-count]').textContent=`${s.fields.filter(f=>data[f.key]).length}/${s.fields.length}`;});status.textContent=unsaved?'Đã chỉnh sửa · Chưa lưu':'Chưa có thay đổi';return data;};
  form.addEventListener('input',refresh);
  form.addEventListener('click',e=>{const add=e.target.closest('[data-note-add]'),remove=e.target.closest('[data-note-remove]');if(add){const key=add.dataset.noteAdd;const rows=add.parentElement.querySelector('[data-rows]');const next=Number(rows.lastElementChild?.dataset.row??-1)+1;rows.insertAdjacentHTML('beforeend',rowFields(defs.get(key),{},next));enhance();rows.lastElementChild.querySelector('input,select,textarea')?.focus();}if(remove){const box=remove.closest('[data-note-block]');remove.closest('[data-row]').remove();box.querySelector('[data-note-add]')?.focus();refresh();}});
- const groups=[...form.querySelectorAll('details')],expand=form.querySelector('#cn-expand');
+ const groups=[...form.querySelectorAll('.cw-note-fields > .cw-group')],expand=form.querySelector('#cn-expand');
  const syncExpand=()=>{const all=groups.every(d=>d.open);expand.setAttribute('aria-expanded',String(all));expand.textContent=all?'Thu gọn tất cả mục':'Mở tất cả mục';};groups.forEach(g=>g.addEventListener('toggle',syncExpand));
  expand.onclick=()=>{const open=!groups.every(d=>d.open);groups.forEach(d=>d.open=open);syncExpand();};
  form.querySelector('#cn-jump').onchange=e=>{const dest=groups.find(g=>g.id==='cn-section-'+e.target.value);if(dest){dest.open=true;dest.querySelector('summary').focus();dest.scrollIntoView({block:'start'});}e.target.value='';};

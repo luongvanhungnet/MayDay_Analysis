@@ -36,13 +36,14 @@ function field(question, answer) {
     default:
       control = `<textarea ${attributes} rows="2" maxlength="2000">${value}</textarea>`;
   }
+  const required = [true, 1, '1', 'true'].includes(question.is_required);
   const label = escapeHtml(question.question_text)
     + (question.unit ? ` (${escapeHtml(question.unit)})` : '')
-    + (question.is_required === '1' ? ' <span class="req-mark">*</span>' : '');
+    + (required ? ' <span class="cw-required">Bắt buộc</span>' : '');
   const code = escapeHtml(question.question_id);
   return question.type_question === 'checkbox'
-    ? `<fieldset id="${id}" class="encounter-field" data-encounter-q="${code}"><legend>${label}</legend>${control}</fieldset>`
-    : `<div class="field" data-encounter-q="${code}"><label for="${id}">${label}</label>${control}</div>`;
+    ? `<fieldset id="${id}" class="encounter-field cw-field" data-required="${required}" data-encounter-q="${code}"><legend>${label}</legend>${control}</fieldset>`
+    : `<div class="field cw-field" data-required="${required}" data-encounter-q="${code}"><label for="${id}">${label}</label>${control}</div>`;
 }
 
 export function renderEncounterSections(sections, saved) {

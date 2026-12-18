@@ -1,4 +1,4 @@
-import { setupShell, syncShell, avatar } from './shell-kit.js';
+import { setupShell, syncShell } from './shell-kit.js';
 import { icon } from './ui-kit.js';
 import {
   apiRequest,
@@ -54,7 +54,9 @@ const sidebarNav = document.getElementById('sidebar-nav');
 const mainContent = document.getElementById('main-content');
 const mobileBackdrop = document.getElementById('mobile-nav-backdrop');
 const navLinksEl = document.getElementById('nav-links');
-const sidebarUserCard = document.getElementById('sidebar-user-card');
+const headerNotiBtn = document.getElementById('btn-header-notifications');
+const footer = document.getElementById('md-footer');
+const skipLink = document.querySelector('.skip-link');
 const headerNotiBadge = document.getElementById('header-noti-badge');
 const headerProfileBtn = document.getElementById('btn-header-profile');
 const mobileMenuBtn = document.getElementById('btn-mobile-menu');
@@ -63,6 +65,16 @@ const envModePill = document.getElementById('env-mode-pill');
 
 const MOBILE_MQ = window.matchMedia('(max-width: 820px)');
 let mobileDrawerOpen = false;
+let desktopSidebarOpen = true;
+const HEADER_TOOLS = [
+  { path: '/notifications', label: 'Thông báo' },
+  { path: '/profile', label: 'Hồ sơ cá nhân' },
+];
+function openProfile() {
+  return navigate('/profile', {
+    origin: { type: 'caller', label: 'Quay lại', path: window.location.pathname },
+  });
+}
 
 function getRoleNavItems(role) {
   if (role === 'admin') {
@@ -72,8 +84,6 @@ function getRoleNavItems(role) {
       { path: '/admin/roles', label: 'Vai trò & Quyền' },
       { path: '/admin/templates', label: 'Mẫu phiếu' },
       { path: '/staff/queue', label: 'Hàng đợi khám' },
-      { path: '/notifications', label: 'Thông báo' },
-      { path: '/profile', label: 'Hồ sơ cá nhân' },
     ];
   }
   if (role === 'patient') {
@@ -82,16 +92,12 @@ function getRoleNavItems(role) {
       { path: '/patient/tracking/uas7', label: 'Theo dõi · UAS7' },
       { path: '/patient/tracking/lesions', label: 'Theo dõi · Tổn thương' },
       { path: '/library', label: 'Thư viện ảnh' },
-      { path: '/notifications', label: 'Thông báo' },
-      { path: '/profile', label: 'Hồ sơ cá nhân' },
     ];
   }
   if (role === 'nurse') {
     return [
       { path: '/staff/queue', label: 'Hàng đợi khám' },
       { path: '/library', label: 'Thư viện ảnh' },
-      { path: '/notifications', label: 'Thông báo' },
-      { path: '/profile', label: 'Hồ sơ cá nhân' },
     ];
   }
   if (role === 'doctor') {
@@ -100,79 +106,58 @@ function getRoleNavItems(role) {
       { path: '/staff/patients', label: 'Tìm bệnh nhân' },
       ...(appState.nativeSchema ? [{ path: '/staff/templates', label: 'Mẫu khám của tôi' }] : []),
       { path: '/library', label: 'Thư viện ảnh' },
-      { path: '/notifications', label: 'Thông báo' },
-      { path: '/profile', label: 'Hồ sơ cá nhân' },
     ];
   }
   return [];
 }
 
-function syncMobileDrawerA11y() {
-  document.getElementById('md-footer').inert = Boolean(appState.user && MOBILE_MQ.matches && mobileDrawerOpen);
-  if (!appState.user) {
-    sidebarNav.inert = false;
-    sidebarNav.removeAttribute('aria-hidden');
-    sidebarNav.removeAttribute('role');
-    sidebarNav.removeAttribute('aria-modal');
-    sidebarNav.removeAttribute('aria-labelledby');
-    appHeader.inert = false;
-    mainContent.inert = false;
-    return;
-  }
+function syncSidebar() {
+  const signedIn = Boolean(appState.user);
+  const mobile = MOBILE_MQ.matches;
+  const drawer = signedIn && mobile && mobileDrawerOpen;
+  const expanded = signedIn && (mobile ? drawer : desktopSidebarOpen);
 
-  if (!MOBILE_MQ.matches) {
-    mobileDrawerOpen = false;
-    sidebarNav.classList.remove('open');
-    mobileBackdrop.hidden = true;
-    sidebarNav.inert = false;
-    sidebarNav.removeAttribute('aria-hidden');
-    sidebarNav.removeAttribute('role');
-    sidebarNav.removeAttribute('aria-modal');
-    sidebarNav.removeAttribute('aria-labelledby');
-    appHeader.inert = false;
-    mainContent.inert = false;
-    mobileMenuBtn.setAttribute('aria-expanded', 'false');
-    return;
-  }
-
-  if (mobileDrawerOpen) {
-    sidebarNav.classList.add('open');
-    mobileBackdrop.hidden = false;
-    sidebarNav.inert = false;
-    sidebarNav.removeAttribute('aria-hidden');
+  // Keep the closed mobile drawer mounted for its slide animation, but remove it
+  // from keyboard interaction and the accessibility tree.
+  sidebarNav.hidden = !signedIn || (!mobile && !expanded);
+  sidebarNav.classList.toggle('open', drawer);
+  sidebarNav.inert = !expanded;
+  mobileBackdrop.hidden = !drawer;
+  if (expanded) sidebarNav.removeAttribute('aria-hidden');
+  else sidebarNav.setAttribute('aria-hidden', 'true');
+  if (drawer) {
     sidebarNav.setAttribute('role', 'dialog');
     sidebarNav.setAttribute('aria-modal', 'true');
     sidebarNav.setAttribute('aria-labelledby', 'sidebar-drawer-title');
-    appHeader.inert = true;
-    mainContent.inert = true;
-    mobileMenuBtn.setAttribute('aria-expanded', 'true');
   } else {
-    sidebarNav.classList.remove('open');
-    mobileBackdrop.hidden = true;
-    sidebarNav.inert = true;
-    sidebarNav.setAttribute('aria-hidden', 'true');
-    sidebarNav.removeAttribute('role');
-    sidebarNav.removeAttribute('aria-modal');
-    sidebarNav.removeAttribute('aria-labelledby');
-    appHeader.inert = false;
-    mainContent.inert = false;
-    mobileMenuBtn.setAttribute('aria-expanded', 'false');
+    for (const name of ['role', 'aria-modal', 'aria-labelledby']) sidebarNav.removeAttribute(name);
   }
+
+  for (const background of [appHeader, mainContent, footer, skipLink]) background.inert = drawer;
+  mobileMenuBtn.setAttribute('aria-expanded', String(expanded));
+  const label = expanded ? 'Thu gọn menu điều hướng' : 'Mở menu điều hướng';
+  mobileMenuBtn.setAttribute('aria-label', label);
+  mobileMenuBtn.title = label;
 }
 
-function openMobileNav() {
-  mobileDrawerOpen = true;
-  syncMobileDrawerA11y();
-  closeMobileBtn?.focus();
+function toggleSidebar() {
+  if (!appState.user) return;
+  if (MOBILE_MQ.matches) {
+    if (mobileDrawerOpen) return closeMobileNav(true);
+    mobileDrawerOpen = true;
+    syncSidebar();
+    closeMobileBtn.focus();
+  } else {
+    desktopSidebarOpen = !desktopSidebarOpen;
+    syncSidebar();
+  }
 }
 
 function closeMobileNav(restoreFocus = false) {
   const wasOpen = mobileDrawerOpen;
   mobileDrawerOpen = false;
-  syncMobileDrawerA11y();
-  if (restoreFocus && wasOpen && MOBILE_MQ.matches) {
-    mobileMenuBtn?.focus();
-  }
+  syncSidebar();
+  if (restoreFocus && wasOpen && MOBILE_MQ.matches) mobileMenuBtn.focus();
 }
 
 document.addEventListener('keydown', (e) => {
@@ -199,11 +184,17 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-MOBILE_MQ.addEventListener('change', syncMobileDrawerA11y);
+MOBILE_MQ.addEventListener('change', () => {
+  const active = document.activeElement;
+  const focusMayBeHidden = sidebarNav.contains(active) && (active === closeMobileBtn || MOBILE_MQ.matches || !desktopSidebarOpen);
+  mobileDrawerOpen = false;
+  syncSidebar();
+  if (focusMayBeHidden && appState.user) mobileMenuBtn.focus();
+});
 
 const navGlyph = {
   '/patient/records':'record', '/patient/tracking/uas7':'chart', '/patient/tracking/lesions':'layers',
-  '/library':'photos', '/notifications':'bell', '/profile':'user', '/staff/queue':'queue',
+  '/library':'photos', '/staff/queue':'queue',
   '/staff/patients':'search', '/staff/templates':'record', '/admin/facilities':'building',
   '/admin/users':'team', '/admin/roles':'shield', '/admin/templates':'record'
 };
@@ -221,48 +212,39 @@ function sectionLabel(path) {
 function syncHeaderAndSidebar(currentPath) {
   const user = appState.user;
   const context = document.getElementById('view-context');
-  syncShell(user, user ? getRoleNavItems(user.role) : []);
+  const items = user ? getRoleNavItems(user.role) : [];
+  syncShell(user, user ? [...items, ...HEADER_TOOLS] : []);
   context.hidden = !user;
   document.getElementById('app-shell').classList.toggle('is-public', !user);
   if (!user) {
     appHeader.hidden = true;
-    sidebarNav.hidden = true;
     mobileDrawerOpen = false;
-    syncMobileDrawerA11y();
+    desktopSidebarOpen = true;
+    navLinksEl.replaceChildren();
+    syncSidebar();
     return;
   }
 
   appHeader.hidden = false;
-  sidebarNav.hidden = false;
   if (envModePill) envModePill.hidden = !appState.fixtureConfig.fixtureMode;
 
   document.getElementById('workspace-label').textContent = 'Không gian ' + user.roleLabel.toLocaleLowerCase('vi');
   document.getElementById('section-label').textContent = sectionLabel(currentPath);
-  sidebarUserCard.innerHTML = `
-    ${avatar(user)}
-    <div class="user-identity"><div class="sidebar-user-name">${escapeHtml(user.name)}</div>
-    <div class="sidebar-user-meta">${escapeHtml(user.roleLabel)} · <span class="mono">${escapeHtml(user.phoneMasked)}</span></div></div>
-  `;
-
-  if (appState.unreadCount > 0) {
-    headerNotiBadge.textContent = String(appState.unreadCount);
-    headerNotiBadge.hidden = false;
-  } else {
-    headerNotiBadge.hidden = true;
+  for (const [route, button] of [['/notifications', headerNotiBtn], ['/profile', headerProfileBtn]]) {
+    if (currentPath === route) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
   }
+  const unread = appState.unreadCount;
+  headerNotiBadge.textContent = String(unread);
+  headerNotiBadge.hidden = unread <= 0;
+  headerNotiBtn.setAttribute('aria-label', unread > 0 ? `Hộp thư thông báo · ${unread} chưa đọc` : 'Hộp thư thông báo');
 
-  const items = getRoleNavItems(user.role);
   navLinksEl.innerHTML = items
     .map((it) => {
       const isActive = currentPath === it.path || (it.path !== '/' && currentPath.startsWith(`${it.path}/`));
       return `
         <button type="button" class="nav-item ${isActive ? 'active' : ''}" ${isActive ? 'aria-current="page"' : ''} data-nav-path="${escapeHtml(it.path)}">
           ${icon(navGlyph[it.path])}<span>${escapeHtml(it.label)}</span>
-          ${
-            it.path === '/notifications' && appState.unreadCount > 0
-              ? `<span class="badge badge-danger-solid">${appState.unreadCount}</span>`
-              : ''
-          }
         </button>
       `;
     })
@@ -270,19 +252,12 @@ function syncHeaderAndSidebar(currentPath) {
 
   navLinksEl.querySelectorAll('[data-nav-path]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      closeMobileNav(false);
-      const target = btn.dataset.navPath;
-      if (target === '/profile') {
-        await navigate('/profile', {
-          origin: { type: 'caller', label: 'Quay lại', path: currentPath },
-        });
-      } else {
-        await navigate(target);
-      }
+      closeMobileNav(true);
+      await navigate(btn.dataset.navPath);
     });
   });
 
-  syncMobileDrawerA11y();
+  syncSidebar();
 }
 
 async function hydrateSessionProfile() {
@@ -459,18 +434,13 @@ async function renderPage(pathname, { forceReadback = false } = {}) {
 }
 
 // ---- Global Shell Controls ----
-setupShell(navigate);
-mobileMenuBtn.addEventListener('click', openMobileNav);
+setupShell(path => path === '/profile' ? openProfile() : navigate(path));
+mobileMenuBtn.addEventListener('click', toggleSidebar);
 closeMobileBtn.addEventListener('click', () => closeMobileNav(true));
 mobileBackdrop.addEventListener('click', () => closeMobileNav(true));
 
 document.getElementById('btn-header-notifications').addEventListener('click', () => navigate('/notifications'));
-headerProfileBtn.addEventListener('click', () =>
-  navigate('/profile', { origin: { type: 'caller', label: 'Quay lại', path: window.location.pathname } })
-);
-document.getElementById('btn-open-new-session').addEventListener('click', () => {
-  window.open('/login', '_blank', 'noopener');
-});
+headerProfileBtn.addEventListener('click', openProfile);
 
 document.getElementById('btn-logout').addEventListener('click', async () => {
   closeMobileNav(false);

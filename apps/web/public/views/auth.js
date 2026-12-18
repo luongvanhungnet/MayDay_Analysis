@@ -1,3 +1,4 @@
+import {mountQuickInputs} from '../quick-inputs.js';
 import { attachProfilePhoto } from '../shell-kit.js';
 import { authPanel } from '../ui-kit.js';
 import {
@@ -247,6 +248,7 @@ export async function renderSignupView(root) {
 
   focusHeadingOrMain();
   const form = root.querySelector('#signup-form');
+  mountQuickInputs(form,'#su-gender');
   form.addEventListener('input', () => {
     dirty = true;
   });
@@ -690,6 +692,7 @@ export async function renderProfileView(root, onUserUpdated) {
       `;
       focusHeadingOrMain();
       const form = root.querySelector('#prof-edit-form');
+      mountQuickInputs(form,'#pe-gender,#pe-career');
       form.addEventListener('input', () => {
         dirty = true;
       });

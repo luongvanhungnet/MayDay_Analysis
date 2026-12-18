@@ -73,7 +73,7 @@ export function syncShell(user,items=[]) {
     locationKey=location; branch=null; displayContact();
     if(location)apiRequest('/api/branches/'+encodeURIComponent(branchId)).then(r=>{if(locationKey===location&&r.ok){branch=r.data;displayContact();}}).catch(()=>{});
   }
-  if(!user){el('btn-header-profile').replaceChildren();el('sidebar-user-card').replaceChildren();return;}
+  if(!user){el('btn-header-profile').replaceChildren();return;}
   const btn=el('btn-header-profile'); btn.innerHTML=avatar(user)+'<span class="md-name">'+escapeHtml(user.name)+'</span>';
   btn.setAttribute('aria-label','Hồ sơ cá nhân: '+user.name);
 }

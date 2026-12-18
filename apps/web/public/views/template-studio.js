@@ -9,6 +9,8 @@ export async function renderTemplateStudio(root) {
   clearDirtyGuard();
   let selected = null;
   let dirty = false;
+  let catalogPage=1;
+  const catalogPageSize=10;
   setDirtyGuard(() => dirty);
 
   async function request(path, method, body) {
@@ -71,13 +73,29 @@ export async function renderTemplateStudio(root) {
     dirty = false;
     const alert = '<div id="studio-error" class="inline-notice notice-danger" role="alert" hidden></div>';
     if (!selected) {
+      const rows=Array.isArray(response.data)?response.data:[];
+      const totalPages=Math.max(1,Math.ceil(rows.length/catalogPageSize));
+      catalogPage=Math.min(catalogPage,totalPages);
+      const currentRows=rows.slice((catalogPage-1)*catalogPageSize,catalogPage*catalogPageSize);
       root.innerHTML = `<div class="page-header"><h1 class="page-title">Mẫu khám của tôi</h1></div>${alert}
-        <div class="card card-list">${response.data.length ? response.data.map(t=>`<div class="list-card">
+        <div class="card card-list">${currentRows.length ? currentRows.map(t=>`<div class="list-card">
           <button type="button" class="btn btn-outline" data-studio-open="${escapeHtml(t.id)}">${escapeHtml(t.name)}</button>
           <span>${escapeHtml(t.code)} · v${escapeHtml(t.version)} · ${escapeHtml(statuses[t.status])}</span></div>`).join('') : '<p>Chưa có mẫu khám.</p>'}</div>
+        ${totalPages>1?`<nav class="pagination-bar" aria-label="Phân trang mẫu khám">
+          <span>Trang ${catalogPage}/${totalPages} · ${rows.length} mẫu</span>
+          <button id="studio-prev" type="button" class="btn btn-outline btn-sm" ${catalogPage<=1?'disabled':''}>Trang trước</button>
+          <button id="studio-next" type="button" class="btn btn-outline btn-sm" ${catalogPage>=totalPages?'disabled':''}>Trang sau</button>
+        </nav>`:''}
         <form id="studio-new" class="card form-stack"><h2 class="card-title">Tạo bản nháp</h2>${templateFields(null)}
           <button type="submit" class="btn btn-primary">Tạo mẫu</button></form>`;
       submit('studio-new',endpoint,'POST',templatePayload,async data=>{selected=data.id;await load();});
+      const changePage=async delta=>{
+        if(dirty&&!await confirmDialog({title:'Bỏ thay đổi chưa lưu?',confirmLabel:'Bỏ thay đổi'}))return;
+        catalogPage+=delta;
+        await load();
+      };
+      root.querySelector('#studio-prev')?.addEventListener('click',()=>changePage(-1));
+      root.querySelector('#studio-next')?.addEventListener('click',()=>changePage(1));
       root.querySelectorAll('[data-studio-open]').forEach(button=>button.addEventListener('click',()=>{selected=Number(button.dataset.studioOpen);void load();}));
     } else {
       const template = response.data;

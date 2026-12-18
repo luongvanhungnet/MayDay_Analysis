@@ -9,7 +9,8 @@ export const nativeRecordFrom=`from hosobenhan h
  join nguoi n on n.ma_nguoi=a.ma_nguoi
  left join maubieu m on m.ma_mau=h.ma_mau_ban_dau
  left join lateral (
-   select p.ma_phien_kham,p.ma_bac_si,p.ma_mau,p.dan_do
+   select p.ma_phien_kham,p.ma_bac_si,p.ma_mau,p.dan_do,p.ngay_kham,p.lan_kham_thu,
+    p.ngay_hen_tai_kham,p.loai_phien_kham
    from phienkham p where p.ma_ho_so=h.ma_ho_so
    order by p.lan_kham_thu desc,p.ma_phien_kham desc limit 1
  ) encounter on true

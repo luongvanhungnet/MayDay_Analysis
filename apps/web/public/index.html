@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="/tokens.css" />
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/care-content.css" />
+  <link rel="stylesheet" href="/clinical-workspace.css" />
 </head>
 <body>
   <a href="#main-content" class="skip-link">Chuyển đến nội dung chính</a>
@@ -30,7 +31,8 @@
         <button
           type="button"
           id="btn-mobile-menu"
-          class="icon-btn mobile-only"
+          class="icon-btn md-menu-toggle"
+          title="Mở menu điều hướng"
           aria-label="Mở menu điều hướng"
           aria-controls="sidebar-nav"
           aria-expanded="false"
@@ -73,14 +75,10 @@
           <button type="button" id="btn-close-mobile-menu" class="icon-btn mobile-only" aria-label="Đóng menu điều hướng">✕</button>
         </div>
 
-        <div id="sidebar-user-card" class="sidebar-user-card"></div>
         <p class="rail-title">Điều hướng</p>
         <nav id="nav-links" class="nav-links" aria-label="Danh mục chức năng"></nav>
 
         <div class="sidebar-footer">
-          <button type="button" id="btn-open-new-session" class="btn btn-outline btn-block btn-sm">
-            Mở phiên mới (tab riêng)
-          </button>
           <button type="button" id="btn-logout" class="btn btn-danger-soft btn-block btn-sm">
             Đăng xuất
           </button>

@@ -1,3 +1,4 @@
+import {mountQuickInputs} from '../quick-inputs.js';
 import {apiRequest, escapeHtml, renderSkeleton, showToast} from '../api.js';
 import {appState, clearDirtyGuard, focusHeadingOrMain, getCurrentOrigin, goBackToOrigin, navigate, setDirtyGuard} from '../router.js';
 
@@ -43,7 +44,7 @@ export async function renderNativeIntake(root) {
   let dirty = false;
   setDirtyGuard(() => dirty);
   root.innerHTML = `${back}<div class="page-header"><h1 class="page-title">Phiếu tiếp nhận khám</h1></div>
-    <form id="native-intake-form" class="card form-stack">
+    <form id="native-intake-form" class="card form-stack compact-intake">
       <p>Bác sĩ sẽ xem các câu trả lời khi tiếp nhận phiếu.</p>
       <div id="native-intake-error" class="inline-notice notice-danger" role="alert" hidden></div>
       <section class="care-panel" aria-labelledby="intake-check-title">
@@ -51,18 +52,26 @@ export async function renderNativeIntake(root) {
         <p id="intake-check-summary" aria-live="polite"></p><progress class="care-meter" id="intake-check-meter" aria-label="Tiến độ các mục bắt buộc" max="1" value="0"></progress>
         <details><summary class="care-checklink">Xem và chuyển tới từng mục</summary><ul id="intake-check-list" class="care-checklist"></ul></details>
       </section>
-      ${patient ? '<label for="native-patient-phone">Số điện thoại bệnh nhân</label><input id="native-patient-phone" type="tel" required />' : ''}
-      ${isDoctor ? '<label for="native-record-type">Loại bệnh án do bác sĩ chọn</label><select id="native-record-type"><option value="TUY_CHINH">Theo mẫu khám</option><option value="CAP">Cấp tính</option><option value="MAN">Mạn tính</option></select>' : ''}
+      <div class="care-intake-meta">
+      ${patient ? '<div class="field"><label for="native-patient-phone">Số điện thoại bệnh nhân</label><input id="native-patient-phone" type="tel" required /></div>' : ''}
+      ${isDoctor ? '<div class="field"><label for="native-record-type">Loại bệnh án do bác sĩ chọn</label><select id="native-record-type"><option value="TUY_CHINH">Theo mẫu khám</option><option value="CAP">Cấp tính</option><option value="MAN">Mạn tính</option></select></div>' : ''}
       <div id="native-template-field" class="field">
       <label for="native-intake-template">Mẫu khám</label>
-      <select id="native-intake-template" required>${templates.length ? templates.map((t) => `<option value="${escapeHtml(t.code)}">${escapeHtml(t.name)}</option>`).join('') : '<option value="">Chưa có mẫu</option>'}</select></div>
-      ${(screening.phan||[]).map((section, si) => `<fieldset class="care-section"><legend><span class="care-kicker">Phần ${si + 1}</span>${escapeHtml(section.tieu_de)}</legend>${section.cau_hoi.map((q, qi) =>
-        `<fieldset class="field" data-question-key="${si}:${qi}"><legend>${escapeHtml(q.noi_dung)}${q.bat_buoc && !q.dieu_kien_hien_thi ? ' *' : ''}</legend>${input(q)}</fieldset>`).join('')}</fieldset>`).join('')}
+      <select id="native-intake-template" required>${templates.length ? templates.map((t) => `<option value="${escapeHtml(t.code)}">${escapeHtml(t.name)}</option>`).join('') : '<option value="">Chưa có mẫu</option>'}</select></div></div>
+      <nav class="care-intake-jump" aria-label="Phần trong phiếu tiếp nhận">${(screening.phan||[]).map((section, si) => `<button type="button" class="btn btn-outline btn-sm" data-intake-jump="${si}">${si+1}. ${escapeHtml(section.tieu_de)}</button>`).join('')}</nav>
+      ${(screening.phan||[]).map((section, si) => `<fieldset class="care-section" id="intake-section-${si}" tabindex="-1"><legend><span class="care-kicker">Phần ${si + 1}</span>${escapeHtml(section.tieu_de)}</legend><div class="care-input-grid">${section.cau_hoi.map((q, qi) =>
+        `<fieldset class="field" data-question-key="${si}:${qi}"><legend>${escapeHtml(q.noi_dung)}${q.bat_buoc && !q.dieu_kien_hien_thi ? ' *' : ''}</legend>${input(q)}</fieldset>`) .join('')}</div></fieldset>`).join('')}
       <div class="form-actions"><button id="btn-native-intake-send" class="btn btn-primary" type="submit">Gửi phiếu tiếp nhận</button></div>
     </form>`;
   focusHeadingOrMain();
   root.querySelector('#btn-native-intake-back').addEventListener('click', () => goBackToOrigin(origin));
   const form = root.querySelector('#native-intake-form');
+  mountQuickInputs(form, '.care-input-grid select,.care-input-grid input[type=number],#native-intake-template,#native-record-type');
+  form.querySelectorAll('[data-intake-jump]').forEach(button=>button.addEventListener('click',()=>{
+    const section=form.querySelector(`#intake-section-${button.dataset.intakeJump}`);
+    section?.scrollIntoView({block:'start'});
+    section?.focus({preventScroll:true});
+  }));
   const recordType = form.querySelector('#native-record-type');
   const template = form.querySelector('#native-intake-template');
   recordType?.addEventListener('change', () => {

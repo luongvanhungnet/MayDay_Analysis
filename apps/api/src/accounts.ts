@@ -177,7 +177,8 @@ async function doctorPatients(c:Context){
  const filtered=`with visits as (${visits})
   select a.ma_tai_khoan as user_id,n.ho_ten as full_name,n.so_dien_thoai as phone,
    case n.gioi_tinh when 'Nam' then 'male' when 'Nu' then 'female' when 'Khac' then 'other' end as gender,
-   extract(year from n.ngay_sinh)::int as year_of_birth
+   extract(year from n.ngay_sinh)::int as year_of_birth,
+   extract(year from age((now() at time zone 'Asia/Ho_Chi_Minh')::date,n.ngay_sinh))::int as patient_age
   from benhnhan b join nguoi n on n.ma_nguoi=b.ma_benh_nhan join taikhoan a using(ma_nguoi)
   where ${visibleAccount} and a.trang_thai_hoat_dong and (
     exists(select 1 from visits where person=b.ma_benh_nhan and branch=$1)

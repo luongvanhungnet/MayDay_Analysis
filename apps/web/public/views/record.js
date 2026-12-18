@@ -1,3 +1,4 @@
+import {mountQuickInputs} from '../quick-inputs.js';
 import {
   apiRequest,
   hydrateAuthImages,
@@ -24,6 +25,15 @@ import {
 } from '../router.js';
 import { buildUas7WeekModel, openAuthImageViewer } from './patient.js';
 import { bindEncounterForm, renderEncounterSections } from './encounter-form.js';
+
+import { renderClinicalNote, bindClinicalNote } from './clinical-note.js';
+
+const notBlank = value => value !== null && value !== undefined && String(value).trim() !== '';
+const calendarDate = value => { if (!notBlank(value)) return ''; const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value)); return m ? m[3]+'/'+m[2]+'/'+m[1] : String(value); };
+const sexLabel = value => ({Nam:'Nam',Nu:'Nữ',male:'Nam',female:'Nữ',khac:'Khác'})[value] || value;
+const mustFill = q => [true,1,'1','true'].includes(q?.is_required);
+const showFact = ([label,value]) => `<div><dt>${escapeHtml(label)}</dt><dd ${notBlank(value)?'':'class="cw-empty"'}>${escapeHtml(notBlank(value)?value:'Chưa ghi nhận')}</dd></div>`;
+const factsGroup = (title,facts) => `<section><h3>${escapeHtml(title)}</h3><dl class="cw-facts">${facts.map(showFact).join('')}</dl></section>`;
 
 function newIdempotencyKey(prefix) {
   const rand =
@@ -58,6 +68,12 @@ export async function renderClinicalRecordView(root, recordId) {
   let completionGuidance = '';
   let subMode = null; // null | 'edit_answers' | 'rx_form' | 'rx_review' | 'lab_form' | 'lab_review'
   let dirty = false;
+  let noteDirty = false;
+  let clinicalNote = null;
+  const canReadNote = r => isAssignedDoctor(r);
+  const mayLeave = async () => (!dirty && !noteDirty) || await confirmDialog({
+    title:'Rời phiếu chưa lưu?', message:'Các thay đổi chưa lưu trên trang sẽ bị bỏ.', confirmLabel:'Bỏ thay đổi', cancelLabel:'Tiếp tục điền', danger:true,
+  });
 
   const isOpenRecord = (r) => r && !['completed', 'cancelled'].includes(r.status);
   const isAssignedDoctor = (r) =>
@@ -114,6 +130,7 @@ export async function renderClinicalRecordView(root, recordId) {
       return false;
     }
 
+    clinicalNote=null;
     record = recRes.data;
     summary = sumRes.ok ? sumRes.data : record;
 
@@ -142,6 +159,10 @@ export async function renderClinicalRecordView(root, recordId) {
 
   const loadTabData = async () => {
     if (!record || appState.user.role === 'admin') return;
+    if (activeTab === 'answers' && canReadNote(record) && !clinicalNote) {
+      const nr=await apiRequest(`/api/medical_records/${encodeURIComponent(record.medical_record_id)}/clinical-note`);
+      clinicalNote=nr.ok&&typeof nr.data?.available==='boolean'?nr.data:{available:false,message:nr.ok?'dịch vụ phiếu chi tiết chưa sẵn sàng.':nr.message};
+    }
     if (activeTab === 'images' && appState.nativeSchema) {
       const res = await apiRequest(`/api/image-attachments/record/${encodeURIComponent(record.medical_record_id)}`);
       recordImages = res.ok ? res.data : [];
@@ -189,7 +210,7 @@ export async function renderClinicalRecordView(root, recordId) {
 
   const render = async (focusQuestionId, sectionControl) => {
     const perms = computePermissions(record);
-    setDirtyGuard(() => Boolean(subMode && dirty));
+    setDirtyGuard(() => Boolean(noteDirty || (subMode && dirty)));
     appState.viewCache.recordTabs[recKey] = activeTab;
 
     // ---- SUBMODE: PRESCRIPTION FORM / REVIEW (POST /api/prescriptions) ----
@@ -692,9 +713,27 @@ export async function renderClinicalRecordView(root, recordId) {
         <ul>${s.questions.map(q=>`<li>${escapeHtml(q.question_text || q.question_id)} <span class="care-check-state" data-done="${hasSaved(q.question_id)}">${hasSaved(q.question_id)?'✓ Đã lưu':'Chưa điền'}</span></li>`).join('')}</ul></details>`).join('')}
       </section>`;
     let tabBodyHtml = '';
+    const profile=record.patient_profile ?? summary.patient_profile;
+    const canSeeProfile=Boolean(profile)&&!perms.isAdminAuditOnly;
+    const p=profile??{};
+    const birth=record.patient_year_of_birth??(p.date_of_birth && String(p.date_of_birth).slice(0,4));
+    const birthAge=[birth,notBlank(record.patient_age)?record.patient_age+' tuổi':''].filter(notBlank).join(' · ');
+    const visitNumber=Number(record.visit_number);
+    const visitExplicit=record.visit_type;
+    const visitLabel=notBlank(visitExplicit)?({TAI_KHAM:'Tái khám',KHAM_LAN_DAU:'Khám lần đầu',LAN_DAU:'Khám lần đầu',KHAM_DAU:'Khám lần đầu'}[visitExplicit]||visitExplicit): (Number.isInteger(visitNumber)&&visitNumber>0?(visitNumber>1?'Tái khám':'Khám lần đầu'):'');
+    const detailProfile=canSeeProfile?`<section class="card cw-profile" aria-labelledby="cw-profile-title"><span class="care-kicker">Thông tin người bệnh</span><h2 id="cw-profile-title">Hồ sơ hành chính</h2>
+      ${factsGroup('Định danh & liên hệ',[['Họ và tên',record.patient_name],['Mã HIS',p.his_code],['Ngày sinh',calendarDate(p.date_of_birth)],['Năm sinh · Tuổi',birthAge],['Giới tính',sexLabel(record.patient_gender)],['Số điện thoại',p.phone],['Nghề nghiệp',p.career],['Dân tộc',p.ethnicity],['Nơi làm việc',p.work_place]])}
+      ${factsGroup('Địa chỉ thường trú',[['Số nhà, thôn, phố',p.hamlet_address],['Xã / phường',p.commune_address],['Tỉnh / thành phố',p.city_address]])}
+      ${factsGroup('Bảo hiểm y tế & người nhà',[['Số thẻ BHYT',p.health_insurance_number],['BHYT giá trị đến',calendarDate(p.health_insurance_valid_until)],['Họ tên, địa chỉ người nhà',p.next_of_kin],['Điện thoại người nhà',p.next_of_kin_phone]])}
+      ${factsGroup('Lần khám',[['Loại lượt khám',visitLabel],['Lần khám thứ',record.visit_number],['Ngày khám',calendarDate(record.exam_date)],['Thời điểm khám lần đầu',record.exam_started_at?formatTime(record.exam_started_at):''],['Ngày hẹn tái khám',calendarDate(record.follow_up_date)]])}</section>`:'';
+    const editorAllowed=perms.canEditAnswers&&(appState.nativeSchema?allTemplateQuestions().length>0:answers.length>0);
+    const openFormAction=editorAllowed||canReadNote(record)?`<button class="btn btn-primary btn-sm" type="button" data-open-clinical-form>${isOpenRecord(record)?'Mở phiếu khám':'Xem phiếu khám'}</button>`:'';
+
 
     if (activeTab === 'overview') {
       tabBodyHtml = `
+        ${!perms.isAdminAuditOnly?`<div class="cw-intro"><div><span class="care-kicker">Không gian khám</span><strong>Thông tin lần khám & phiếu chuyên môn</strong></div>${openFormAction}</div>`:''}
+        ${detailProfile}
         ${sectionChecklist}
         <div class="rec-overview">
           <section class="card">
@@ -716,49 +755,38 @@ export async function renderClinicalRecordView(root, recordId) {
       `;
     } else if (activeTab === 'answers') {
       if (subMode === 'edit_answers') {
-        tabBodyHtml = `
-          <div class="card">
-            <h2 class="card-title" style="margin-bottom:10px;">Chỉnh sửa câu trả lời (${escapeHtml(formatRecordCode(record.medical_record_id))})</h2>
-            <p class="muted" style="margin-top:0;">Kiểm tra lại thông tin trước khi lưu câu trả lời.</p>
-            <div id="ea-err" class="inline-notice notice-danger" role="alert" style="margin-bottom:10px;" hidden></div>
-            <form id="edit-ans-form" class="form-stack">
-              ${appState.nativeSchema ? renderEncounterSections(template?.sections || [], savedClinical) : answers
-                .map((a) => {
-                  const meta = questionMeta(a.question_id);
-                  const q = meta.question;
-                  const opts = q?.options || [];
-                  if (q && ['radio', 'select'].includes(q.type_question) && opts.length) {
-                    return `
-                      <div class="field">
-                        <label for="ea-${escapeHtml(a.question_id)}">${escapeHtml(q.question_text)}</label>
-                        <select id="ea-${escapeHtml(a.question_id)}" data-ea-qid="${escapeHtml(a.question_id)}" data-ea-kind="option">
-                          ${opts
-                            .map(
-                              (o) =>
-                                `<option value="${escapeHtml(o.id)}" data-opt-text="${escapeHtml(o.option_text)}" ${
-                                  Number(a.question_option_id) === Number(o.id) ? 'selected' : ''
-                                }>${escapeHtml(o.option_text)}</option>`
-                            )
-                            .join('')}
-                        </select>
-                      </div>
-                    `;
-                  }
-                  return `
-                    <div class="field">
-                      <label for="ea-${escapeHtml(a.question_id)}">${escapeHtml(q?.question_text || a.question_id)}</label>
-                      <textarea id="ea-${escapeHtml(a.question_id)}" data-ea-qid="${escapeHtml(a.question_id)}" data-ea-kind="text">${escapeHtml(a.answer_text || '')}</textarea>
-                    </div>
-                  `;
-                })
-                .join('')}
-              <div class="form-actions">
-                <button type="button" id="btn-ea-cancel" class="btn btn-outline">Hủy</button>
-                <button type="submit" id="btn-ea-save" class="btn btn-primary">Lưu thay đổi</button>
-              </div>
-            </form>
-          </div>
-        `;
+        // Older records only allow editing previously saved answers.
+        const byQid=new Map(answers.map(a=>[String(a.question_id),a]));
+        const visible=sections.map(s=>({...s,questions:s.questions.filter(q=>byQid.has(String(q.question_id)))})).filter(s=>s.questions.length);
+        const known=new Set(visible.flatMap(s=>s.questions.map(q=>String(q.question_id))));
+        const extras=answers.filter(a=>!known.has(String(a.question_id))).map(a=>({question_id:a.question_id,question_text:a.question_text||a.question_id}));
+        const formGroups=extras.length?[...visible,{title:'Các câu trả lời khác',questions:extras}]:visible;
+        const renderAnswerField=q=>{
+          const a=byQid.get(String(q.question_id))??{};
+          const id='ea-'+escapeHtml(q.question_id),qkey=escapeHtml(q.question_id),opts=q.options||[],wasSaved=hasSaved(q.question_id);
+          const label=`<label for="${id}">${escapeHtml(q.question_text||q.question_id)}${mustFill(q)?' <span class="cw-required">Bắt buộc</span>':''}</label>`;
+          let html;
+          if(q.type_question==='checkbox' && appState.nativeSchema){
+            const selected=a.answer_value?.selected_values||[];
+            html=`<select id="${id}" multiple data-ea-kind="multiple" data-ea-qid="${qkey}">${opts.map(o=>`<option value="${escapeHtml(o.option_value)}" ${selected.includes(o.option_value)?'selected':''}>${escapeHtml(o.option_text)}</option>`).join('')}</select>`;
+          }else if(q.type_question==='boolean'&&appState.nativeSchema){
+            html=`<select id="${id}" data-ea-kind="text" data-ea-qid="${qkey}"><option value="">Chưa điền</option><option value="true" ${String(a.answer_text)==='true'?'selected':''}>Có</option><option value="false" ${String(a.answer_text)==='false'?'selected':''}>Không</option></select>`;
+          }else if(['radio','select'].includes(q.type_question)&&opts.length){
+            html=`<select id="${id}" data-ea-kind="option" data-ea-qid="${qkey}"><option value="">Chưa điền</option>${opts.map(o=>`<option value="${escapeHtml(o.id)}" data-opt-text="${escapeHtml(o.option_text)}" ${a.question_option_id!=null&&String(a.question_option_id)===String(o.id)?'selected':''}>${escapeHtml(o.option_text)}</option>`).join('')}</select>`;
+          }else if(['date','number'].includes(q.type_question)){
+            html=`<input id="${id}" type="${q.type_question}" ${q.type_question==='number'?'step="any"':''} data-ea-kind="text" data-ea-qid="${qkey}" value="${escapeHtml(a.answer_text??'')}" />`;
+          }else html=`<textarea rows="2" maxlength="2000" id="${id}" data-ea-kind="text" data-ea-qid="${qkey}">${escapeHtml(a.answer_text??'')}</textarea>`;
+          return `<div class="field cw-field" data-required="${mustFill(q)}" data-saved="${wasSaved}">${label}${html}</div>`;
+        };
+        tabBodyHtml=`<div class="cw-single">${canReadNote(record)?renderClinicalNote(clinicalNote):''}
+          ${editorAllowed?`<section class="card cw-template" aria-labelledby="cw-template-title"><span class="care-kicker">Mẫu bệnh án của hồ sơ</span>
+          <h2 id="cw-template-title">Phiếu câu hỏi theo mẫu</h2><p>Tất cả các mục nằm trên cùng một trang. Có thể lưu phần đã điền trước khi hoàn tất hồ sơ.</p>
+          <div id="ea-err" class="inline-notice notice-danger" role="alert" hidden></div>
+          <form id="edit-ans-form"><div class="cw-toolbar"><span role="status" id="cw-required-count"></span><button type="button" class="btn btn-outline btn-sm" id="cw-next-blank">Đến câu bắt buộc còn trống</button></div>
+          ${appState.nativeSchema ? renderEncounterSections(sections, savedClinical) :
+            formGroups.map((sec,i)=>`<fieldset class="cw-template-group"><legend>${String(i+1).padStart(2,'0')} · ${escapeHtml(sec.title)}</legend><div class="cw-fields">${sec.questions.map(renderAnswerField).join('')}</div></fieldset>`).join('')}
+          <div class="cw-foot"><span id="cw-answer-status" role="status">Chưa có thay đổi</span><button type="submit" id="btn-ea-save" class="btn btn-primary">Lưu câu trả lời theo mẫu</button></div></form></section>`:''}
+          <button type="button" class="btn btn-outline btn-sm" id="btn-ea-cancel">Quay lại câu trả lời đã lưu</button></div>`;
       } else {
         const groups = new Map();
         for (const answer of answers) {
@@ -778,6 +806,7 @@ export async function renderClinicalRecordView(root, recordId) {
                 ? `<button type="button" id="btn-start-edit-answers" class="btn btn-outline btn-sm">Sửa câu trả lời</button>`
                 : '<span class="muted">Chỉ xem</span>'}
             </div>
+            ${canReadNote(record)?openFormAction:''}
             ${answerError ? `<div class="inline-notice notice-danger" role="alert">${escapeHtml(answerError)}</div>` : answers.length === 0
               ? '<div class="empty-state">Chưa có câu trả lời nào.</div>'
               : `<div class="rec-answer-groups">${[...groups.values()].map(({ title, source, entries }) => `
@@ -1083,6 +1112,7 @@ export async function renderClinicalRecordView(root, recordId) {
         <dl class="rec-facts">
           <div><dt>Mã bệnh nhân</dt><dd class="mono">${record.patient_id != null ? `#${escapeHtml(record.patient_id)}` : '—'}</dd></div>
           <div><dt>Bác sĩ phụ trách</dt><dd id="rec-header-doctor">${record.assigned_doctor_id ? `Bác sĩ #${escapeHtml(record.assigned_doctor_id)}` : 'Chưa phân công'}</dd></div>
+          ${!perms.isAdminAuditOnly?`<div><dt>Năm sinh · Tuổi</dt><dd>${escapeHtml(birthAge||'Chưa ghi nhận')}</dd></div><div><dt>Giới tính</dt><dd>${escapeHtml(sexLabel(record.patient_gender)||'Chưa ghi nhận')}</dd></div><div><dt>Lượt khám</dt><dd>${escapeHtml(visitLabel||'Chưa ghi nhận')}</dd></div>`:''}
           <div><dt>Mẫu phiếu</dt><dd class="mono">${escapeHtml(record.template_id || '—')}</dd></div>
         </dl>
 
@@ -1106,7 +1136,8 @@ export async function renderClinicalRecordView(root, recordId) {
       <div id="record-tab-content" data-active-tab="${escapeHtml(activeTab)}" ${tabs.length > 1 ? `role="tabpanel" tabindex="0" aria-labelledby="rec-tab-${activeTab}"` : ''}>${tabBodyHtml}</div>
     `;
 
-    const questionField = focusQuestionId ? root.querySelector(`#ea-${CSS.escape(focusQuestionId)}`) : null;
+    const questionElement = focusQuestionId ? root.querySelector(`#ea-${CSS.escape(focusQuestionId)}`) : null;
+    const questionField = questionElement?.querySelector('[data-encounter-input]') || questionElement;
     const questionSection = questionField?.closest('[data-encounter-section]');
     if (questionSection) questionSection.open = true;
     const retainedControl = sectionControl === 'select' ? root.querySelector('#mob-rec-tab')
@@ -1115,10 +1146,14 @@ export async function renderClinicalRecordView(root, recordId) {
     else if (retainedControl?.getClientRects().length) retainedControl.focus({ preventScroll: true });
     else focusHeadingOrMain();
     hydrateAuthImages(root);
+    bindClinicalNote(root, clinicalNote, (fields,revision)=>apiRequest(`/api/medical_records/${encodeURIComponent(record.medical_record_id)}/clinical-note`,{method:'PUT',body:{fields,revision}}),value=>{noteDirty=value;});
+    root.querySelectorAll('[data-open-clinical-form]').forEach(btn=>btn.onclick=async()=>{activeTab='answers';subMode='edit_answers';await loadTabData();await render();});
+
 
     root.querySelector('#btn-record-back').addEventListener('click', () => goBackToOrigin(origin));
     root.querySelector('#btn-record-reload').addEventListener('click', async () => {
-      conflictBanner = '';
+      if (!await mayLeave()) return;
+      noteDirty=false;dirty=false;conflictBanner = '';
       if (await loadRecordCore()) {
         await loadTabData();
         await render();
@@ -1127,6 +1162,8 @@ export async function renderClinicalRecordView(root, recordId) {
     });
 
     const switchTab = async (newTab, source) => {
+      if (!await mayLeave()) {const select=root.querySelector('#mob-rec-tab');if(select)select.value=activeTab;return;}
+      noteDirty=false;
       activeTab = newTab;
       subMode = null;
       dirty = false;
@@ -1177,6 +1214,7 @@ export async function renderClinicalRecordView(root, recordId) {
 
     // Complete (PUT /api/medical_records/:id)
     root.querySelector('#btn-rec-complete')?.addEventListener('click', (e) => {
+      if(noteDirty||dirty){showToast('Hãy lưu hoặc hủy phần đang nhập trước khi hoàn tất hồ sơ.','error');return;}
       openDialog({
         title: `Hoàn tất hồ sơ ${formatRecordCode(record.medical_record_id)}`,
         opener: e.currentTarget,
@@ -1219,7 +1257,7 @@ export async function renderClinicalRecordView(root, recordId) {
                     closeDialog();
                     activeTab = 'answers';
                     subMode = 'edit_answers';
-                    dirty = false;
+                    dirty = false;await loadTabData();
                     await render(missing[0].question_id);
                   };
                 } else {
@@ -1240,6 +1278,7 @@ export async function renderClinicalRecordView(root, recordId) {
 
     // Cancel (PATCH /api/medical_records/:id/status)
     root.querySelector('#btn-rec-cancel')?.addEventListener('click', (e) => {
+      if(noteDirty||dirty){showToast('Hãy lưu hoặc hủy phần đang nhập trước khi hủy hồ sơ.','error');return;}
       openDialog({
         title: `Hủy hồ sơ ${formatRecordCode(record.medical_record_id)}?`,
         opener: e.currentTarget,
@@ -1302,27 +1341,44 @@ export async function renderClinicalRecordView(root, recordId) {
       dirty = false;
       render();
     });
-    const editAnswersForm = root.querySelector('#edit-ans-form');
-    const readEncounterChanges = appState.nativeSchema && editAnswersForm
-      ? bindEncounterForm(editAnswersForm, allTemplateQuestions(), savedClinical) : null;
-    editAnswersForm?.addEventListener('input', () => {
-      dirty = true;
+    const editor=root.querySelector('#edit-ans-form');
+    const inputSelector='[data-ea-qid], [data-encounter-input]';
+    mountQuickInputs(editor, 'select[data-ea-qid], input[type=number][data-ea-qid], select[data-encounter-input], input[type=number][data-encounter-input]');
+    const readEncounterChanges=appState.nativeSchema&&editor
+      ? bindEncounterForm(editor,allTemplateQuestions(),savedClinical) : null;
+    const hasInput=el=>el.type==='checkbox'?el.checked:el.multiple?el.selectedOptions.length>0:Boolean(el.value.trim());
+    const fieldInputs=field=>[...field.querySelectorAll(inputSelector)];
+    const missingRequired=()=>[...(editor?.querySelectorAll('[data-required="true"]:not([hidden])')??[])]
+      .filter(field=>!fieldInputs(field).some(hasInput));
+    const syncProgress=()=>{
+      if(!editor)return;
+      const missing=missingRequired();
+      for(const field of editor.querySelectorAll('[data-required]'))field.dataset.filled=String(fieldInputs(field).some(hasInput));
+      editor.querySelector('#cw-required-count').textContent=missing.length?`Còn ${missing.length} câu bắt buộc chưa điền`:'Không có câu bắt buộc còn trống';
+      editor.querySelector('#cw-next-blank').hidden=!missing.length;
+    };
+    syncProgress();
+    root.querySelector('#cw-next-blank')?.addEventListener('click',()=>{
+      const field=missingRequired()[0];
+      const section=field?.closest('[data-encounter-section]');
+      if(section)section.open=true;
+      field?.querySelector(inputSelector)?.focus();
     });
-    root.querySelector('#btn-ea-cancel')?.addEventListener('click', () => {
-      subMode = null;
+    editor?.addEventListener('input', () => {dirty=true;syncProgress();editor.querySelector('#cw-answer-status').textContent='Đã chỉnh sửa · Chưa lưu';});
+    root.querySelector('#btn-ea-cancel')?.addEventListener('click', async () => {
+      if(!await mayLeave())return;
+      noteDirty=false;subMode = null;
       dirty = false;
       render();
     });
-    editAnswersForm?.addEventListener('submit', async (e) => {
+    editor?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const err = root.querySelector('#ea-err');
       err.hidden = true;
+      if(noteDirty){err.textContent='Hãy lưu phiếu khám chi tiết trước để không mất nội dung đang nhập.';err.hidden=false;return;}
+      const blankSaved=[...editor.querySelectorAll('[data-saved="true"] [data-ea-qid]')].find(el=>!hasInput(el));
+      if(blankSaved){err.textContent='Máy chủ chưa hỗ trợ xóa câu trả lời đã lưu bằng cách để trống. Hãy cập nhật giá trị hoặc quay lại.';err.hidden=false;blankSaved.focus();return;}
       const updatedAnswers = readEncounterChanges?.() || [];
-      if (readEncounterChanges && !updatedAnswers.length) {
-        err.textContent = 'Chưa có câu trả lời nào thay đổi.';
-        err.hidden = false;
-        return;
-      }
       root.querySelectorAll('[data-ea-qid]').forEach((el) => {
         const qid = el.dataset.eaQid;
         if (el.dataset.eaKind === 'option') {
@@ -1333,15 +1389,21 @@ export async function renderClinicalRecordView(root, recordId) {
             question_option_id: Number(el.value),
             answer_text: optText || undefined,
           });
+        } else if (el.dataset.eaKind === 'multiple') {
+          const selected = Array.from(el.selectedOptions, (option) => option.value);
+          if (selected.length) updatedAnswers.push({ question_id: qid, answer_value: { selected_values: selected } });
         } else {
           const val = el.value.trim();
           if (val) updatedAnswers.push({ question_id: qid, answer_text: val });
         }
       });
+      if(!updatedAnswers.length){err.textContent='Chưa có câu trả lời để lưu.';err.hidden=false;return;}
+      const save=editor.querySelector('#btn-ea-save');if(save.disabled)return;save.disabled=true;save.textContent='Đang lưu…';
       const res = await apiRequest(`/api/medical_records/${encodeURIComponent(record.medical_record_id)}/answers`, {
         method: 'PUT',
         body: { answers: updatedAnswers },
       });
+      save.disabled=false;save.textContent='Lưu câu trả lời theo mẫu';
       if (!res.ok) {
         err.textContent = res.message;
         err.hidden = false;
@@ -1350,7 +1412,7 @@ export async function renderClinicalRecordView(root, recordId) {
       subMode = null;
       dirty = false;
       showToast('Đã lưu chỉnh sửa câu trả lời', 'success');
-      if (await loadRecordCore()) await render();
+      if (await loadRecordCore()) {await loadTabData();await render();}
     });
 
     // Image viewer & quick upload/attach + unlink

@@ -1,6 +1,7 @@
 import {mountQuickInputs} from '../quick-inputs.js';
 import { attachProfilePhoto } from '../shell-kit.js';
 import { authPanel } from '../ui-kit.js';
+import { isUnreadNotification, markNotificationRead, notificationDestination, notificationDisplay, openRecordNotification, readUnreadCount } from '../notification-links.js';
 import {
   apiRequest,
   setAuthTokens,
@@ -613,8 +614,11 @@ export async function renderProfileView(root, onUserUpdated) {
               u.role === 'patient'
                 ? `
               <div class="kv-item"><div class="kv-label">Nghề nghiệp</div><div class="kv-value">${escapeHtml(u.career || '—')}</div></div>
+              <div class="kv-item"><div class="kv-label">Dân tộc</div><div class="kv-value">${escapeHtml(u.ethnic || '—')}</div></div>
               <div class="kv-item"><div class="kv-label">Số thẻ BHYT</div><div class="kv-value">${escapeHtml(u.healthInsuranceNumber || '—')}</div></div>
-              <div class="kv-item"><div class="kv-label">Người thân liên hệ</div><div class="kv-value">${escapeHtml([u.nextOfKinName, u.nextOfKinPhone].filter(Boolean).join(' · ') || '—')}</div></div>
+              <div class="kv-item"><div class="kv-label">BHYT có giá trị đến</div><div class="kv-value">${escapeHtml(u.healthInsuranceValidate ? u.healthInsuranceValidate.split('-').reverse().join('/') : '—')}</div></div>
+              <div class="kv-item"><div class="kv-label">Họ tên và địa chỉ người nhà</div><div class="kv-value">${escapeHtml(u.nextOfKinName || '—')}</div></div>
+              <div class="kv-item"><div class="kv-label">Điện thoại người nhà</div><div class="kv-value mono">${escapeHtml(u.nextOfKinPhone || '—')}</div></div>
             `
                 : ''
             }
@@ -642,7 +646,7 @@ export async function renderProfileView(root, onUserUpdated) {
         <div class="page-header">
           <div class="page-header-left">
             <h1 class="page-title">Chỉnh sửa hồ sơ cá nhân</h1>
-            <p class="page-subtitle">Cập nhật thông tin cá nhân qua <code>PUT /api/profile</code></p>
+            <p class="page-subtitle">Kiểm tra thông tin và nhấn Lưu khi hoàn tất.</p>
           </div>
         </div>
         <div class="card">
@@ -678,7 +682,17 @@ export async function renderProfileView(root, onUserUpdated) {
                 <div class="field"><label for="pe-career">Nghề nghiệp</label>${appState.nativeSchema ?
                   `<select id="pe-career"><option value="">Chưa cập nhật</option>${[['Cong nhan','Công nhân'],['Nong dan','Nông dân'],['Hoc sinh - Sinh vien','Học sinh - Sinh viên'],['Can bo cong chuc','Cán bộ công chức'],['Khac','Khác']].map(([value,label])=>`<option value="${value}" ${u.career===value?'selected':''}>${label}</option>`).join('')}</select>` :
                   `<input id="pe-career" type="text" value="${escapeHtml(u.career)}" />`}</div>
+                <div class="field"><label for="pe-ethnic">Dân tộc</label><input id="pe-ethnic" type="text" maxlength="50" value="${escapeHtml(u.ethnic)}" /></div>
+              </div>
+              <div class="two-col-grid">
                 <div class="field"><label for="pe-bhyt">Số thẻ BHYT</label><input id="pe-bhyt" type="text" value="${escapeHtml(u.healthInsuranceNumber)}" /></div>
+                <div class="field"><label for="pe-bhyt-until">BHYT có giá trị đến</label><input id="pe-bhyt-until" type="date" value="${escapeHtml(u.healthInsuranceValidate)}" /></div>
+              </div>
+              <div class="two-col-grid">
+                <div class="field"><label for="pe-kin-name">Họ tên và địa chỉ người nhà</label><textarea id="pe-kin-name" rows="2" maxlength="255" placeholder="Họ tên, địa chỉ liên hệ">${escapeHtml(u.nextOfKinName)}</textarea></div>
+                <div class="field"><label for="pe-kin-phone">Điện thoại người nhà</label>
+                  <input id="pe-kin-phone" type="tel" inputmode="tel" maxlength="10" pattern="0[35789][0-9]{8}" value="${escapeHtml(u.nextOfKinPhone)}" aria-describedby="pe-kin-phone-hint" />
+                  <span id="pe-kin-phone-hint" class="field-help">10 chữ số, bắt đầu bằng 03, 05, 07, 08 hoặc 09.</span></div>
               </div>
             `
                 : ''
@@ -693,7 +707,8 @@ export async function renderProfileView(root, onUserUpdated) {
       focusHeadingOrMain();
       const form = root.querySelector('#prof-edit-form');
       mountQuickInputs(form,'#pe-gender,#pe-career');
-      form.addEventListener('input', () => {
+      form.addEventListener('input', (event) => {
+        event.target.removeAttribute('aria-invalid');
         dirty = true;
       });
       root.querySelector('#btn-pe-cancel').addEventListener('click', async () => {
@@ -718,23 +733,57 @@ export async function renderProfileView(root, onUserUpdated) {
         const err = root.querySelector('#prof-err');
         err.hidden = true;
 
-        const payload = {
-          full_name: root.querySelector('#pe-name').value.trim(),
-          gender: root.querySelector('#pe-gender').value || null,
+        const payload = {};
+        const assignChange = (key, value, original) => {
+          if (value !== original) payload[key] = value || null;
         };
-        const yRaw = root.querySelector('#pe-year').value.trim();
-        if (yRaw) payload.year_of_birth = Number(yRaw);
-        const hamlet = root.querySelector('#pe-hamlet').value.trim();
-        const commune = root.querySelector('#pe-commune').value.trim();
-        const city = root.querySelector('#pe-city').value.trim();
-        payload.hamlet_address = hamlet || null;
-        payload.commune_address = commune || null;
-        payload.city_address = city || null;
+        assignChange('full_name', form.querySelector('#pe-name').value.trim(), u.name);
+        assignChange('gender', form.querySelector('#pe-gender').value, u.gender);
+        // The existing API accepts a year, not a full birth date. Never
+        // resend an unchanged year: doing so would replace the day with Jan 1.
+        const year = form.querySelector('#pe-year').value;
+        if (year && year !== String(u.yearOfBirth)) payload.year_of_birth = Number(year);
+        assignChange('hamlet_address', form.querySelector('#pe-hamlet').value.trim(), u.hamletAddress);
+        assignChange('commune_address', form.querySelector('#pe-commune').value.trim(), u.communeAddress);
+        assignChange('city_address', form.querySelector('#pe-city').value.trim(), u.cityAddress);
         if (u.role === 'patient') {
-          payload.career = root.querySelector('#pe-career')?.value.trim() || null;
-          payload.health_insurance_number = root.querySelector('#pe-bhyt')?.value.trim() || null;
+          assignChange('career', form.querySelector('#pe-career').value.trim(), u.career);
+          assignChange('health_insurance_number', form.querySelector('#pe-bhyt').value.trim(), u.healthInsuranceNumber);
+          // PUT supports partial updates. An old contact is not rewritten merely
+          // because the patient edited another field; clearing explicitly sends null.
+          const changed = [
+            ['#pe-ethnic', 'ethnic', u.ethnic],
+            ['#pe-bhyt-until', 'health_insurance_validate', u.healthInsuranceValidate],
+            ['#pe-kin-name', 'next_of_kin_name', u.nextOfKinName],
+            ['#pe-kin-phone', 'next_of_kin_phone', u.nextOfKinPhone],
+          ];
+          for (const [selector, key, saved] of changed) {
+            const field = form.querySelector(selector);
+            const value = field.value.trim();
+            const invalidDate = key === 'health_insurance_validate' &&
+              (field.validity.badInput || (value && !/^\d{4}-\d{2}-\d{2}$/.test(value)));
+            if (!invalidDate && value === saved) continue;
+            const message = invalidDate ? 'Nhập đầy đủ ngày, tháng, năm hết hạn BHYT.'
+              : key === 'next_of_kin_phone' && value && !/^0[35789][0-9]{8}$/.test(value) ? 'Điện thoại người nhà cần 10 chữ số, bắt đầu bằng 03, 05, 07, 08 hoặc 09.'
+              : /[<>]/.test(value) ? 'Không nhập ký tự < hoặc > vào mục ' + field.labels[0].textContent + '.'
+              : '';
+            if (message) {
+              err.textContent = message;
+              err.hidden = false;
+              field.setAttribute('aria-invalid', 'true');
+              field.focus();
+              return;
+            }
+            payload[key] = value || null;
+          }
         }
 
+        if (Object.keys(payload).length === 0) {
+          mode = 'view';
+          dirty = false;
+          render();
+          return;
+        }
         btn.disabled = true;
         btn.textContent = 'Đang lưu...';
         const putRes = await apiRequest('/api/profile', { method: 'PUT', body: payload });
@@ -838,12 +887,19 @@ export async function renderNotificationsView(root, onUnreadChange) {
   const cache = appState.viewCache.notifications;
   const PAGE_LIMIT = 10;
   let items = [];
+  let hasMore = false;
+  let pageProbeFailed = false;
   let pushRegistered = false;
   let pushStatusNote = '';
 
-  const load = async () => {
+  const load = async (allowStepBack=true) => {
     root.innerHTML = renderSkeleton('Đang tải hộp thư thông báo...');
-    const res = await apiRequest(`/api/notifications?page=${cache.page}&limit=${PAGE_LIMIT}`);
+    const loading = root.firstElementChild;
+    const [res,exactUnread] = await Promise.all([
+      apiRequest(`/api/notifications?page=${cache.page}&limit=${PAGE_LIMIT}&pagination=1`),
+      readUnreadCount(AbortSignal.timeout(6000)),
+    ]);
+    if (root.firstElementChild !== loading) return;
     if (!res.ok) {
       root.innerHTML = `
         <div class="card">
@@ -852,12 +908,27 @@ export async function renderNotificationsView(root, onUnreadChange) {
           <button type="button" id="btn-noti-retry" class="btn btn-primary btn-sm">Thử lại</button>
         </div>
       `;
-      root.querySelector('#btn-noti-retry').addEventListener('click', load);
+      root.querySelector('#btn-noti-retry').addEventListener('click', () => load());
       return;
     }
-    items = Array.isArray(res.data) ? res.data : [];
-    const unread = items.filter((n) => String(n.is_read) !== '1').length;
-    appState.unreadCount = unread;
+    const legacy = Array.isArray(res.data);
+    items = legacy ? res.data : (Array.isArray(res.data?.items) ? res.data.items : []);
+    hasMore = !legacy && res.data?.has_more === true;
+    pageProbeFailed = false;
+    // Support a gradual frontend/backend rollout: the old API ignored
+    // pagination=1, so use an exact one-row existence check only when needed.
+    if (legacy && items.length === PAGE_LIMIT) {
+      const tail = await apiRequest(`/api/notifications?page=${cache.page * PAGE_LIMIT + 1}&limit=1`);
+      if (root.firstElementChild !== loading) return;
+      hasMore = tail.ok && Array.isArray(tail.data) && tail.data.length > 0;
+      pageProbeFailed = !tail.ok;
+    }
+    if (items.length === 0 && cache.page > 1 && allowStepBack) {
+      cache.page--;
+      return load(false);
+    }
+    if (exactUnread !== null) appState.unreadCount = exactUnread;
+    else if (cache.page === 1) appState.unreadCount = items.filter(isUnreadNotification).length;
     onUnreadChange();
     if (!cache.selectedId || !items.some((i) => String(i.id) === String(cache.selectedId))) {
       cache.selectedId = items[0] ? String(items[0].id) : null;
@@ -865,15 +936,17 @@ export async function renderNotificationsView(root, onUnreadChange) {
     render();
   };
 
-  const mapTypeLabel = (type) => {
-    if (type === 'prescription') return 'Đơn thuốc mới';
-    if (type === 'lab_request') return 'Chỉ định xét nghiệm';
-    return type || 'Thông báo hệ thống';
-  };
+  const pageControls = () => `<nav class="pagination" aria-label="Phân trang thông báo">
+    <span>Trang ${cache.page}</span><div class="pagination-controls">
+      <button type="button" class="btn btn-outline btn-sm" id="noti-prev" ${cache.page<=1?'disabled':''}>Trang trước</button>
+      <button type="button" class="btn btn-outline btn-sm" id="noti-next" ${!hasMore?'disabled':''}>Trang sau</button>
+    </div>
+    ${pageProbeFailed?'<span class="muted" role="status">Chưa xác định được còn thông báo hay không. Nhấn Tải lại để thử lại.</span>':''}
+  </nav>`;
 
   const render = () => {
     const selected = items.find((i) => String(i.id) === String(cache.selectedId)) || null;
-    const targetRecordId = selected?.data?.medical_record_id ?? null;
+    const targetRecordId = notificationDestination(selected).recordId;
 
     root.innerHTML = `
       <div class="page-header">
@@ -893,37 +966,32 @@ export async function renderNotificationsView(root, onUnreadChange) {
 
       ${
         items.length === 0
-          ? `<div class="card"><div class="empty-state">Chưa có thông báo nào ở trang ${cache.page}.</div></div>`
+          ? `<div class="card"><div class="empty-state">Chưa có thông báo nào ở trang ${cache.page}.</div>${pageControls()}</div>`
           : `
         <div class="split-grid">
           <div class="card">
             <div class="card-header">
               <h2 class="card-title">Danh sách (Trang ${cache.page} · ${items.length} mục)</h2>
-              <span class="badge badge-info">Chưa đọc: ${items.filter((n) => String(n.is_read) !== '1').length}</span>
+              <span class="badge badge-info">Chưa đọc trên trang: ${items.filter(isUnreadNotification).length}</span>
             </div>
             <div class="card-list">
               ${items
                 .map((n) => {
-                  const isRead = String(n.is_read) === '1';
+                  const isRead = !isUnreadNotification(n);
+                  const display = notificationDisplay(n);
                   return `
                     <div class="list-card ${String(n.id) === String(cache.selectedId) ? 'selected' : ''}" data-noti-select="${escapeHtml(n.id)}" tabindex="0" role="button">
                       <div class="list-card-row">
-                        <strong>${escapeHtml(n.title || mapTypeLabel(n.type))}</strong>
+                        <strong>${escapeHtml(display.title)}</strong>
                         <span class="badge ${isRead ? 'badge-neutral' : 'badge-info'}">${isRead ? 'Đã đọc' : 'Chưa đọc'}</span>
                       </div>
-                      <div class="muted">Bạn có thông báo mới · ${formatTime(n.created_at)}</div>
+                      <div class="muted">${display.context ? escapeHtml(display.context)+' · ' : ''}${escapeHtml(formatTime(n.created_at))}</div>
                     </div>
                   `;
                 })
                 .join('')}
             </div>
-            <div class="pagination">
-              <span>Trang ${cache.page}</span>
-              <div class="pagination-controls">
-                <button type="button" class="btn btn-outline btn-sm" id="noti-prev" ${cache.page <= 1 ? 'disabled' : ''}>Trang trước</button>
-                <button type="button" class="btn btn-outline btn-sm" id="noti-next" ${items.length < PAGE_LIMIT ? 'disabled' : ''}>Trang sau</button>
-              </div>
-            </div>
+            ${pageControls()}
           </div>
 
           <div class="card" id="noti-detail-panel">
@@ -931,21 +999,16 @@ export async function renderNotificationsView(root, onUnreadChange) {
               selected
                 ? `
               <div class="card-header">
-                <h2 class="card-title">${escapeHtml(selected.title || mapTypeLabel(selected.type))}</h2>
-                <span class="badge ${String(selected.is_read) === '1' ? 'badge-neutral' : 'badge-info'}">${
-                  String(selected.is_read) === '1' ? 'Đã đọc' : 'Chưa đọc'
+                <h2 class="card-title">${escapeHtml(notificationDisplay(selected).title)}</h2>
+                <span class="badge ${!isUnreadNotification(selected) ? 'badge-neutral' : 'badge-info'}">${
+                  !isUnreadNotification(selected) ? 'Đã đọc' : 'Chưa đọc'
                 }</span>
               </div>
-              <p class="muted">Loại: ${escapeHtml(mapTypeLabel(selected.type))} · Thời điểm: ${formatTime(selected.created_at)}</p>
+              <p class="muted">${escapeHtml(notificationDisplay(selected).context)} · ${escapeHtml(formatTime(selected.created_at))}</p>
               <p><strong>Bản xem trước đẩy:</strong> Bạn có thông báo mới</p>
               <p>${escapeHtml(selected.body || 'Vui lòng mở hồ sơ để xem chi tiết được cấp quyền.')}</p>
               <div id="noti-target-alert" class="inline-notice notice-warn" role="alert" hidden></div>
               <div class="page-actions" style="margin-top:12px;">
-                ${
-                  String(selected.is_read) !== '1'
-                    ? `<button type="button" id="btn-noti-read" class="btn btn-outline btn-sm">Đánh dấu đã đọc</button>`
-                    : ''
-                }
                 ${
                   targetRecordId
                     ? `<button type="button" id="btn-noti-open" class="btn btn-primary btn-sm">Mở hồ sơ ${escapeHtml(formatRecordCode(targetRecordId))}</button>`
@@ -968,7 +1031,7 @@ export async function renderNotificationsView(root, onUnreadChange) {
       cache.scrollY = 0;
     }
 
-    root.querySelector('#btn-noti-reload')?.addEventListener('click', load);
+    root.querySelector('#btn-noti-reload')?.addEventListener('click', () => load());
 
     root.querySelector('#btn-enable-push')?.addEventListener('click', async () => {
       let perm = 'granted';
@@ -999,17 +1062,37 @@ export async function renderNotificationsView(root, onUnreadChange) {
       render();
     });
 
+    const panel = root.querySelector('#noti-detail-panel');
+    panel?.addEventListener('notice-read', (event) => {
+      const item = items.find((n)=>String(n.id)===event.detail);
+      if (item && !panel.hidden) {item.is_read='1';render();}
+    });
+    let opening = false;
+    async function openItem(item) {
+      if (!item || opening) return;
+      opening = true;
+      cache.selectedId = String(item.id);
+      cache.scrollY = window.scrollY;
+      try {
+        if (notificationDestination(item).recordId) {
+          await openRecordNotification(item,onUnreadChange,(message) => {
+            if (!panel?.isConnected) return;
+            const alert = panel.querySelector('#noti-target-alert');
+            if (alert) {alert.textContent = message; alert.hidden = false;}
+            else showToast(message,'warn');
+          });
+        } else {
+          render();
+          await markNotificationRead(item,onUnreadChange);
+          if (window.location.pathname === '/notifications' && cache.selectedId === String(item.id)) render();
+        }
+      } finally {opening = false;}
+    }
     root.querySelectorAll('[data-noti-select]').forEach((el) => {
-      const selectFn = () => {
-        cache.selectedId = el.dataset.notiSelect;
-        render();
-      };
+      const selectFn = () => openItem(items.find((item) => String(item.id) === el.dataset.notiSelect));
       el.addEventListener('click', selectFn);
       el.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          selectFn();
-        }
+        if (e.key === 'Enter' || e.key === ' ') {e.preventDefault();void selectFn();}
       });
     });
 
@@ -1018,52 +1101,17 @@ export async function renderNotificationsView(root, onUnreadChange) {
       await load();
     });
     root.querySelector('#noti-next')?.addEventListener('click', async () => {
+      if (!hasMore) return;
       cache.page += 1;
       await load();
     });
 
-    root.querySelector('#btn-noti-read')?.addEventListener('click', async () => {
-      const res = await apiRequest(`/api/notifications/${encodeURIComponent(selected.id)}`, {
-        method: 'PUT',
-        body: {},
-      });
-      if (!res.ok) {
-        showToast(res.message, 'error');
-        return;
-      }
-      showToast('Đã đánh dấu đã đọc', 'success');
-      await load();
-    });
-
-    root.querySelector('#btn-noti-open')?.addEventListener('click', async () => {
-      const alertEl = root.querySelector('#noti-target-alert');
-      alertEl.hidden = true;
-      // Verify server access before navigating into clinical record
-      const checkRes = await apiRequest(`/api/medical_records/${encodeURIComponent(targetRecordId)}`);
-      if (!checkRes.ok) {
-        alertEl.textContent = `Không thể mở hồ sơ đích (${formatRecordCode(targetRecordId)}): ${checkRes.message}. Bạn được giữ lại tại hộp thư.`;
-        alertEl.hidden = false;
-        return;
-      }
-      cache.scrollY = window.scrollY;
-      if (['prescription', 'DON_THUOC'].includes(selected.type)) {
-        appState.viewCache.recordTabs[String(targetRecordId)] = 'prescriptions';
-      } else if (['lab_request', 'KET_QUA_CAN_LAM_SANG'].includes(selected.type)) {
-        appState.viewCache.recordTabs[String(targetRecordId)] = 'labs';
-      }
-      await navigate(`/records/${encodeURIComponent(targetRecordId)}`, {
-        origin: {
-          type: 'notifications',
-          label: 'Quay lại thông báo',
-          path: '/notifications',
-        },
-      });
-    });
+    root.querySelector('#btn-noti-open')?.addEventListener('click', () => openItem(selected));
 
     root.querySelector('#btn-noti-delete')?.addEventListener('click', async (e) => {
       const ok = await confirmDialog({
         title: 'Xóa thông báo?',
-        message: `Xóa mục "${selected.title || mapTypeLabel(selected.type)}" (${formatTime(selected.created_at)}) khỏi hộp thư?`,
+        message: `Xóa mục "${notificationDisplay(selected).title}" (${formatTime(selected.created_at)}) khỏi hộp thư?`,
         confirmLabel: 'Xóa thông báo',
         danger: true,
         opener: e.currentTarget,

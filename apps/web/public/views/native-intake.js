@@ -54,7 +54,7 @@ export async function renderNativeIntake(root) {
       </section>
       <div class="care-intake-meta">
       ${patient ? '<div class="field"><label for="native-patient-phone">Số điện thoại bệnh nhân</label><input id="native-patient-phone" type="tel" required /></div>' : ''}
-      ${isDoctor ? '<div class="field"><label for="native-record-type">Loại bệnh án do bác sĩ chọn</label><select id="native-record-type"><option value="TUY_CHINH">Theo mẫu khám</option><option value="CAP">Cấp tính</option><option value="MAN">Mạn tính</option></select></div>' : ''}
+      ${isDoctor ? '<div class="field"><label for="native-record-type">Loại bệnh án do bác sĩ chọn</label><select id="native-record-type" aria-describedby="native-record-type-help"><option value="TUY_CHINH">Theo mẫu khám</option><option value="CAP">Cấp tính</option><option value="MAN">Mạn tính</option></select><small class="muted" id="native-record-type-help">Loại được lưu khi gửi phiếu. Trong MayDay, chỉ loại Mạn tính mới có Nhật ký UAS7 và Theo dõi tổn thương. Chọn theo phân loại của bác sĩ.</small></div>' : ''}
       <div id="native-template-field" class="field">
       <label for="native-intake-template">Mẫu khám</label>
       <select id="native-intake-template" required>${templates.length ? templates.map((t) => `<option value="${escapeHtml(t.code)}">${escapeHtml(t.name)}</option>`).join('') : '<option value="">Chưa có mẫu</option>'}</select></div></div>

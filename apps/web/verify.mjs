@@ -609,10 +609,9 @@ async function main() {
     assert(navGeometry.length > 1 && navGeometry.every((top) => top === navGeometry[0]), 'Desktop navigation must be horizontal');
     const beforeBell = dPage.url();
     await dPage.click('#btn-header-notifications');
-    await dPage.waitForSelector('#md-notification-preview summary');
+    await dPage.waitForSelector('#md-notification-preview [data-open-notification]');
     assert(dPage.url() === beforeBell, 'Bell must not navigate');
-    await dPage.click('#md-notification-preview summary');
-    await dPage.getByText('Vui lòng xem hồ sơ khám.').waitFor({ state: 'visible' });
+    await dPage.locator('#md-notification-preview').getByText('Chỉ định xét nghiệm',{exact:true}).waitFor();
     await dPage.keyboard.press('Escape');
     assert(await dPage.locator('#md-notification-popup').isHidden(), 'Escape must close notification popup');
     assert((await dPage.evaluate(() => document.activeElement?.id)) === 'btn-header-notifications', 'Escape must restore bell focus');
@@ -651,7 +650,7 @@ async function main() {
     assert(await mPage.locator('#app-header #nav-links .nav-item').count() === 5, 'Patient navigation must be in the header');
     assert(await mPage.locator('#sidebar-nav').count() === 0, 'Left sidebar must not be present');
     await mPage.click('#btn-header-notifications');
-    await mPage.waitForSelector('#md-notification-preview summary');
+    await mPage.waitForSelector('#md-notification-preview [data-open-notification]');
     await checkNoOverflow(mPage, 'mobile/notification-popup');
     await mPage.click('#btn-header-profile');
     assert(await mPage.locator('#md-notification-popup').isHidden(), 'Only one popup may be open');

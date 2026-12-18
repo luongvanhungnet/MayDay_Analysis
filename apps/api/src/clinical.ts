@@ -155,7 +155,7 @@ async function listRecords(c:Context){
 
 const nativeRecords=(withTimeline=false)=>`select h.ma_ho_so as medical_record_id,a.ma_tai_khoan as patient_id,
  n.ho_ten as patient_name,${demographicColumns},m.ma_code as template_id,h.trang_thai as status,h.loai_benh_an as record_type,
- clinician.ho_ten as assigned_doctor_name,
+ clinician.ho_ten as assigned_doctor_name,encounter.ma_bac_si is not null as has_assigned_doctor,
  to_jsonb(n)->>'duong_dan_anh_dai_dien' as patient_avatar_url,
  doctor.ma_tai_khoan as assigned_doctor_id,null::bigint as created_by,
  coalesce(submission.submitted_at,h.thoi_diem_kham_lan_dau) as created_at,${withTimeline?nativeUpdatedAt:"null::timestamptz"} as updated_at,
@@ -166,7 +166,7 @@ const nativeRecords=(withTimeline=false)=>`select h.ma_ho_so as medical_record_i
  encounter.dan_do as instructions,null::timestamptz as completed_at,
  coalesce(nv.ma_chi_nhanh,intake.ma_chi_nhanh,prior.ma_chi_nhanh) as branch_id
  ${nativeRecordFrom}
- left join nguoi clinician on clinician.ma_nguoi=doctor.ma_nguoi
+ left join nguoi clinician on clinician.ma_nguoi=encounter.ma_bac_si
  left join lateral (select f.thoi_diem_nop as submitted_at from phieutraloi f
   where f.ma_ho_so=h.ma_ho_so and f.loai_mau='PHAN_LOAI'
   order by f.ma_phieu limit 1) submission on true`;
@@ -211,7 +211,7 @@ async function nativeRecordAction(c:Context,key:string,action?:string){
  if(m==='GET'&&action==='doctor'){
   const record=await nativeRecord(a,rid);
   c.res.set('Cache-Control','private, no-store');
-  return readAssignedDoctor(record.assigned_doctor_id);
+  return readAssignedDoctor(record.assigned_doctor_person_id, true);
  }
  if(m==='GET'&&action==='template'){
   const record=await nativeRecord(a,rid);
@@ -296,16 +296,16 @@ async function nativeRecordAction(c:Context,key:string,action?:string){
  });
 }
 
-async function readAssignedDoctor(accountId:number|null){
- check(accountId!=null,9992);
+async function readAssignedDoctor(doctorId:number|null, byPerson=false){
+ check(doctorId!=null,9992);
  const profile=await one(`select p.ho_ten as name, cn.ten_chi_nhanh as branch, k.ten_khoa_phong as department,
   pk.ten_phong_kham as room, cn.dia_chi as clinic_address, cn.so_dien_thoai as clinic_phone
-  from taikhoan a join nguoi p on p.ma_nguoi=a.ma_nguoi
+  from nguoi p
   left join nhanvien nv on nv.ma_nhan_vien=p.ma_nguoi
   left join chinhanh cn on cn.ma_chi_nhanh=nv.ma_chi_nhanh
   left join khoaphong k on k.ma_khoa_phong=nv.ma_khoa_phong
   left join phongkham pk on pk.ma_phong_kham=nv.ma_phong_kham
-  where a.ma_tai_khoan=$1`,[accountId]);
+  where p.ma_nguoi=${byPerson?'$1':'(select ma_nguoi from taikhoan where ma_tai_khoan=$1)'}`,[doctorId]);
  check(profile,9992);
  return profile;
 }

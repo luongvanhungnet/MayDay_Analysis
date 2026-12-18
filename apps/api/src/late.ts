@@ -1,3 +1,4 @@
+import {nativeLabResultEntry, compatibleLabResultEntry} from './lab-result-entry';
 import {Context,fail,check,id,required,str,sql,one,tx,testFile,withIdempotency,assertRecordScope,assertPatientScope,assertAttachmentScope,isRecordIdInStaffScope,isAttachmentInScope} from './core'
 import {existsSync} from 'node:fs'
 import {join} from 'node:path'
@@ -23,6 +24,15 @@ function text(value:any,max=255){
  return str(value,max)
 }
 function optional(value:any,max=255){return value==null||value===''?null:str(value,max)}
+// Keep the existing array response for the bell, and expose exact paging
+// to the full inbox without a separate COUNT scan or changing page offsets.
+async function notificationPage(query:Context['query'], fetchRows:(limit:number,offset:number)=>Promise<any[]>){
+ const page=id(query.page??1),limit=id(query.limit??20);
+ const offset=(page-1)*limit, paged=query.pagination==='1';
+ check(limit<=100&&Number.isSafeInteger(offset));
+ const rows=await fetchRows(limit+Number(paged),offset);
+ return paged?{items:rows.slice(0,limit),has_more:rows.length>limit}:rows;
+}
 async function notifications(c:Context){
  const {actor:a,parts:[,k],body:b,method:m,query:q}=c
  if(m==='POST'&&k==='register_token'){
@@ -36,11 +46,25 @@ async function notifications(c:Context){
  }
  return one('insert into user_fcm_tokens(user_id,fcm_token,device_type,session_id) values($1,$2,$3,$4) on conflict(fcm_token) do update set user_id=$1,device_type=$3,session_id=$4,updated_at=now() returning *',[a.id,token,device,a.sid])
  }
- if(!(await one(`select to_regclass('notifications') is not null as present`)).present)return nativeNotifications(c)
+ const legacy=(await one(`select to_regclass('notifications') is not null as present`)).present;
+ if(k==='unread-count'||k==='read-all'){
+  check(c.parts.length===2,9992);
+  // All identifiers and predicates here are constants. The authenticated actor is the only scope.
+  const table=legacy?'notifications':'thongbao';
+  const unread=legacy?'user_id=$1 and not is_read':'ma_tai_khoan=$1 and thoi_diem_xoa is null and thoi_diem_doc is null';
+  if(k==='unread-count'){
+   check(m==='GET',9992);
+   return one(`select count(*)::int as unread_count from ${table} where ${unread}`,[a.id]);
+  }
+  check(m==='PUT',9992);
+  const mark=legacy?'is_read=true':'thoi_diem_doc=now()';
+  return one(`with marked as (update ${table} set ${mark} where ${unread} returning 1)
+    select count(*)::int as marked_count from marked`,[a.id]);
+ }
+ if(!legacy)return nativeNotifications(c)
  const cols="id::text,user_id::text,type,title,body,data,is_read::int::text as is_read,created_at"
  if(m==='GET'&&!k){
- const page=id(q.page??1),limit=id(q.limit??20);check(limit<=100)
- return sql('select '+cols+' from notifications where user_id=$1 order by created_at desc,id desc limit $2 offset $3',[a.id,limit,(page-1)*limit])
+ return notificationPage(q,(limit,offset)=>sql('select '+cols+' from notifications where user_id=$1 order by created_at desc,notifications.id desc limit $2 offset $3',[a.id,limit,offset]))
  }
  const row=await one('select user_id from notifications where id=$1',[id(k)])
  check(row,9992);check(row.user_id===a.id,1009)
@@ -52,9 +76,8 @@ async function nativeNotifications({actor,parts:[,key],method,query}:Context){
  const cols=`ma_thong_bao::text id,ma_tai_khoan::text user_id,ma_loai_thong_bao type,tieu_de title,
    noi_dung body,du_lieu data,(thoi_diem_doc is not null)::int::text is_read,thoi_diem_tao created_at`;
  if(method==='GET'&&!key){
-  const page=id(query.page??1),limit=id(query.limit??20);check(limit<=100)
-  return sql(`select ${cols} from thongbao where ma_tai_khoan=$1 and thoi_diem_xoa is null
-    order by thoi_diem_tao desc,ma_thong_bao desc limit $2 offset $3`,[actor.id,limit,(page-1)*limit]);
+  return notificationPage(query,(limit,offset)=>sql(`select ${cols} from thongbao where ma_tai_khoan=$1 and thoi_diem_xoa is null
+    order by thoi_diem_tao desc,ma_thong_bao desc limit $2 offset $3`,[actor.id,limit,offset]));
  }
  check(method==='PUT'||method==='DELETE',9992);
  const notification=id(key);
@@ -69,7 +92,10 @@ async function nativeNotifications({actor,parts:[,key],method,query}:Context){
 }
 async function orders(c:Context){
  const {actor:a,parts:[key,k],body:b,method:m}=c
- if(await usesNativeRecords())return nativeOrders(c);
+ const native=await usesNativeRecords();
+ if(key==='lab-results'&&c.parts.length>2)
+  return native?nativeLabResultEntry(c):compatibleLabResultEntry(c,()=>record(c,k));
+ if(native)return nativeOrders(c);
  if(key==='prescriptions'&&m==='GET'&&k){
   const r=await record(c,k);
   return readRecordPrescriptions(c.query,`select d.ma_don_thuoc as prescription_id,n.ho_ten as doctor_name,
@@ -78,7 +104,8 @@ async function orders(c:Context){
       'dosage',i.lieu_dung,'duration',i.thoi_gian_dung,'frequency',i.frequency,'instruction',i.instruction) order by i.ma_chi_tiet_don_thuoc)
       from chitietdonthuoc i left join thuoc t using(ma_thuoc) where i.ma_don_thuoc=d.ma_don_thuoc),'[]') as items
     from donthuoc d left join taikhoan u on u.ma_tai_khoan=d.created_by left join nguoi n using(ma_nguoi)
-    where d.ma_ho_so=$1 order by d.ma_don_thuoc desc`,r.ma_ho_so);
+    where d.ma_ho_so=$1 and ($2::bigint is null or (d.ma_don_thuoc=$2 and d.trang_thai_don is distinct from 'HUY'))
+    order by d.ma_don_thuoc desc`,r.ma_ho_so);
  }
  if(key==='lab-results'&&m==='GET'){
  const r=await record(c,k)
@@ -104,7 +131,7 @@ async function orders(c:Context){
  if(rx)await sql('insert into chitietdonthuoc(ma_don_thuoc,ten_thuoc_bo_sung,lieu_dung,thoi_gian_dung,frequency,instruction) values($1,$2,$3,$4,$5,$6)',[row.id,text(item.medicine_name,100),optional(item.dosage,50),optional(item.duration,50),optional(item.frequency,50),optional(item.instruction,255)])
  else items.push(await one('insert into lab_request_items(lab_request_id,test_name,note) values($1,$2,$3) returning id,test_name,note',[row.id,text(item.test_name,100),optional(item.description??item.note,255)]))
  }
- await sql('insert into notifications(user_id,type,title,body,data) values($1,$2,$3,$4,$5)',[r.owner,rx?'prescription':'lab_request',rx?'Đơn thuốc mới':'Chỉ định xét nghiệm','Vui lòng xem hồ sơ khám.',{medical_record_id:rid}])
+ await sql('insert into notifications(user_id,type,title,body,data) values($1,$2,$3,$4,$5)',[r.owner,rx?'prescription':'lab_request',rx?'Đơn thuốc mới':'Chỉ định xét nghiệm','Vui lòng xem hồ sơ khám.',{medical_record_id:rid,[rx?'prescription_id':'lab_request_id']:row.id}])
  return {medical_record_id:rid,created_by:a.id,...(rx?{prescription_id:row.id}:{id:row.id,status:'pending',items})}
  })
 }

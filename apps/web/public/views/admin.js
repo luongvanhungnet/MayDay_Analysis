@@ -1,3 +1,4 @@
+import {listPage, listPageControls, attachListPagination} from './patient.js';
 import {
   apiRequest,
   escapeHtml,
@@ -17,6 +18,17 @@ import {
   clearDirtyGuard,
   focusHeadingOrMain,
 } from '../router.js';
+
+function adminPages(root, state = {}) {
+  return (key, rows, label, size = 8) => {
+    const page = listPage(rows, state[key], size);
+    state[key] = page.current;
+    return {
+      ...page, nav: listPageControls(page,key,label),
+      bind(render) { attachListPagination(root,key,delta=>{state[key]+=delta;},render); }
+    };
+  };
+}
 
 // Helper to parse show_if_answer JSON cleanly for Preview & Intake
 export function evaluateShowIf(showIfRaw, parentVal) {
@@ -49,6 +61,8 @@ export function evaluateShowIf(showIfRaw, parentVal) {
 export async function renderAdminFacilitiesView(root) {
   clearDirtyGuard();
   const cache = appState.viewCache.adminFacilities;
+  const positions = cache.pages ??= {};
+  const pageOf = adminPages(root,positions);
   let branches = [];
   let departments = [];
   let rooms = [];
@@ -110,10 +124,17 @@ export async function renderAdminFacilitiesView(root) {
       roomDetail = rDet.ok ? rDet.data : null;
     }
 
+    for (const [key,rows,selected] of [['fac-br',branches,cache.branchId],['fac-dep',departments,cache.departmentId],['fac-room',rooms,cache.roomId]]) {
+      const i=rows.findIndex(row=>String(row.id)===String(selected));
+      positions[key] ??= i<0?1:1+Math.floor(i/8);
+    }
     render();
   };
 
   const render = () => {
+    const branchPage = pageOf('fac-br',branches,'Phân trang chi nhánh');
+    const depPage = pageOf('fac-dep',departments,'Phân trang khoa');
+    const roomPage = pageOf('fac-room',rooms,'Phân trang phòng');
     root.innerHTML = `
       <div class="page-header">
         <div class="page-header-left">
@@ -141,7 +162,7 @@ export async function renderAdminFacilitiesView(root) {
             branches.length === 0
               ? `<div class="empty-state">Chưa có chi nhánh nào. Bấm <strong>+ Thêm chi nhánh</strong> để khởi tạo.</div>`
               : `<div class="card-list">
-                  ${branches
+                  ${branchPage.items
                     .map(
                       (b) => `
                     <div class="list-card ${String(b.id) === String(cache.branchId) ? 'selected' : ''}">
@@ -161,6 +182,7 @@ export async function renderAdminFacilitiesView(root) {
                     .join('')}
                 </div>`
           }
+          ${branchPage.nav}
           ${
             branchDetail
               ? `<div class="inline-notice" style="margin-top:10px; font-size:12.5px;">
@@ -181,7 +203,7 @@ export async function renderAdminFacilitiesView(root) {
             departments.length === 0
               ? `<div class="empty-state">Chi nhánh này chưa có khoa.</div>`
               : `<div class="card-list">
-                  ${departments
+                  ${depPage.items
                     .map(
                       (d) => `
                     <div class="list-card ${String(d.id) === String(cache.departmentId) ? 'selected' : ''}">
@@ -201,6 +223,7 @@ export async function renderAdminFacilitiesView(root) {
                     .join('')}
                 </div>`
           }
+          ${depPage.nav}
           ${
             deptDetail
               ? `<div class="inline-notice" style="margin-top:10px; font-size:12.5px;">
@@ -221,7 +244,7 @@ export async function renderAdminFacilitiesView(root) {
             rooms.length === 0
               ? `<div class="empty-state">Khoa này chưa có phòng.</div>`
               : `<div class="card-list">
-                  ${rooms
+                  ${roomPage.items
                     .map(
                       (r) => `
                     <div class="list-card ${String(r.id) === String(cache.roomId) ? 'selected' : ''}">
@@ -241,6 +264,7 @@ export async function renderAdminFacilitiesView(root) {
                     .join('')}
                 </div>`
           }
+          ${roomPage.nav}
           ${
             roomDetail
               ? `<div class="inline-notice" style="margin-top:10px; font-size:12.5px;">
@@ -254,10 +278,12 @@ export async function renderAdminFacilitiesView(root) {
 
     focusHeadingOrMain();
 
+    for (const page of [branchPage,depPage,roomPage]) page.bind(render);
     root.querySelector('#btn-go-users').addEventListener('click', () => navigate('/admin/users'));
 
     root.querySelectorAll('[data-select-branch]').forEach((btn) => {
       btn.addEventListener('click', async () => {
+        positions['fac-dep']=positions['fac-room']=1;
         cache.branchId = btn.dataset.selectBranch;
         cache.departmentId = '';
         cache.roomId = '';
@@ -267,6 +293,7 @@ export async function renderAdminFacilitiesView(root) {
 
     root.querySelectorAll('[data-select-dep]').forEach((btn) => {
       btn.addEventListener('click', async () => {
+        positions['fac-room']=1;
         cache.departmentId = btn.dataset.selectDep;
         cache.roomId = '';
         await load();
@@ -1103,7 +1130,9 @@ export async function renderAdminUsersView(root) {
 // =========================================================================
 export async function renderAdminRolesView(root) {
   clearDirtyGuard();
-  let selectedRoleId = null;
+  let selectedRoleId = null, pendingGrant = null;
+  const positions = {};
+  const pageOf = adminPages(root,positions);
   let roles = [];
   let permissions = [];
   let grantedPerms = [];
@@ -1120,6 +1149,7 @@ export async function renderAdminRolesView(root) {
     if (!selectedRoleId || !roles.some((r) => String(r.id) === String(selectedRoleId))) {
       selectedRoleId = roles.find((r) => r.name === 'doctor')?.id ?? roles[0]?.id ?? null;
     }
+    positions['ar-roles'] ??= 1+Math.floor(Math.max(0,roles.findIndex(r=>String(r.id)===String(selectedRoleId)))/8);
     grantedPerms = [];
     if (selectedRoleId != null) {
       const rpRes = await apiRequest(`/api/role_permissions/role/${encodeURIComponent(selectedRoleId)}`);
@@ -1130,6 +1160,9 @@ export async function renderAdminRolesView(root) {
 
   const render = () => {
     const role = roles.find((r) => String(r.id) === String(selectedRoleId)) || null;
+    const rolePage = pageOf('ar-roles',roles,'Phân trang vai trò');
+    const grantsPage = pageOf('ar-grants',grantedPerms,'Phân trang quyền đã cấp');
+    const permPage = pageOf('ar-perms',permissions,'Phân trang danh mục quyền');
     const grantedIds = new Set(grantedPerms.map((p) => Number(p.permission_id)));
     const available = permissions.filter((p) => !grantedIds.has(Number(p.id)));
 
@@ -1150,7 +1183,7 @@ export async function renderAdminRolesView(root) {
         <div class="card">
           <h2 class="card-title" style="margin-bottom:10px;">Danh mục vai trò (${roles.length})</h2>
           <div class="card-list">
-            ${roles
+            ${rolePage.items
               .map(
                 (r) => `
               <div class="list-card ${String(r.id) === String(selectedRoleId) ? 'selected' : ''}" data-pick-role="${escapeHtml(r.id)}" tabindex="0" role="button">
@@ -1164,6 +1197,7 @@ export async function renderAdminRolesView(root) {
               )
               .join('')}
           </div>
+          ${rolePage.nav}
         </div>
 
         <!-- Role's Granted Permissions -->
@@ -1175,7 +1209,7 @@ export async function renderAdminRolesView(root) {
             grantedPerms.length === 0
               ? `<div class="empty-state">Vai trò này chưa được cấp quyền nào.</div>`
               : `<div class="card-list">
-                  ${grantedPerms
+                  ${grantsPage.items
                     .map(
                       (p) => `
                     <div class="list-card">
@@ -1197,6 +1231,7 @@ export async function renderAdminRolesView(root) {
                 </div>`
           }
 
+          ${grantsPage.nav}
           ${
             role && available.length > 0
               ? `
@@ -1227,7 +1262,7 @@ export async function renderAdminRolesView(root) {
           permissions.length === 0
             ? `<div class="empty-state">Chưa có quyền nào trong danh mục.</div>`
             : `<div class="card-list">
-                ${permissions
+                ${permPage.items
                   .map(
                     (p) => `
                   <div class="list-card">
@@ -1247,13 +1282,21 @@ export async function renderAdminRolesView(root) {
                   .join('')}
               </div>`
         }
+        ${permPage.nav}
       </div>
     `;
 
     focusHeadingOrMain();
 
+    for (const page of [rolePage,grantsPage,permPage]) page.bind(render);
+    const grantChoice=root.querySelector('#grant-perm-sel');
+    if(grantChoice){
+      if(available.some(p=>String(p.id)===pendingGrant)) grantChoice.value=pendingGrant;
+      grantChoice.addEventListener('change',()=>{pendingGrant=grantChoice.value;});
+    }
     root.querySelectorAll('[data-pick-role]').forEach((el) => {
       el.addEventListener('click', async () => {
+        positions['ar-grants']=1; pendingGrant=null;
         selectedRoleId = el.dataset.pickRole;
         await load();
       });
@@ -1570,6 +1613,9 @@ export async function renderAdminTemplatesListView(root) {
 export async function renderAdminTemplateDetailView(root, code) {
   clearDirtyGuard();
   const cache = appState.viewCache.adminTemplates;
+  const positions = {};
+  const pageOf = adminPages(root,positions);
+  let metaDraft = null;
   let tpl = null;
   let mode = appState.nativeSchema ? 'preview' : 'edit';
   let previewAnswers = {};
@@ -1586,11 +1632,13 @@ export async function renderAdminTemplateDetailView(root, code) {
       root.querySelector('#btn-tpl-back').addEventListener('click', () => navigate('/admin/templates'));
       return;
     }
+    metaDraft=null;
     tpl = res.data;
     tpl.sections = Array.isArray(tpl.sections) ? tpl.sections : [];
     if (!cache.selectedSectionId || !tpl.sections.some((s) => String(s.section_id) === String(cache.selectedSectionId))) {
       cache.selectedSectionId = tpl.sections[0] ? String(tpl.sections[0].section_id) : null;
     }
+    positions['tm-sections'] ??= 1+Math.floor(Math.max(0,tpl.sections.findIndex(s=>String(s.section_id)===String(cache.selectedSectionId)))/8);
     render();
   };
 
@@ -1611,9 +1659,13 @@ export async function renderAdminTemplateDetailView(root, code) {
   };
 
   const render = () => {
+    const meta=root.querySelector('#tpl-meta-form');
+    if(meta) metaDraft=Object.fromEntries(Array.from(meta.elements).filter(el=>el.id&&el.type!=='submit').map(el=>[el.id,el.type==='checkbox'?el.checked:el.value]));
     if (mode === 'preview') {
       const role = cache.previewRole || 'patient';
       const visibleSections = appState.nativeSchema ? tpl.sections : tpl.sections.filter((s) => s.filled_by === role || s.filled_by === 'patdoc');
+      const secPage = pageOf('pv-sections',visibleSections,'Phân trang các phần xem trước',4);
+      const qPages = [];
       root.innerHTML = `
         <div class="back-bar">
           <button type="button" id="btn-back-edit" class="btn btn-outline btn-sm">← ${appState.nativeSchema ? 'Về danh sách mẫu' : 'Về chỉnh sửa'}</button>
@@ -1637,10 +1689,12 @@ export async function renderAdminTemplateDetailView(root, code) {
         ${
           visibleSections.length === 0
             ? `<div class="card"><div class="empty-state">Không có phần nào dành cho vai trò này.</div></div>`
-            : visibleSections
+            : secPage.items
                 .map((sec) => {
                   const qs = sec.questions || [];
                   const visibleQs = qs.filter((q) => !q.parent_question_id || evaluateShowIf(q.show_if_answer, previewAnswers[q.parent_question_id]));
+                  const qPage=pageOf('pv-qs-'+tpl.sections.indexOf(sec),visibleQs,'Phân trang câu hỏi: '+sec.title);
+                  qPages.push(qPage);
                   const hiddenCount = qs.length - visibleQs.length;
                   return `
                     <div class="card">
@@ -1649,7 +1703,7 @@ export async function renderAdminTemplateDetailView(root, code) {
                         <span class="muted">Hiển thị ${visibleQs.length}/${qs.length} câu ${hiddenCount ? `(${hiddenCount} nhánh đang ẩn)` : ''}</span>
                       </div>
                       <div class="form-stack">
-                        ${visibleQs
+                        ${qPage.items
                           .map((q) => {
                             const val = previewAnswers[q.question_id] || '';
                             const opts = Array.isArray(q.options) ? q.options : [];
@@ -1694,34 +1748,39 @@ export async function renderAdminTemplateDetailView(root, code) {
                           })
                           .join('')}
                       </div>
+                      ${qPage.nav}
                     </div>
                   `;
                 })
                 .join('')
         }
+        ${secPage.nav}
       `;
 
       focusHeadingOrMain();
+      for (const page of [secPage,...qPages]) page.bind(render);
       root.querySelector('#btn-back-edit').addEventListener('click', () => {
         if (appState.nativeSchema) return navigate('/admin/templates');
         mode = 'edit';
         render();
       });
       root.querySelector('#pv-role').addEventListener('change', (e) => {
+        for(const key of Object.keys(positions)) if (key.startsWith('pv-')) delete positions[key];
         cache.previewRole = e.target.value;
         render();
       });
       root.querySelectorAll('[data-pv-q]').forEach((el) => {
-        el.addEventListener('change', () => {
-          previewAnswers[el.dataset.pvQ] = el.value;
-          render();
-        });
+        const save=()=>{previewAnswers[el.dataset.pvQ]=el.value;};
+        el.addEventListener('input',save);
+        el.addEventListener('change',()=>{save(); if (allQuestions().some(q=>String(q.parent_question_id)===el.dataset.pvQ))render();});
       });
       return;
     }
 
     const selectedSec = tpl.sections.find((s) => String(s.section_id) === String(cache.selectedSectionId)) || tpl.sections[0] || null;
 
+    const secPage = pageOf('tm-sections',tpl.sections,'Phân trang các phần của mẫu');
+    const qPage = pageOf('tm-questions',selectedSec?.questions || [],'Phân trang câu hỏi trong phần');
     root.innerHTML = `
       <div class="back-bar">
         <button type="button" id="btn-back-tpl-list" class="btn btn-outline btn-sm">← Về danh sách mẫu</button>
@@ -1752,7 +1811,7 @@ export async function renderAdminTemplateDetailView(root, code) {
             tpl.sections.length === 0
               ? `<div class="empty-state">Mẫu chưa có phần nào.</div>`
               : `<div class="card-list">
-                  ${tpl.sections
+                  ${secPage.items
                     .map(
                       (sec) => `
                     <div class="list-card ${String(sec.section_id) === String(selectedSec?.section_id) ? 'selected' : ''}" data-pick-sec="${escapeHtml(sec.section_id)}">
@@ -1774,6 +1833,7 @@ export async function renderAdminTemplateDetailView(root, code) {
                 </div>`
           }
 
+          ${secPage.nav}
           ${
             selectedSec
               ? `
@@ -1786,7 +1846,7 @@ export async function renderAdminTemplateDetailView(root, code) {
               (selectedSec.questions || []).length === 0
                 ? `<div class="empty-state">Phần này chưa có câu hỏi.</div>`
                 : `<div class="card-list">
-                    ${selectedSec.questions
+                    ${qPage.items
                       .map(
                         (q) => `
                       <div class="list-card">
@@ -1810,6 +1870,7 @@ export async function renderAdminTemplateDetailView(root, code) {
                       .join('')}
                   </div>`
             }
+            ${qPage.nav}
           `
               : ''
           }
@@ -1857,6 +1918,10 @@ export async function renderAdminTemplateDetailView(root, code) {
 
     focusHeadingOrMain();
 
+    secPage.bind(render); qPage.bind(render);
+    if(metaDraft) for(const [id,value] of Object.entries(metaDraft)){
+      const el=root.querySelector('#'+id); if(el?.type==='checkbox')el.checked=value;else if(el)el.value=value;
+    }
     root.querySelector('#btn-back-tpl-list').addEventListener('click', () => navigate('/admin/templates'));
     root.querySelector('#btn-open-preview').addEventListener('click', () => {
       mode = 'preview';
@@ -1864,6 +1929,7 @@ export async function renderAdminTemplateDetailView(root, code) {
     });
     root.querySelectorAll('[data-pick-sec-btn]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        positions['tm-questions']=1;
         cache.selectedSectionId = btn.dataset.pickSecBtn;
         render();
       });

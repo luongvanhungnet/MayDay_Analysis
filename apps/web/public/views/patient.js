@@ -1,3 +1,4 @@
+import {doctorDisplay} from './doctor-label.js';
 import {mountQuickInputs} from '../quick-inputs.js';
 import { icon } from '../ui-kit.js';
 import {
@@ -301,7 +302,7 @@ export async function renderPatientRecordsView(root) {
                 </div>
                 <div class="muted">
                   ${escapeHtml(examDetails(r))}
-                  ${r.assigned_doctor_id ? ` · Bác sĩ phụ trách #${escapeHtml(r.assigned_doctor_id)}` : ' · Chưa phân công bác sĩ'}
+                  · ${escapeHtml(doctorDisplay(r))}
                 </div>
                 <div class="muted">${escapeHtml(patientDemographics(r))}</div>
                 <div>${followUpBadge(r)}</div>
@@ -1435,6 +1436,32 @@ export async function renderImageLibraryView(root) {
     }
   };
   let uploadRecords = [];
+  const staffRecordPicker = () => Boolean(appState.nativeSchema && appState.user.role !== 'patient');
+  const recordPageSize = 20;
+  let recordPage = 1, recordTotal = 0, recordStatus = 'in_progress', recordPageError = '';
+  const loadStaffRecords = async (status,page) => {
+    const params = new URLSearchParams({status,page:String(page),limit:String(recordPageSize)});
+    const records = await apiRequest('/api/medical_records/all?'+params);
+    if (!records.ok) return records;
+    return {ok:true,items:Array.isArray(records.data?.items)?records.data.items:[],total:Number(records.data?.total)||0};
+  };
+  const applyRecords = (data,status,page) => {
+    uploadRecords = data.items;
+    recordTotal = data.total;
+    recordStatus = status;
+    recordPage = page;
+    recordPageError = '';
+  };
+  const recordOptions = () => `<option value="">${uploadRecords.length ? 'Chọn hồ sơ' : 'Không có hồ sơ phù hợp'}</option>${uploadRecords.map(record => `<option value="${escapeHtml(record.medical_record_id)}">${escapeHtml(formatRecordCode(record.medical_record_id))}</option>`).join('')}`;
+  const recordControls = () => {
+    const pages=Math.max(1,Math.ceil(recordTotal/recordPageSize));
+    return `<nav class="pagination" aria-label="Phân trang hồ sơ tải ảnh">
+      <span>Trang ${recordPage}/${pages}</span><div class="pagination-controls">
+        <button type="button" class="btn btn-outline btn-sm" id="lib-record-prev" ${recordPage<=1?'disabled':''}>Trước</button>
+        <button type="button" class="btn btn-outline btn-sm" id="lib-record-next" ${recordPage>=pages?'disabled':''}>Sau</button>
+      </div>
+    </nav>`;
+  };
 
   const load = async () => {
     releasePreviews();
@@ -1446,10 +1473,19 @@ export async function renderImageLibraryView(root) {
     }
     files = Array.isArray(res.data) ? res.data : [];
     if (appState.nativeSchema) {
-      const patient = appState.user.role === 'patient';
-      const path = patient ? `/api/medical_records/patients/${encodeURIComponent(appState.user.id)}` : '/api/medical_records/all?limit=100';
-      const records = await apiRequest(path);
-      uploadRecords = records.ok ? (patient ? records.data : records.data.items).filter((record) => ['pending','in_progress'].includes(record.status)) : [];
+      if (staffRecordPicker()){
+        let requestedPage=recordPage;
+        let records=await loadStaffRecords(recordStatus,requestedPage);
+        if(records.ok&&!records.items.length&&requestedPage>1){
+          requestedPage=Math.max(1,Math.ceil(records.total/recordPageSize));
+          records=await loadStaffRecords(recordStatus,requestedPage);
+        }
+        if(records.ok)applyRecords(records,recordStatus,requestedPage);
+        else {uploadRecords=[];recordTotal=0;recordPage=1;recordPageError=records.message||'Không tải được danh sách hồ sơ.';}
+      }else{
+        const records=await apiRequest(`/api/medical_records/patients/${encodeURIComponent(appState.user.id)}`);
+        uploadRecords=records.ok&&Array.isArray(records.data)?records.data.filter(record=>['pending','in_progress'].includes(record.status)):[];
+      }
     }
     render();
   };
@@ -1470,7 +1506,15 @@ export async function renderImageLibraryView(root) {
         <h2 class="card-title" style="margin-bottom:10px;">Tải ảnh lên thư viện</h2>
         <div id="lib-err" class="inline-notice notice-danger" role="alert" style="margin-bottom:10px;" hidden></div>
         <form id="lib-upload-form" class="filter-bar">
-          ${appState.nativeSchema ? `<div class="field"><label for="lib-record">Hồ sơ khám</label><select id="lib-record" required><option value="">${uploadRecords.length ? 'Chọn hồ sơ' : 'Chưa có hồ sơ đang mở'}</option>${uploadRecords.map((record) => `<option value="${escapeHtml(record.medical_record_id)}">${escapeHtml(formatRecordCode(record.medical_record_id))}</option>`).join('')}</select></div>` : ''}
+          ${appState.nativeSchema ? `<div class="field">
+            ${staffRecordPicker()?`<label for="lib-record-status">Trạng thái hồ sơ</label><select id="lib-record-status">
+              <option value="in_progress" ${recordStatus==='in_progress'?'selected':''}>Đang khám</option>
+              <option value="pending" ${recordStatus==='pending'?'selected':''}>Chờ tiếp nhận</option>
+            </select>`:''}
+            <label for="lib-record">Hồ sơ khám</label><select id="lib-record" required>${recordOptions()}</select>
+            ${staffRecordPicker()?`<div id="lib-record-pager">${recordControls()}</div><div id="lib-record-message" class="field-help" role="status">${escapeHtml(recordPageError)}</div>
+              <button type="button" id="lib-record-retry" class="btn btn-outline btn-sm" ${recordPageError?'':'hidden'}>Tải lại hồ sơ</button>`:''}
+          </div>` : ''}
           <div class="field">
             <label for="lib-file-input">Chọn 1 hoặc nhiều tệp ảnh (tối đa 10)</label>
             <input id="lib-file-input" type="file" accept="image/png,image/jpeg,image/webp" multiple required />
@@ -1514,6 +1558,49 @@ export async function renderImageLibraryView(root) {
     focusHeadingOrMain();
     attachListPagination(root,'lib-page',delta=>{currentPage+=delta},render);
     void hydratePagePreviews();
+
+    const staffStatus=root.querySelector('#lib-record-status');
+    if(staffStatus){
+      const picker=root.querySelector('#lib-record');
+      const pager=root.querySelector('#lib-record-pager');
+      const message=root.querySelector('#lib-record-message');
+      const retry=root.querySelector('#lib-record-retry');
+      const button=root.querySelector('#btn-lib-upload');
+      let retryPage={status:recordStatus,page:recordPage};
+      const pickPage=async(status,page)=>{
+        if(pager.getAttribute('aria-busy')==='true'||button.disabled)return;
+        const initial=picker.value;
+        pager.setAttribute('aria-busy','true');
+        staffStatus.disabled=picker.disabled=button.disabled=true;
+        retry.hidden=true;
+        retryPage={status,page};
+        message.textContent='Đang tải hồ sơ…';
+        const results=await loadStaffRecords(status,page);
+        if(!picker.isConnected)return;
+        picker.disabled=staffStatus.disabled=button.disabled=false;
+        pager.removeAttribute('aria-busy');
+        if(!results.ok){
+          staffStatus.value=recordStatus;
+          message.textContent=results.message||'Không tải được danh sách hồ sơ.';
+          retry.hidden=false;
+          return;
+        }
+        applyRecords(results,status,page);
+        picker.innerHTML=recordOptions();
+        if(uploadRecords.some(r=>String(r.medical_record_id)===initial))picker.value=initial;
+        pager.innerHTML=recordControls();
+        message.textContent='';
+      };
+      staffStatus.addEventListener('change',()=>pickPage(staffStatus.value,1));
+      retry.addEventListener('click',()=>pickPage(retryPage.status,retryPage.page));
+      pager.addEventListener('click',event=>{
+        const target=event.target.closest('button');
+        if(target?.id==='lib-record-prev'||target?.id==='lib-record-next')
+          void pickPage(recordStatus,recordPage+(target.id.endsWith('next')?1:-1)).then(()=>{
+            (pager.querySelector('#'+target.id+':not(:disabled)')||pager.querySelector('button:not(:disabled)')||picker).focus();
+          });
+      });
+    }
 
     root.querySelector('#lib-upload-form').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -1918,6 +2005,8 @@ export async function renderPatientLesionsView(root) {
   let libraryImages = [];
   let selectedEpDetail = null;
   let selectedLocPhotos = [];
+  let locationPage = 1;
+  let photoPage = 1;
 
   const load = async () => {
     root.innerHTML = renderSkeleton('Đang tải theo dõi tổn thương...');
@@ -1962,12 +2051,27 @@ export async function renderPatientLesionsView(root) {
   const writableRecords = () => myRecords.filter((r) => !['completed', 'cancelled'].includes(r.status));
   const isRecordWritable = (recId) => writableRecords().some((r) => String(r.medical_record_id) === String(recId));
 
+  // When only the read-only rows change page, preserve the text and choices
+  // in the adjacent write form. These forms do not contain file inputs.
+  const renderKeepingDraft = (formId) => () => {
+    const read = () => [...(root.querySelector(formId)?.querySelectorAll('input[id],select[id],textarea[id]') || [])];
+    const values = new Map(read().map(field => [field.id,field.value]));
+    render();
+    for (const field of read()) {
+      if (!values.has(field.id)) continue;
+      field.value = values.get(field.id);
+      field.dispatchEvent(new Event('change',{bubbles:true}));
+    }
+  };
+
   const render = () => {
     const selectedLoc =
       selectedEpDetail?.locations?.find((l) => String(l.lesion_location_id) === String(cache.locationId)) || null;
 
     // ---- LEVEL 3: PHOTO TIMELINE ----
     if (selectedEpDetail && selectedLoc) {
+      const pagedPhotos = listPage(selectedLocPhotos,photoPage,12);
+      photoPage = pagedPhotos.current;
       const canWrite = isRecordWritable(selectedEpDetail.medical_record_id);
       root.innerHTML = `
         <div class="back-bar">
@@ -2037,7 +2141,7 @@ export async function renderPatientLesionsView(root) {
             selectedLocPhotos.length === 0
               ? `<div class="empty-state">Chưa có ảnh nào ở vị trí này.</div>`
               : `<div class="image-grid" id="lesion-photo-grid">
-                  ${selectedLocPhotos
+                  ${pagedPhotos.items
                     .map(
                       (p) => `
                     <div class="image-tile">
@@ -2062,11 +2166,13 @@ export async function renderPatientLesionsView(root) {
                     .join('')}
                 </div>`
           }
+          ${listPageControls(pagedPhotos,'pt-lesion-photos','Phân trang ảnh dòng thời gian')}
         </div>
       `;
 
       focusHeadingOrMain();
       hydrateAuthImages(root);
+      attachListPagination(root,'pt-lesion-photos',delta=>{photoPage+=delta},renderKeepingDraft('#add-lp-form'));
 
       root.querySelector('#btn-back-ep').addEventListener('click', async () => {
         cache.locationId = null;
@@ -2218,6 +2324,8 @@ export async function renderPatientLesionsView(root) {
     if (selectedEpDetail) {
       const canWrite = isRecordWritable(selectedEpDetail.medical_record_id);
       const locs = selectedEpDetail.locations || [];
+      const pagedLocations = listPage(locs,locationPage,8);
+      locationPage = pagedLocations.current;
       root.innerHTML = `
         <div class="back-bar">
           <button type="button" id="btn-back-ep-list" class="btn btn-outline btn-sm">← Quay lại danh sách đợt</button>
@@ -2261,7 +2369,7 @@ export async function renderPatientLesionsView(root) {
             locs.length === 0
               ? `<div class="empty-state">Chưa có vị trí nào. Thêm vị trí cơ thể để gắn ảnh dòng thời gian.</div>`
               : `<div class="card-list">
-                  ${locs
+                  ${pagedLocations.items
                     .map(
                       (loc) => `
                     <div class="list-card">
@@ -2278,10 +2386,12 @@ export async function renderPatientLesionsView(root) {
                     .join('')}
                 </div>`
           }
+          ${listPageControls(pagedLocations,'pt-lesion-locations','Phân trang vị trí trong đợt')}
         </div>
       `;
 
       focusHeadingOrMain();
+      attachListPagination(root,'pt-lesion-locations',delta=>{locationPage+=delta},renderKeepingDraft('#add-loc-form'));
       root.querySelector('#btn-back-ep-list').addEventListener('click', () => {
         cache.episodeId = null;
         cache.locationId = null;
@@ -2310,6 +2420,7 @@ export async function renderPatientLesionsView(root) {
       root.querySelectorAll('[data-open-loc]').forEach((btn) => {
         btn.addEventListener('click', async () => {
           cache.locationId = btn.dataset.openLoc;
+          photoPage = 1;
           await load();
         });
       });
@@ -2464,6 +2575,7 @@ export async function renderPatientLesionsView(root) {
         return;
       }
       cache.episodeId = String(res.data.episode_id);
+      locationPage = 1;
       showToast('Đã tạo đợt tổn thương', 'success');
       await load();
     });
@@ -2471,6 +2583,7 @@ export async function renderPatientLesionsView(root) {
     root.querySelectorAll('[data-open-ep]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         cache.episodeId = btn.dataset.openEp;
+        locationPage = 1;
         cache.locationId = null;
         await load();
       });

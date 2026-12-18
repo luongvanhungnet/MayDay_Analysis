@@ -16,7 +16,7 @@ export async function nativeOrders(c:Context){
             'dosage',i.lieu_dung,'duration',i.thoi_gian_dung) order by i.ma_chi_tiet_don_thuoc)
           from chitietdonthuoc i left join thuoc t using(ma_thuoc) where i.ma_don_thuoc=d.ma_don_thuoc),'[]') as items
         from donthuoc d join phienkham p using(ma_phien_kham) join nguoi n on n.ma_nguoi=p.ma_bac_si
-        where d.ma_ho_so=$1 and d.trang_thai_don is distinct from 'HUY'
+        where d.ma_ho_so=$1 and ($2::bigint is null or d.ma_don_thuoc=$2) and d.trang_thai_don is distinct from 'HUY'
         order by d.ngay_ke_don desc,d.ma_don_thuoc desc`,record.ma_ho_so);
     }
     if(kind==='lab-catalog'){
@@ -60,6 +60,7 @@ export async function nativeOrders(c:Context){
     check(record.trang_thai==='in_progress'&&record.ma_phien_kham,9994);
     const recipient=record.owner,rid=record.ma_ho_so;
     let result;
+    let orderId;
     if(prescription){
       check(!await one("select 1 from donthuoc where ma_phien_kham=$1 and trang_thai_don is distinct from 'HUY'",[record.ma_phien_kham]),1010);
       const row=await one(`insert into donthuoc(ma_ho_so,ma_phien_kham,ghi_chu_dieu_tri) values($1,$2,$3) returning ma_don_thuoc`,[rid,record.ma_phien_kham,note]);
@@ -69,7 +70,8 @@ export async function nativeOrders(c:Context){
         await sql(`insert into chitietdonthuoc(ma_don_thuoc,ten_thuoc_bo_sung,lieu_dung,thoi_gian_dung) values($1,$2,$3,$4)`,
           [row.ma_don_thuoc,str(item.medicine_name,255),str(item.dosage,100),str(item.duration,100)]);
       }
-      result={prescription_id:row.ma_don_thuoc};
+      orderId=row.ma_don_thuoc;
+      result={prescription_id:orderId};
     }else{
       const codes=[];
       for(const item of body.items){
@@ -89,12 +91,13 @@ export async function nativeOrders(c:Context){
       const items=await sql(`select i.ma_chi_tiet as id,d.ten as test_name,i.ghi_chu as note
         from chitietchidinhcanlamsang i join danhmuccanlamsang d using(ma_can_lam_sang)
         where ma_chi_dinh=$1 order by i.ma_chi_tiet`,[order.id]);
-      result={id:order.id,status:'pending',items};
+      orderId=order.id;
+      result={id:orderId,status:'pending',items};
     }
     await sql(`insert into thongbao(ma_tai_khoan,ma_loai_thong_bao,tieu_de,noi_dung,du_lieu)
       select $1,ma_loai_thong_bao,$3,'Vui lòng xem hồ sơ khám.',$4
       from danhmucloaithongbao where ma_loai_thong_bao=$2`,
-      [recipient,prescription?'DON_THUOC':'KET_QUA_CAN_LAM_SANG',prescription?'Đơn thuốc mới':'Chỉ định xét nghiệm',{medical_record_id:rid}]);
+      [recipient,prescription?'DON_THUOC':'KET_QUA_CAN_LAM_SANG',prescription?'Đơn thuốc mới':'Chỉ định xét nghiệm',{medical_record_id:rid,[prescription?'prescription_id':'lab_request_id']:orderId}]);
     return {medical_record_id:rid,created_by:actor.id,...result};
   });
 }

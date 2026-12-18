@@ -40,20 +40,15 @@
 .md-popup-action,.md-popover-link{border:0;background:transparent;color:#086e69;cursor:pointer;font:inherit;font-size:.83rem;font-weight:650;text-align:left;padding:9px;border-radius:8px}
 .md-popup-action{display:block;width:100%;color:#233e48}
 .md-popup-logout{color:#a7323b}
-.md-popover-link:hover,.md-popup-action:hover,.md-notification-item summary:hover{background:#edf5f5}
+.md-popover-link:hover,.md-popup-action:hover{background:#edf5f5}
 #btn-open-notification-inbox{text-align:center;width:100%;margin-top:4px;border-top:1px solid #e4ecef;border-radius:0 0 8px 8px}
 .md-popup-state{margin:0;padding:14px 7px}
-.md-notification-item summary{display:flex;align-items:center;gap:9px;border-radius:8px;padding:6px;list-style:none;cursor:pointer}
-.md-notification-item summary::-webkit-details-marker{display:none}
-.md-notification-item[open] summary{background:#edf5f5}
 .md-notification-glyph{width:32px;height:32px;flex:none;display:grid;place-items:center;border-radius:50%;background:#e7f3f2;color:#0b7376}
 .md-notification-glyph .ui-icon{width:16px;height:16px}
 .md-notification-label{flex:1;min-width:0;overflow-wrap:anywhere}
 .md-notification-label strong,.md-notification-label small{display:block}
 .md-notification-label strong{font-size:.81rem;font-weight:650}
 .md-unread-dot{width:8px;height:8px;flex:none;border-radius:50%;background:#14847b;margin-right:5px}
-.md-notification-detail{padding:6px 9px 6px 47px;font-size:.82rem;overflow-wrap:anywhere}
-.md-notification-detail p{margin:0 0 3px}
 .md-mini-spinner{display:inline-block;vertical-align:middle;width:13px;height:13px;margin-right:3px;border:2px solid #cee4e4;border-top-color:#14847b;border-radius:50%}
 @media(max-width:1100px){
   #app-header{grid-template-columns:minmax(0,1fr) auto;padding-block:5px 0}
@@ -73,3 +68,12 @@
   .md-notification-popup{right:8px}
 }
 @media(prefers-reduced-motion:reduce){#btn-hard-sync[aria-busy="true"] .ui-icon,.md-mini-spinner{animation:none}}
+.md-notification-popup .md-popover-heading{gap:4px;align-items:center}
+#md-notification-read-all{font-size:.73rem;text-align:right;padding:6px}
+#md-notification-read-all:disabled{color:#526875;cursor:default;background:transparent}
+button.md-notification-item{display:flex;align-items:center;text-align:left;width:100%;gap:9px;padding:7px 6px;border:0;border-radius:8px;background:#fff;color:inherit;font:inherit;cursor:pointer}
+button.md-notification-item:hover,button.md-notification-item[aria-busy="true"]{background:#edf5f5}
+.md-notification-message{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin:2px 0;color:#365966;font-size:.76rem}
+.md-notification-popup:not([hidden]){display:flex;flex-direction:column;overflow:hidden}
+#md-notification-preview{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+#md-notification-popup .md-popover-heading,#btn-open-notification-inbox{flex:none}

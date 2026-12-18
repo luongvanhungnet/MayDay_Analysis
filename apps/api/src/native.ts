@@ -31,7 +31,7 @@ export const nativeRecordFrom=`from hosobenhan h
 export async function nativeRecord(actor:Actor,id:number,write=false) {
   const record=await one(`select h.ma_ho_so,h.ma_benh_nhan,h.loai_benh_an,h.trang_thai,h.ma_mau_ban_dau,
     a.ma_tai_khoan as owner,coalesce(nv.ma_chi_nhanh,intake.ma_chi_nhanh,prior.ma_chi_nhanh) as branch_id,doctor.ma_tai_khoan as assigned_doctor_id,
-    encounter.ma_phien_kham,encounter.ma_mau ${nativeRecordFrom}
+    encounter.ma_phien_kham,encounter.ma_mau,encounter.ma_bac_si as assigned_doctor_person_id ${nativeRecordFrom}
     where h.ma_ho_so=$1${write?' for update of h':''}`,[id]);
   check(record,9992);
   if(actor.role==='patient')check(actor.id===record.owner,1009);

@@ -1,3 +1,4 @@
+import {listPage, listPageControls, attachListPagination} from './patient.js';
 import {apiRequest, confirmDialog, escapeHtml, renderSkeleton} from '../api.js';
 import {CODE_HINT, setupStudioValidation, validateOptions} from './studio-validation.js';
 import {clearDirtyGuard, focusHeadingOrMain, setDirtyGuard} from '../router.js';
@@ -11,6 +12,8 @@ export async function renderTemplateStudio(root) {
   let selected = null;
   let dirty = false;
   let catalogPage=1;
+  // Separate positions per template; discard local form drafts upon a real reload/save.
+  const detailPositions = new Map();
   const catalogPageSize=10;
   setDirtyGuard(() => dirty);
 
@@ -116,47 +119,88 @@ export async function renderTemplateStudio(root) {
       const template = response.data;
       const base = `${endpoint}/${selected}`;
       const draft = template.status === 'NHAP';
-      root.innerHTML = `<div class="back-bar"><button type="button" class="btn btn-outline" id="studio-back">← Danh sách mẫu</button></div>
-        <div class="page-header"><h1 class="page-title">${escapeHtml(template.name)}</h1><p>${escapeHtml(template.code)} · v${escapeHtml(template.version)} · ${escapeHtml(statuses[template.status])}</p></div>${alert}
-        <div class="page-actions">
-          ${draft ? '<button type="button" class="btn btn-primary" data-studio-action="publish">Phát hành</button><button type="button" class="btn btn-danger-soft" data-studio-action="delete">Xóa bản nháp</button>' :
-            `<button type="button" class="btn btn-primary" data-studio-action="version">Tạo phiên bản mới</button>${template.status==='DANG_DUNG'?'<button type="button" class="btn btn-outline" data-studio-action="archive">Ngừng dùng</button>':''}`}
-        </div>
-        ${draft ? `<form id="studio-metadata" class="card form-stack">${templateFields(template)}<button type="submit" class="btn btn-outline">Lưu thông tin</button></form>` : ''}
-        ${template.sections.map(s=>`<section class="card"><h2 class="card-title">${escapeHtml(s.title)}</h2>
-          ${draft ? `<form id="studio-section-${s.section_id}" class="form-stack"><label>Tên phần <input required maxlength="200" name="title" value="${escapeHtml(s.title)}" /></label>
-            <button type="submit" class="btn btn-outline">Lưu phần</button></form>` : ''}
-          <div class="card-list">${s.questions.map(q=>draft ? `<details class="list-card"><summary>${escapeHtml(q.question_text)}</summary>
-            <form id="studio-question-${q.id}" class="form-stack" data-question-type="${escapeHtml(q.type_question)}">${questionFields(q)}<button type="submit" class="btn btn-outline">Lưu câu hỏi</button></form>
-            <button type="button" class="btn btn-danger-soft" data-studio-remove="questions/${q.id}">Xóa câu hỏi</button></details>` :
-            `<div class="list-card"><strong>${escapeHtml(q.question_text)}</strong>${q.options.length?`<ul>${q.options.map(o=>`<li>${escapeHtml(o.option_text)}</li>`).join('')}</ul>`:''}</div>`).join('')}</div>
-          ${draft ? `<details><summary>Thêm câu hỏi</summary><form id="studio-new-question-${s.section_id}" class="form-stack">${questionFields(null,s.section_id)}
-            <button type="submit" class="btn btn-outline">Thêm câu hỏi</button></form></details>
-            <button type="button" class="btn btn-danger-soft" data-studio-remove="sections/${s.section_id}">Xóa phần</button>` : ''}</section>`).join('')}
-        ${draft ? '<form id="studio-new-section" class="card form-stack"><label>Tên phần mới <input name="title" maxlength="200" required /></label><button type="submit" class="btn btn-outline">Thêm phần</button></form>' : ''}`;
-      root.querySelector('#studio-back').addEventListener('click',async()=>{if(!dirty||await confirmDialog({title:'Bỏ thay đổi chưa lưu?',confirmLabel:'Bỏ thay đổi'})){selected=null;await load();}});
-      submit('studio-metadata',base,'PUT',templatePayload);
-      submit('studio-new-section',`${base}/sections`,'POST',data=>({title:data.get('title').trim()}));
-      for (const s of template.sections) {
-        submit(`studio-section-${s.section_id}`,`${base}/sections/${s.section_id}`,'PUT',data=>({title:data.get('title').trim()}));
-        submit(`studio-new-question-${s.section_id}`,`${base}/questions`,'POST',data=>questionPayload(data,s.section_id));
-        for (const q of s.questions)submit(`studio-question-${q.id}`,`${base}/questions/${q.id}`,'PUT',questionPayload);
-      }
-      for (const button of root.querySelectorAll('[data-studio-remove], [data-studio-action]'))button.addEventListener('click',async()=>{
-        const action = button.dataset.studioAction;
-        const remove = button.dataset.studioRemove;
-        if ((remove || action === 'delete' || action === 'archive' || action === 'publish') &&
-            !await confirmDialog({title:`Xác nhận ${button.textContent.trim().toLowerCase()}`,confirmLabel:'Xác nhận'}))return;
-        button.disabled = true;
-        const data = await request(remove ? `${base}/${remove}` : action === 'delete' ? base : `${base}/${action}`, remove || action === 'delete' ? 'DELETE' : 'POST', null);
-        button.disabled = false;
-        if (data) {
-          selected = action === 'version' ? data.id : action === 'delete' ? null : selected;
-          await load();
+      if(!detailPositions.has(selected)) detailPositions.set(selected,new Map());
+      const positions=detailPositions.get(selected);
+      const drafts=new Map();
+      function rememberForms() {
+        for (const form of root.querySelectorAll('form[id]')) {
+          const fields=Array.from(form.elements).filter(e=>e.name).map(e=>[e.name,e.type==='checkbox'?e.checked:e.value]);
+          drafts.set(form.id,{fields,open:form.closest('details')?.open});
         }
-      });
+      }
+      function restoreForms() {
+        for (const form of root.querySelectorAll('form[id]')) {
+          const value=drafts.get(form.id);
+          if(!value)continue;
+          for(const [name,data] of value.fields){
+            const field=form.elements.namedItem(name);
+            if(field?.type==='checkbox')field.checked=data;
+            else if(field)field.value=data;
+          }
+          const details=form.closest('details');
+          if(details)details.open=value.open;
+        }
+      }
+      function renderDetail() {
+        const pagers=[];
+        const pageOf=(key,rows,size,label,stateKey=key)=>{
+          const page=listPage(rows,positions.get(stateKey),size);
+          positions.set(stateKey,page.current);pagers.push([key,stateKey]);
+          return {...page,nav:listPageControls(page,key,label)};
+        };
+        const sections=pageOf('studio-sections',template.sections,4,'Phân trang các phần của mẫu');
+        const questions=new Map(sections.items.map(s=>[s,pageOf('studio-qs-'+template.sections.indexOf(s),s.questions,8,'Phân trang câu hỏi: '+s.title,'questions:'+s.section_id)]));
+        root.innerHTML = `<div class="back-bar"><button type="button" class="btn btn-outline" id="studio-back">← Danh sách mẫu</button></div>
+          <div class="page-header"><h1 class="page-title">${escapeHtml(template.name)}</h1><p>${escapeHtml(template.code)} · v${escapeHtml(template.version)} · ${escapeHtml(statuses[template.status])}</p></div>${alert}
+          <div class="page-actions">
+            ${draft ? '<button type="button" class="btn btn-primary" data-studio-action="publish">Phát hành</button><button type="button" class="btn btn-danger-soft" data-studio-action="delete">Xóa bản nháp</button>' :
+              `<button type="button" class="btn btn-primary" data-studio-action="version">Tạo phiên bản mới</button>${template.status==='DANG_DUNG'?'<button type="button" class="btn btn-outline" data-studio-action="archive">Ngừng dùng</button>':''}`}
+          </div>
+          ${draft ? `<form id="studio-metadata" class="card form-stack">${templateFields(template)}<button type="submit" class="btn btn-outline">Lưu thông tin</button></form>` : ''}
+          ${sections.items.map(s=>`<section class="card"><h2 class="card-title">${escapeHtml(s.title)}</h2>
+            ${draft ? `<form id="studio-section-${s.section_id}" class="form-stack"><label>Tên phần <input required maxlength="200" name="title" value="${escapeHtml(s.title)}" /></label>
+              <button type="submit" class="btn btn-outline">Lưu phần</button></form>` : ''}
+            <div class="card-list">${questions.get(s).items.map(q=>draft ? `<details class="list-card"><summary>${escapeHtml(q.question_text)}</summary>
+              <form id="studio-question-${q.id}" class="form-stack" data-question-type="${escapeHtml(q.type_question)}">${questionFields(q)}<button type="submit" class="btn btn-outline">Lưu câu hỏi</button></form>
+              <button type="button" class="btn btn-danger-soft" data-studio-remove="questions/${q.id}">Xóa câu hỏi</button></details>` :
+              `<div class="list-card"><strong>${escapeHtml(q.question_text)}</strong>${q.options.length?`<ul>${q.options.map(o=>`<li>${escapeHtml(o.option_text)}</li>`).join('')}</ul>`:''}</div>`).join('')}</div>
+            ${questions.get(s).nav}
+            ${draft ? `<details><summary>Thêm câu hỏi</summary><form id="studio-new-question-${s.section_id}" class="form-stack">${questionFields(null,s.section_id)}
+              <button type="submit" class="btn btn-outline">Thêm câu hỏi</button></form></details>
+              <button type="button" class="btn btn-danger-soft" data-studio-remove="sections/${s.section_id}">Xóa phần</button>` : ''}</section>`).join('')}
+          ${sections.nav}
+          ${draft ? '<form id="studio-new-section" class="card form-stack"><label>Tên phần mới <input name="title" maxlength="200" required /></label><button type="submit" class="btn btn-outline">Thêm phần</button></form>' : ''}`;
+        restoreForms(); // before validators initialize type-dependent controls
+        for(const [key,stateKey] of pagers) attachListPagination(root,key,delta=>{
+          rememberForms();
+          positions.set(stateKey,positions.get(stateKey)+delta);
+        },renderDetail);
+        root.querySelectorAll('form').forEach(form=>form.addEventListener('input',()=>{dirty=true;}));
+        root.querySelector('#studio-back').addEventListener('click',async()=>{if(!dirty||await confirmDialog({title:'Bỏ thay đổi chưa lưu?',confirmLabel:'Bỏ thay đổi'})){selected=null;await load();}});
+        submit('studio-metadata',base,'PUT',templatePayload);
+        submit('studio-new-section',`${base}/sections`,'POST',data=>({title:data.get('title').trim()}));
+        for (const s of sections.items) {
+          submit(`studio-section-${s.section_id}`,`${base}/sections/${s.section_id}`,'PUT',data=>({title:data.get('title').trim()}));
+          submit(`studio-new-question-${s.section_id}`,`${base}/questions`,'POST',data=>questionPayload(data,s.section_id));
+          for (const q of questions.get(s).items)submit(`studio-question-${q.id}`,`${base}/questions/${q.id}`,'PUT',questionPayload);
+        }
+        for (const button of root.querySelectorAll('[data-studio-remove], [data-studio-action]'))button.addEventListener('click',async()=>{
+          const action = button.dataset.studioAction;
+          const remove = button.dataset.studioRemove;
+          if ((remove || action === 'delete' || action === 'archive' || action === 'publish') &&
+              !await confirmDialog({title:`Xác nhận ${button.textContent.trim().toLowerCase()}`,confirmLabel:'Xác nhận'}))return;
+          button.disabled = true;
+          const data = await request(remove ? `${base}/${remove}` : action === 'delete' ? base : `${base}/${action}`, remove || action === 'delete' ? 'DELETE' : 'POST', null);
+          button.disabled = false;
+          if (data) {
+            selected = action === 'version' ? data.id : action === 'delete' ? null : selected;
+            await load();
+          }
+        });
+      }
+      renderDetail();
     }
-    root.querySelectorAll('form').forEach(form=>form.addEventListener('input',()=>{dirty=true;}));
+    if (!selected) root.querySelectorAll('form').forEach(form=>form.addEventListener('input',()=>{dirty=true;}));
     focusHeadingOrMain();
   }
 

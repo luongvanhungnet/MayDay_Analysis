@@ -1,5 +1,6 @@
 import { setupShell, syncShell } from './shell-kit.js';
 import { icon } from './ui-kit.js';
+import { isUnreadNotification, markNotificationRead, notificationDestination, openRecordNotification, readUnreadCount } from './notification-links.js';
 import { createHeaderPopovers } from './header-popovers.js';
 import {
   apiRequest,
@@ -172,9 +173,9 @@ async function hydrateSessionProfile() {
     appState.user = null;
     return false;
   }
-  const [profRes, notiRes] = await Promise.all([
+  const [profRes, exactUnread] = await Promise.all([
     apiRequest('/api/profile'),
-    apiRequest('/api/notifications?page=1&limit=20'),
+    readUnreadCount(AbortSignal.timeout(7000)),
   ]);
   if (!profRes.ok) {
     clearAuthTokens();
@@ -182,8 +183,10 @@ async function hydrateSessionProfile() {
     return false;
   }
   appState.user = normalizeProfileUser(profRes.data);
-  if (notiRes.ok && Array.isArray(notiRes.data)) {
-    appState.unreadCount = notiRes.data.filter((n) => String(n.is_read) !== '1').length;
+  if (exactUnread !== null) appState.unreadCount = exactUnread;
+  else {
+    const notiRes = await apiRequest('/api/notifications?page=1&limit=20', {signal:AbortSignal.timeout(6000)});
+    if (notiRes.ok && Array.isArray(notiRes.data)) appState.unreadCount = notiRes.data.filter(isUnreadNotification).length;
   }
   return true;
 }
@@ -264,7 +267,7 @@ async function renderPage(pathname, { forceReadback = false } = {}) {
     return renderProfileView(viewRoot, () => syncHeader('/profile'));
   }
   if (path === '/notifications') {
-    return renderNotificationsView(viewRoot, () => syncHeader('/notifications'));
+    return renderNotificationsView(viewRoot, updateNotificationBadge);
   }
   if (path === '/library') {
     return renderImageLibraryView(viewRoot);
@@ -350,15 +353,31 @@ async function renderPage(pathname, { forceReadback = false } = {}) {
 // ---- Global Shell Controls ----
 function updateNotificationBadge() {
   const unread = appState.unreadCount;
-  headerNotiBadge.textContent = unread > 19 ? '19+' : String(unread);
+  headerNotiBadge.textContent = unread > 99 ? '99+' : String(unread);
   headerNotiBadge.hidden = unread <= 0;
-  headerNotiBtn.setAttribute('aria-label', unread > 0 ? `Hộp thư thông báo · ${unread} chưa đọc gần đây` : 'Hộp thư thông báo');
+  headerNotiBtn.setAttribute('aria-label', unread > 0 ? `Hộp thư thông báo · ${unread} chưa đọc` : 'Hộp thư thông báo');
 }
 
 const popovers = createHeaderPopovers({
   getUser: () => appState.user,
   openProfile,
   openInbox: () => navigate('/notifications'),
+  openItem: async (item) => {
+    if (notificationDestination(item).recordId) {
+      await openRecordNotification(item,updateNotificationBadge);
+      return;
+    }
+    // A system notice without a linked page opens its own inbox detail.
+    const cache = appState.viewCache.notifications;
+    cache.page = 1;
+    cache.selectedId = String(item.id);
+    if (await navigate('/notifications')) {
+      await markNotificationRead(item,() => {
+        updateNotificationBadge();
+        document.getElementById('noti-detail-panel')?.dispatchEvent(new CustomEvent('notice-read',{detail:String(item.id)}));
+      });
+    }
+  },
   updateUnread: (unread) => { appState.unreadCount = unread; updateNotificationBadge(); },
 });
 setupShell(path => path === '/profile' ? openProfile() : navigate(path));
@@ -425,9 +444,9 @@ document.addEventListener('click', async (event) => {
   setPageBusy(1);
   try {
     const signal = AbortSignal.timeout(10000);
-    const [profile, notifications] = await Promise.all([
+    const [profile, exactUnread] = await Promise.all([
       apiRequest('/api/profile', { signal }),
-      apiRequest('/api/notifications?page=1&limit=20', { signal }),
+      readUnreadCount(signal),
     ]);
     if (appState.user !== user || cycle !== renderCycle || path !== window.location.pathname) return;
     if (!profile.ok) {
@@ -439,9 +458,7 @@ document.addEventListener('click', async (event) => {
       return;
     }
     appState.user = normalizeProfileUser(profile.data);
-    if (notifications.ok && Array.isArray(notifications.data)) {
-      appState.unreadCount = notifications.data.filter((n) => String(n.is_read) !== '1').length;
-    }
+    if (exactUnread !== null) appState.unreadCount = exactUnread;
     await renderRoute(path, { forceReadback: true });
   } catch {
     showToast('Không hoàn tất đồng bộ. Vui lòng thử lại.', 'error');
@@ -463,6 +480,7 @@ initHistoryListener();
     apiRequest('/api/web-fixtures/config', { skipAuth: true, signal }),
     apiRequest('/api/health', { skipAuth: true, signal }),
   ]);
+  appState.labOrderModeKnown = health.ok && (typeof health.data?.native_schema === 'boolean' || health.data?.schema_ready === true);
   appState.nativeSchema = health.ok && health.data?.native_schema === true;
   appState.otpAvailable = health.data?.otp_available !== false;
   if (cfg.ok && cfg.data) {

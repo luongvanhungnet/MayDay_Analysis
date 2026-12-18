@@ -1,17 +1,15 @@
 import { apiRequest, escapeHtml, formatTime, showToast } from './api.js';
 import { icon } from './ui-kit.js';
+import { isUnreadNotification, notificationDisplay, readUnreadCount } from './notification-links.js';
 
 const byId = (id) => document.getElementById(id);
-const labelFor = (item) => item.title || ({
-  prescription: 'Đơn thuốc mới',
-  lab_request: 'Chỉ định xét nghiệm',
-})[item.type] || 'Thông báo hệ thống';
-const unread = (item) => String(item.is_read) !== '1';
-
-export function createHeaderPopovers({ getUser, openProfile, openInbox, updateUnread }) {
+export function createHeaderPopovers({ getUser, openProfile, openInbox, openItem, updateUnread }) {
   const notifications = byId('btn-header-notifications');
   const account = byId('btn-header-profile');
   const preview = byId('md-notification-preview');
+  const markAll = byId('md-notification-read-all');
+  let markingAll = false;
+  let openingItem = false;
   let active = null;
   let load = null;
   const panelFor = (button) => byId(button.getAttribute('aria-controls'));
@@ -35,43 +33,53 @@ export function createHeaderPopovers({ getUser, openProfile, openInbox, updateUn
       return;
     }
     preview.innerHTML = items.slice(0, 5).map((item, i) => {
-      return `<details class="md-notification-item">
-        <summary>
-          <span class="md-notification-glyph" aria-hidden="true">${icon(item.type === 'lab_request' ? 'chart' : 'record')}</span>
-          <span class="md-notification-label"><strong>${escapeHtml(labelFor(item))}</strong><small>${escapeHtml(formatTime(item.created_at))}</small></span>
-          ${unread(item) ? '<span class="md-unread-dot" aria-label="Chưa đọc" role="img"></span>' : ''}
-        </summary>
-        <div class="md-notification-detail">
-          <p>${escapeHtml(item.body || 'Mở hộp thư để xem các thao tác liên quan.')}</p>
-          ${unread(item) ? `<button type="button" class="md-popover-link" data-read-notification="${i}">Đánh dấu đã đọc</button>` : ''}
-        </div>
-      </details>`;
+      const display = notificationDisplay(item);
+      const when = escapeHtml(formatTime(item.created_at));
+      return `<button type="button" class="md-notification-item" data-open-notification="${i}">
+        <span class="md-notification-glyph" aria-hidden="true">${icon(display.tab === 'labs' ? 'chart' : 'record')}</span>
+        <span class="md-notification-label"><strong>${escapeHtml(display.title)}</strong>
+          ${display.message ? `<span class="md-notification-message">${escapeHtml(display.message)}</span>` : ''}
+          <small>${display.context ? escapeHtml(display.context)+' · ' : ''}${when}</small></span>
+        ${isUnreadNotification(item) ? '<span class="md-unread-dot" aria-label="Chưa đọc" role="img"></span>' : ''}
+      </button>`;
     }).join('');
-    for (const control of preview.querySelectorAll('[data-read-notification]')) {
+    for (const control of preview.querySelectorAll('[data-open-notification]')) {
       control.addEventListener('click', async () => {
-        const i = Number(control.dataset.readNotification);
-        const owner = getUser();
-        control.disabled = true;
-        try {
-          const result = await apiRequest('/api/notifications/' + encodeURIComponent(items[i].id), { method: 'PUT', body: {} });
-          if (getUser() !== owner) return;
-          if (!result.ok) { showToast(result.message, 'error'); return; }
-          items[i] = { ...items[i], is_read: 1 };
-          if (!control.isConnected) {
-            if (active === notifications) await showNotifications();
-            return;
-          }
-          updateUnread(items.filter(unread).length);
-          const row = control.closest('details');
-          row.querySelector('.md-unread-dot')?.remove();
-          row.querySelector('summary').focus();
-          control.remove();
-        } finally {
-          control.disabled = false;
+        if (openingItem || markingAll) return;
+        openingItem = true;
+        const item = items[Number(control.dataset.openNotification)];
+        control.setAttribute('aria-busy', 'true');
+        try { await openItem(item); }
+        finally {
+          openingItem = false;
+          control.removeAttribute('aria-busy');
         }
       });
     }
   }
+
+  markAll.addEventListener('click', async () => {
+    if (markingAll || openingItem || markAll.disabled || !getUser()) return;
+    const owner = getUser();
+    markingAll = true;
+    markAll.disabled = true;
+    markAll.setAttribute('aria-busy', 'true');
+    try {
+      const result = await apiRequest('/api/notifications/read-all', {method:'PUT',body:{},signal:AbortSignal.timeout(10000)});
+      if (getUser() !== owner) return;
+      if (!result.ok) {
+        showToast('Chưa đánh dấu được tất cả thông báo. Hãy thử lại.', 'error');
+        return;
+      }
+      updateUnread(0);
+      preview.querySelectorAll('.md-unread-dot').forEach(dot => dot.remove());
+      showToast('Đã đánh dấu tất cả thông báo là đã đọc.', 'success');
+    } finally {
+      markingAll = false;
+      markAll.removeAttribute('aria-busy');
+      if (active === notifications && getUser() === owner) await showNotifications();
+    }
+  });
 
   async function showNotifications() {
     load?.abort();
@@ -80,9 +88,12 @@ export function createHeaderPopovers({ getUser, openProfile, openInbox, updateUn
     load = request;
     preview.setAttribute('aria-busy', 'true');
     preview.innerHTML = '<p class="md-popup-state" role="status"><span class="md-mini-spinner" aria-hidden="true"></span> Đang tải thông báo…</p>';
-    const result = await apiRequest('/api/notifications?page=1&limit=20', {
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(10000)]),
-    });
+    markAll.disabled = true;
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10000)]);
+    const [result, unreadCount] = await Promise.all([
+      apiRequest('/api/notifications?page=1&limit=20', {signal}),
+      readUnreadCount(signal),
+    ]);
     if (request !== load || active !== notifications || getUser() !== owner) return;
     preview.removeAttribute('aria-busy');
     if (!result.ok) {
@@ -94,7 +105,9 @@ export function createHeaderPopovers({ getUser, openProfile, openInbox, updateUn
       return;
     }
     const items = Array.isArray(result.data) ? result.data : [];
-    updateUnread(items.filter(unread).length);
+    const count = unreadCount ?? items.filter(isUnreadNotification).length;
+    updateUnread(count);
+    markAll.disabled = markingAll || count <= 0;
     printItems(items);
   }
 

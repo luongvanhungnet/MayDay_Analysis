@@ -47,3 +47,9 @@
 form[id^="studio-"] .studio-field-error:not([hidden]) {display:block;color:#8f242e;margin-top:.25rem;font-size:.82rem;font-weight:600}
 form[id^="studio-"] [aria-invalid="true"] {border-color:#af3640}
 form[id^="studio-"] [data-suggest-code] {margin:.35rem 0 .15rem .4rem}
+#record-tab-content [data-notification-target]{box-shadow:inset 3px 0 #14877c;background:#e8f5f3;scroll-margin-top:125px}
+
+.rec-tracking-notice p{margin:4px 0 0;color:inherit}
+.lab-catalog-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:10px 14px}
+.lab-catalog-fields .field{min-width:0}
+@media(max-width:740px){.lab-catalog-fields{grid-template-columns:minmax(0,1fr)}}

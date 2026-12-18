@@ -4,26 +4,26 @@
 
 :root {
   /* --- Surfaces & Neutrals --- */
-  --color-bg: #f4f7fb;
+  --color-bg: #ffffff;
   --color-surface: #ffffff;
-  --color-surface-alt: #f8fafc;
-  --color-surface-hover: #f0fdfa;
-  --color-border: #cbd5e1;
-  --color-border-subtle: #e2e8f0;
-  --color-border-strong: #64748b; /* >= 4.7:1 on #ffffff (WCAG 1.4.11) */
+  --color-surface-alt: #f6f9fb;
+  --color-surface-hover: #eff9f7;
+  --color-border: #d4e0e5;
+  --color-border-subtle: #e3ebef;
+  --color-border-strong: #728694;
 
   /* --- Typography --- */
-  --color-text: #0f172a;           /* 17.85:1 on #ffffff */
-  --color-text-secondary: #334155; /* 10.3:1 on #ffffff */
-  --color-text-muted: #475569;     /* 7.58:1 on #ffffff */
+  --color-text: #132e42;
+  --color-text-secondary: #344e60;
+  --color-text-muted: #506778;
   --color-text-inverse: #ffffff;
 
-  /* --- Primary (Clinical Teal) --- */
-  --color-primary: #0f766e;        /* 5.49:1 with #ffffff */
-  --color-primary-hover: #115e59;  /* 7.42:1 with #ffffff */
-  --color-primary-ink: #115e59;    /* 6.72:1 on #ccfbf1 */
-  --color-primary-soft: #ccfbf1;
-  --color-primary-border: #5eead4;
+  /* --- Primary action / marine blue --- */
+  --color-primary: #125b89;
+  --color-primary-hover: #10486d;
+  --color-primary-ink: #10486d;
+  --color-primary-soft: #e2f3f7;
+  --color-primary-border: #a7cfd7;
 
   /* --- Semantic Status --- */
   --color-info: #1d4ed8;
@@ -47,8 +47,8 @@
   --color-danger-soft: #fee2e2;
   --color-danger-border: #f87171;
 
-  --color-neutral-ink: #334155;
-  --color-neutral-soft: #e2e8f0;
+  --color-neutral-ink: #344e60;
+  --color-neutral-soft: #e3ebef;
 
   /* --- Focus Ring --- */
   --color-focus-ring: #1d4ed8;
@@ -60,8 +60,8 @@
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
 
   --text-xs: 0.75rem;
-  --text-sm: 0.8125rem;
-  --text-base: 0.875rem;
+  --text-sm: 0.875rem;
+  --text-base: 0.9375rem;
   --text-md: 1rem;
   --text-lg: 1.125rem;
   --text-xl: 1.375rem;
@@ -79,17 +79,17 @@
   /* --- Radii & Shadows --- */
   --radius-xs: 6px;
   --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
+  --radius-md: 16px;
+  --radius-lg: 22px;
   --radius-pill: 999px;
 
-  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sm: 0 1px 3px rgba(33, 83, 101, 0.055), 0 3px 12px rgba(26, 65, 85, 0.025);
   --shadow-lg: 0 14px 36px rgba(15, 23, 42, 0.18);
 
   /* --- Dimensions & Z-Index --- */
-  --sidebar-w: 268px;
-  --header-h: 58px;
-  --content-max-w: 1280px;
+  --sidebar-w: 238px;
+  --header-h: 64px;
+  --content-max-w: 1320px;
   --z-header: 50;
   --z-backdrop: 100;
   --z-drawer: 120;

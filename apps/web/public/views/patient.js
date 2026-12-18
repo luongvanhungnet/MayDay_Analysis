@@ -1,3 +1,4 @@
+import { icon } from '../ui-kit.js';
 import {
   apiRequest,
   fetchAuthorizedImageBlobUrl,
@@ -134,20 +135,47 @@ export async function renderPatientRecordsView(root) {
     if (cache.page > totalPages) cache.page = totalPages;
     const pageItems = allRecords.slice((cache.page - 1) * PAGE_LIMIT, cache.page * PAGE_LIMIT);
 
+    const pendingRecord = allRecords.find((r) => r.status === 'pending');
+    const activeRecord = allRecords.find((r) => r.status === 'in_progress');
+    const nextRecord = pendingRecord || activeRecord;
     root.innerHTML = `
       <div class="page-header">
         <div class="page-header-left">
           <h1 class="page-title">Hồ sơ của tôi</h1>
-          <p class="page-subtitle">Lịch sử hồ sơ khám của ${escapeHtml(appState.user.name)} (mặc định API loại mục đã hủy).</p>
-        </div>
-        <div class="page-actions">
-          <button type="button" id="btn-go-tracking" class="btn btn-outline btn-sm">Theo dõi UAS7</button>
-          <button type="button" id="btn-go-lesions" class="btn btn-outline btn-sm">Tổn thương</button>
-          <button type="button" id="btn-create-intake" class="btn btn-primary">Tạo phiếu khám</button>
+          <p class="page-subtitle">Xin chào ${escapeHtml(appState.user.name)}. Bạn muốn làm gì hôm nay?</p>
         </div>
       </div>
 
-      <div class="card">
+      <section class="care-grid" aria-label="Thao tác nhanh">
+        <div class="intake-tile">
+          <div class="tile-copy">
+            <p class="eyebrow"><span></span> Tiếp nhận</p>
+            <h2>Bắt đầu một<br>phiếu khám mới</h2>
+            <p>Điền thông tin cho lần khám tiếp theo.</p>
+            <button type="button" id="btn-create-intake" class="btn btn-primary">Tạo phiếu khám ${icon('arrow')}</button>
+          </div>
+          <img class="intake-art" src="/folio.svg" width="360" height="215" alt="" />
+        </div>
+        <div class="track-tiles">
+          <button type="button" id="btn-go-tracking" class="track-tile">
+            <span class="track-icon">${icon('chart')}</span>
+            <span class="track-copy"><strong>Theo dõi UAS7</strong><small>Mở nhật ký và xem điểm theo tuần</small></span>
+            ${icon('arrow')}
+          </button>
+          <button type="button" id="btn-go-lesions" class="track-tile">
+            <span class="track-icon mint">${icon('layers')}</span>
+            <span class="track-copy"><strong>Theo dõi tổn thương</strong><small>Xem từng đợt và dòng thời gian ảnh</small></span>
+            ${icon('arrow')}
+          </button>
+        </div>
+      </section>
+      ${nextRecord ? `<section class="care-panel care-reminder" aria-label="Lời nhắc về hồ sơ">
+        <span class="care-kicker">Lời nhắc của bạn</span><h2>${pendingRecord ? 'Phiếu của bạn đang chờ tiếp nhận' : 'Bạn có một lượt khám đang diễn ra'}</h2>
+        <p>${pendingRecord ? 'Theo dõi phiếu đã gửi trước khi tạo phiếu mới.' : 'Mở hồ sơ hiện tại để xem những thông tin đã được cập nhật.'}</p>
+        <button class="btn btn-outline btn-sm" type="button" data-open-rec-btn="${escapeHtml(nextRecord.medical_record_id)}">Xem ${escapeHtml(formatRecordCode(nextRecord.medical_record_id))}</button>
+      </section>` : ''}
+      <section class="card history-card">
+        <div class="card-header"><h2 class="card-title">Lịch sử khám</h2><span class="badge badge-neutral">${total} hồ sơ</span></div>
         ${
           pageItems.length === 0
             ? `<div class="empty-state">Chưa có hồ sơ khám nào. Bấm <strong>Tạo phiếu khám</strong> để bắt đầu sàng lọc.</div>`
@@ -184,7 +212,7 @@ export async function renderPatientRecordsView(root) {
           </div>
         `
         }
-      </div>
+      </section>
     `;
 
     focusHeadingOrMain();
@@ -376,7 +404,7 @@ export async function renderIntakeFlowView(root, routeStep = 'screening') {
         <div class="page-header">
           <div class="page-header-left">
             <h1 class="page-title">Sàng lọc phiếu khám</h1>
-            <p class="page-subtitle">Trả lời câu hỏi phân loại từ <code>GET /api/medical_records/classify-questions</code> để mở đúng mẫu phiếu.</p>
+            <p class="page-subtitle">Trả lời các câu hỏi bên dưới để mở mẫu phiếu phù hợp.</p>
           </div>
         </div>
 
@@ -386,8 +414,8 @@ export async function renderIntakeFlowView(root, routeStep = 'screening') {
           ${
             screeningQuestions.length === 0
               ? `<div class="empty-state">
-                  <p>Hiện chưa có câu hỏi sàng lọc nào được cấu hình trong <code>classification_rules</code>.</p>
-                  <p class="muted">Lưu ý phụ thuộc: API chưa có màn hình quản trị quy tắc sàng lọc; trong môi trường thử nghiệm cần nạp fixture quy tắc trỏ tới mẫu đang hoạt động.</p>
+                  <p>Chưa có bộ câu hỏi sàng lọc.</p>
+                  <p class="muted">Hãy liên hệ cơ sở y tế để được hướng dẫn tiếp nhận.</p>
                 </div>`
               : `
             <form id="screening-form" class="form-stack">

@@ -546,7 +546,8 @@ export function createWebServer(options = {}) {
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'X-Frame-Options': 'DENY',
-      'Cache-Control': ext === '.html' ? 'no-store' : 'no-cache',
+      'Cache-Control': ext === '.html' ? 'no-store'
+        : /^\/mayday-assets\/[0-9a-f]{20}\//.test(safeRel) ? 'public, max-age=31536000, immutable' : 'no-cache',
     };
 
     res.writeHead(200, headers);

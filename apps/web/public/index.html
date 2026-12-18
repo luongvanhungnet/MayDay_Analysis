@@ -3,9 +3,22 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <style>
+    #initial-loader {min-height:65dvh;display:grid;place-content:center;text-align:center;gap:14px;color:#1d3650;font:600 1rem/1.5 system-ui,sans-serif;padding:20px}
+    .initial-orbit {display:block;height:34px;width:34px;margin:auto;border:3px solid #dbeafe;border-top-color:#2563eb;border-radius:50%;animation:mayday-orbit .85s linear infinite}
+    #route-progress:not([hidden]) {height:3px;background:#dbeafe;overflow:hidden;border-radius:3px;margin:0 0 12px}
+    #route-progress:not([hidden])::before {content:'';display:block;width:38%;height:100%;background:#2563eb;animation:mayday-running 1s ease-in-out infinite alternate}
+    @keyframes mayday-orbit {to{transform:rotate(360deg)}}
+    @keyframes mayday-running {from{transform:translateX(0)}to{transform:translateX(164%)}}
+    @media(prefers-reduced-motion:reduce){.initial-orbit,#route-progress:not([hidden])::before{animation:none}}
+  </style>
+  <meta name="theme-color" content="#ffffff" />
+  <link rel="icon" type="image/svg+xml" href="/mayday-mark.svg" />
+  <link rel="stylesheet" href="/shell-kit.css" />
   <title>DrMayDay · Hệ thống hồ sơ khám bệnh</title>
   <link rel="stylesheet" href="/tokens.css" />
   <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/care-content.css" />
 </head>
 <body>
   <a href="#main-content" class="skip-link">Chuyển đến nội dung chính</a>
@@ -22,19 +35,27 @@
           aria-controls="sidebar-nav"
           aria-expanded="false"
         >
-          ☰ Menu
+          <svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
         </button>
         <div class="brand-compact">
-          <span class="brand-dot" aria-hidden="true"></span>
+          <img class="md-mark" src="/mayday-mark.svg" width="32" height="32" alt="">
           <strong class="brand-title">DrMayDay</strong>
+          <span class="header-descriptor">Cổng hồ sơ khám</span>
           <span id="env-mode-pill" class="env-pill" hidden>Môi trường thử nghiệm</span>
         </div>
       </div>
+      <div class="md-tools" role="search" aria-label="Tìm công cụ">
+        <svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
+        <input id="md-query" type="search" autocomplete="off" aria-label="Tìm công cụ theo vai trò" placeholder="Tìm công cụ trong không gian của bạn…" aria-controls="md-results">
+        <kbd>/</kbd><div id="md-results" class="md-results" hidden></div>
+      </div>
       <div class="header-right">
-        <button type="button" id="btn-header-notifications" class="btn btn-ghost btn-sm" aria-label="Hộp thư thông báo">
-          Thông báo <span id="header-noti-badge" class="badge badge-danger-solid" hidden>0</span>
+        <button id="btn-hard-sync" type="button" class="md-action" title="Đồng bộ" aria-label="Đồng bộ"><svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 10a8 8 0 1 0-1.3 7M20 4v6h-6"/></svg><span class="md-sync-label">Đồng bộ</span></button>
+        <button id="md-settings" type="button" class="md-action" title="Cài đặt" aria-label="Cài đặt giao diện"><svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 7h8m6 0h4M3 17h3m6 0h9"/><circle cx="14" cy="7" r="3"/><circle cx="9" cy="17" r="3"/></svg></button>
+        <button type="button" id="btn-header-notifications" class="md-action" title="Thông báo" aria-label="Hộp thư thông báo">
+          <svg aria-hidden="true" class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"><path d="M5 16c2-2 2-4 2-7a5 5 0 0 1 10 0c0 3 0 5 2 7l1 1H4l1-1Zm5 4a2 2 0 0 0 4 0"/></svg><span id="header-noti-badge" class="badge badge-danger-solid" hidden>0</span>
         </button>
-        <button type="button" id="btn-header-profile" class="btn btn-ghost btn-sm desktop-only"></button>
+        <button type="button" id="btn-header-profile" class="md-profile" title="Hồ sơ cá nhân"></button>
       </div>
     </header>
 
@@ -43,7 +64,7 @@
       <aside id="sidebar-nav" class="sidebar-nav" aria-label="Điều hướng theo vai trò" hidden>
         <div class="sidebar-top">
           <div class="sidebar-brand">
-            <span class="brand-dot" aria-hidden="true"></span>
+            <img class="md-mark" src="/mayday-mark.svg" width="32" height="32" alt="">
             <div>
               <div id="sidebar-drawer-title" class="sidebar-brand-name">DrMayDay</div>
               <div class="sidebar-brand-sub">Cổng khám bệnh trực tuyến</div>
@@ -53,6 +74,7 @@
         </div>
 
         <div id="sidebar-user-card" class="sidebar-user-card"></div>
+        <p class="rail-title">Điều hướng</p>
         <nav id="nav-links" class="nav-links" aria-label="Danh mục chức năng"></nav>
 
         <div class="sidebar-footer">
@@ -68,10 +90,21 @@
 
       <!-- Main Content -->
       <main id="main-content" class="main-content" tabindex="-1">
-        <div id="view-root" class="view-root"></div>
+        <div id="view-context" class="workspace-context" hidden><span class="context-rule" aria-hidden="true"></span><span id="workspace-label"></span><span aria-hidden="true">/</span><span id="section-label"></span></div>
+        <div id="route-progress" role="progressbar" aria-label="Đang tải nội dung" hidden></div>
+        <div id="view-root" class="view-root">
+          <div id="initial-loader" role="status"><span class="initial-orbit" aria-hidden="true"></span><span>Đang mở DrMayDay…</span></div>
+        </div>
       </main>
     </div>
   </div>
+
+  <footer id="md-footer" class="md-footer" aria-label="Liên hệ và trợ giúp">
+    <div class="md-footer-brand"><img src="/mayday-mark.svg" width="36" height="36" alt=""><div><strong>DrMayDay</strong><small>Cổng hồ sơ khám bệnh</small></div></div>
+    <div class="md-contact"><b id="md-org">Liên hệ cơ sở</b><span id="md-contact-line"></span><span id="md-address"></span></div>
+    <button class="md-help-btn" type="button" id="md-support">Trung tâm trợ giúp <span aria-hidden="true">↗</span></button>
+  </footer>
+  <dialog class="md-dialog" id="md-dialog" aria-labelledby="md-dialog-title"><div class="md-dialog-head"><h2 id="md-dialog-title"></h2><button class="md-action" type="button" id="md-dialog-close" aria-label="Đóng">×</button></div><div id="md-dialog-body"></div></dialog>
 
   <!-- Accessible Modal / Sheet / Image Viewer Root -->
   <div id="dialog-root" class="modal-backdrop" hidden></div>
@@ -80,6 +113,7 @@
   <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <script type="module" src="/app.js"></script>
+  <noscript><p role="alert">Vui lòng bật JavaScript để sử dụng DrMayDay.</p></noscript>
+  <script type="module" src="/boot.js"></script>
 </body>
 </html>

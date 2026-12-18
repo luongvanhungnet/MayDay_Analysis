@@ -94,6 +94,14 @@ export async function renderStaffQueueView(root) {
         </div>
       </div>
 
+      <section class="care-panel" aria-label="Tóm tắt trang hàng đợi">
+        <span class="care-kicker">Bàn giao ca khám</span><h2>Tình trạng trên trang này</h2>
+        <div class="care-strip">
+          <span class="care-chip"><b>${items.filter(r=>r.status==='pending').length}</b> chờ tiếp nhận</span>
+          <span class="care-chip"><b>${items.filter(r=>r.status==='in_progress').length}</b> đang khám</span>
+          <span class="care-chip"><b>${items.filter(r=>r.status==='pending' && !r.assigned_doctor_id).length}</b> đang chờ phân công</span>
+        </div>
+      </section>
       <!-- Desktop Filter Bar -->
       <div class="card desktop-table-only">
         <div class="filter-bar">
@@ -106,7 +114,7 @@ export async function renderStaffQueueView(root) {
             </select>
           </div>
           <div class="field">
-            <label for="q-filter-patient">Mã tài khoản bệnh nhân (patient_id)</label>
+            <label for="q-filter-patient">Mã tài khoản bệnh nhân</label>
             <input id="q-filter-patient" type="number" inputmode="numeric" value="${escapeHtml(cache.patientId)}" placeholder="VD: 12 (tùy chọn)" />
           </div>
           <button type="button" id="btn-q-apply" class="btn btn-primary btn-sm">Áp dụng</button>
@@ -308,7 +316,7 @@ export async function renderStaffQueueView(root) {
 // =========================================================================
 // 2. Doctor Patient Search & Create Patient (ISOLATED FIXTURE — BE handler missing)
 // =========================================================================
-export async function renderPatientSearchView(root) {
+export async function renderPatientSearchView(root, { forceReadback = false } = {}) {
   clearDirtyGuard();
   if (appState.user.role !== 'doctor') {
     root.innerHTML = `
@@ -640,6 +648,13 @@ export async function renderPatientSearchView(root) {
     });
   };
 
+  if (forceReadback && cache.hasSearched) {
+    const refreshed = await runSearch();
+    if (!refreshed) {
+      cache.hasSearched = false;
+      cache.results = null;
+    }
+  }
   render();
 }
 
@@ -678,7 +693,7 @@ export async function renderPatientHistoryView(root, patientId) {
     <div class="page-header">
       <div class="page-header-left">
         <h1 class="page-title">Lịch sử bệnh nhân · ${escapeHtml(patientName)}</h1>
-        <p class="page-subtitle">Mã tài khoản: <code class="mono">#${escapeHtml(patientId)}</code> · <code>GET /api/medical_records/patients/${escapeHtml(patientId)}</code></p>
+        <p class="page-subtitle">Mã tài khoản: <code class="mono">#${escapeHtml(patientId)}</code> · Hồ sơ khám của bệnh nhân</p>
       </div>
       <div class="page-actions">
         ${

@@ -403,6 +403,8 @@ export async function apiRequest(
     data: json.data,
     total: json.total,
     sortApplied: json.sort_applied,
+    statusCounts: json.status_counts,
+    roleTree: json.role_tree,
     status: res.status,
   };
 }

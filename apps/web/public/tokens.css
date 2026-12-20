@@ -89,7 +89,7 @@
   /* --- Dimensions & Z-Index --- */
   --sidebar-w: 238px;
   --header-h: 64px;
-  --content-max-w: 1320px;
+  --content-max-w: 1600px;
   --z-header: 50;
   --z-backdrop: 100;
   --z-drawer: 120;

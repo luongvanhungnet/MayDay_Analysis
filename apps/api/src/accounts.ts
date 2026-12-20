@@ -1,3 +1,4 @@
+import {adminOverview} from './admin-overview';
 import {searchSql,searchText} from './search'
 import {Actor,Context,one,sql,tx,check,required,fail,str,id,int,testing,testFile,hasColumn} from './core';
 import {JwtService} from '@nestjs/jwt';
@@ -307,6 +308,7 @@ export async function accounts(c:Context){
  if(path==='/doctor/patients')return doctorPatients(c);
  check(a.role==='admin',1009)
  if(path==='/auth/create-staff'&&m==='POST')return register(b,'staff')
+ if(p[0]==='admin'&&p[1]==='overview'&&p.length===2)return adminOverview(c)
  check(p[0]==='admin'&&p[1]==='users',9992)
  if(p.length===2){
  if(m==='POST')return register(b,'admin');
@@ -344,7 +346,22 @@ export async function accounts(c:Context){
  if(m==='PUT'){check(uid!==a.id||(!('role_id' in b)&&b.is_active!==0),1009);return edit(uid,b,true)}
  if(m==='DELETE'){
  check(uid!==a.id,1009);
- check(await one('update taikhoan set deleted_at=now(),trang_thai_hoat_dong=false where ma_tai_khoan=$1 and deleted_at is null returning ma_nguoi',[uid]),9992);return {}
+ if(await hasColumn('taikhoan','deleted_at')){
+  check(await one('update taikhoan set deleted_at=now(),trang_thai_hoat_dong=false where ma_tai_khoan=$1 and deleted_at is null returning ma_nguoi',[uid]),9992);return {}
+ }
+ // Spec admin05 on the native schema (no soft-delete column): remove the account and what only it owns
+ // (push devices, sessions, reset codes, its notifications). The person row, medical records and
+ // attachments stay; attachments drop the account link through their ON DELETE SET NULL key.
+ return tx(async()=>{
+  check(await one('select 1 from taikhoan where ma_tai_khoan=$1 for update',[uid]),9992);
+  await sql('delete from thietbinhanthongbao where ma_tai_khoan=$1',[uid]);
+  // Refresh tokens hang off sessions (RESTRICT); clear them before the sessions themselves.
+  await sql('delete from refreshtoken where ma_phien_dang_nhap in (select ma_phien_dang_nhap from phiendangnhap where ma_tai_khoan=$1)',[uid]);
+  for(const table of ['phiendangnhap','makhoiphuc','thongbao'])
+   await sql(`delete from ${table} where ma_tai_khoan=$1`,[uid]);
+  await one('delete from taikhoan where ma_tai_khoan=$1 returning ma_tai_khoan',[uid]);
+  return {};
+ });
  }
  fail(9992)
 }

@@ -68,7 +68,7 @@ if(process.argv[2]==='serve'){
       return {body:await res.json(),cookie:res.headers.get('set-cookie')};
     };
     const page=await context.newPage(), second=await context.newPage();
-    const ready=tab=>tab.getByRole('heading',{name:'Danh sách tiếp nhận'}).waitFor({timeout:10000});
+    const ready=tab=>tab.getByRole('heading',{name:'Chờ tiếp nhận',exact:true}).waitFor({timeout:10000});
     const queue=base+'/staff/queue';
     await page.goto(queue);
     await page.fill('#login-phone','0900000003');

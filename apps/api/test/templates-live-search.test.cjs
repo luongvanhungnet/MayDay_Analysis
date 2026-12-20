@@ -11,6 +11,8 @@ test('template search filters authorized latest versions before paging; hidden t
   try{
     await db.exec(`CREATE TABLE maubieu(ma_mau bigint,ma_code text,ten_mau text,mo_ta text,phien_ban integer,
          trang_thai text,thoi_diem_tao timestamp,thoi_diem_cap_nhat timestamp,pham_vi_chia_se text,ma_nguoi_tao bigint);
+      CREATE TABLE phanmau(ma_mau bigint);
+      CREATE TABLE cauhoi(ma_mau bigint);
       INSERT INTO maubieu VALUES
       (1,'SKIN_A','Mẫu da liễu','Hướng dẫn đánh giá',2,'DANG_DUNG',now(),now(),'CONG_KHAI',777),
       (2,'SKIN_B','Mẫu da liễu','Đánh giá mới',3,'NHAP',now(),now(),'RIENG_TU',12),
@@ -21,7 +23,7 @@ test('template search filters authorized latest versions before paging; hidden t
     assert.equal(a.total,2);assert.equal(a.rows[0].code_template,'SKIN_A');assert.equal(b.rows[0].code_template,'SKIN_B');
     assert.equal((await get({keyword:'riêng'})).total,0);
     assert.equal((await get({keyword:'ĐANG KHÔNG CÓ'})).total,0);
-    assert.equal((await get({keyword:'tạm ẩn'})).total,1);
+    assert.equal((await get({keyword:'bản nháp'})).total,1);
     await assert.rejects(get({keyword:['bad']}),{code:1004});
     await assert.rejects(get({keyword:'x'.repeat(101)}),{code:1004});
     await db.exec(`update maubieu set ten_mau='A - Mẫu da liễu',thoi_diem_cap_nhat='2026-08-01' where ma_mau=2;

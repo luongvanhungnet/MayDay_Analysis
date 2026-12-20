@@ -19,7 +19,7 @@ const roles={
   nurse:{id:3,home:'/staff/queue',routes:['/staff/queue','/care/labs','/care/prescriptions'],excluded:['/staff/templates','/admin/users','/admin/overview','/patient/overview']},
   admin:{id:1,home:'/admin/facilities',routes:['/admin/facilities','/admin/users','/admin/roles','/admin/templates','/staff/queue',...(baseline?[]:['/admin/overview'])],excluded:['/patient/overview','/patient/tracking/uas7']}
 };
-const widths=[390,820,1024,1040,1440];
+const widths=process.argv.includes('--desktop-only')?[1440]:[390,820,1024,1040,1440];
 const shots=process.env.MAYDAY_FIGMA_SHOTS;
 if(shots)await mkdir(shots,{recursive:true});
 const capture=async(page,name)=>{if(shots){await page.evaluate(()=>document.fonts.ready);await page.screenshot({path:join(shots,name+'.png'),animations:'disabled'});}};
@@ -48,13 +48,19 @@ async function test(role,{id,home,routes,excluded},width){
     if(!p.startsWith('/api/'))return r.continue();
     if(m!=='GET'&&p!=='/api/auth/login')writes.push(m+' '+p);
     const activePath=new URL(page.url()).pathname,onOverview=activePath==='/patient/overview';
-    if(activePath==='/admin/overview'&&['/api/admin/users','/api/branches','/api/templates/all'].includes(p)){
-      const fail=p==='/api/branches'&&width===1024;
-      const unknown=(p==='/api/admin/users'&&width===820)||(p==='/api/templates/all'&&width===1040);
-      const rows=width===390?[]:[{id:1},{id:2}];
-      if(p==='/api/admin/users')assert.equal(u.searchParams.get('active'),'1','must count active accounts, not all users');
-      if(fail)return r.fulfill({status:503,json:{code:'9999'}});
-      return r.fulfill({json:{code:'1000',data:p==='/api/branches'?rows:rows.slice(0,1),...((p==='/api/branches'||unknown)?{}:{total:width===390?'0':p==='/api/admin/users'?'31':7})}});
+    if(activePath==='/admin/overview'&&p==='/api/admin/overview'){
+      if(width===1024)return r.fulfill({status:503,json:{code:'9999'}});
+      const empty=width===390, n=(v)=>empty?0:v;
+      const months=Array.from({length:12},(_,i)=>({month:'2026-'+String(i+1).padStart(2,'0'),encounters:n(i===11?5:0),new_accounts:n(i===11?3:0)}));
+      const days=Array.from({length:30},(_,i)=>({day:'2026-12-'+String(i+1).padStart(2,'0'),entries:n(i===29?2:0),avg_score:empty||i!==29?null:3}));
+      return r.fulfill({json:{code:'1000',data:{generated_at:'2026-12-21T00:00:00.000Z',
+        totals:{accounts:n(33),active_accounts:n(31),new_accounts_month:n(3),new_accounts_prev_month:0,encounters_month:n(5),encounters_prev_month:0,
+          prescriptions_30d:n(2),lesion_episodes_30d:n(1),attachments:n(4),branches:n(2),departments:n(1),rooms:n(3),open_records:n(4),pending_records:n(1),
+          records:n(6),uas7_entries_30d:n(2),uas7_active_days_30d:n(1),uas7_avg_score_30d:empty?null:3},
+        accounts_by_role:empty?[]:[{role_id:4,role_key:'benh_nhan',role_name:'Bệnh nhân',total:30,active:29},{role_id:1,role_key:'admin',role_name:'Quản trị viên',total:3,active:2}],
+        records_by_kind_status:empty?[]:[{kind:'MAN',status:'pending',total:1},{kind:'MAN',status:'in_progress',total:3},{kind:'CAP',status:'completed',total:2}],
+        monthly:months,uas7_daily:days,branches:empty?[]:[{id:1,name:'Cơ sở <b>chính</b>',is_active:true,departments:1,rooms:3,staff:5,encounters_30d:5}],
+        templates_by_kind_status:empty?[]:[{kind:'BENH_AN',status:'DANG_DUNG',total:7}],lab_orders_by_status:[]}}});
     }
     if(onOverview&&((failWeek&&p==='/api/uas7-scores/week/42')||(failRecords&&p==='/api/medical_records/patients/42')))
       return r.fulfill({status:503,json:{code:'9999',message:'Fixture failure'}});
@@ -114,12 +120,14 @@ async function test(role,{id,home,routes,excluded},width){
         else assert.match(recText,/chưa có hồ sơ/i,'expected empty record list');
       }
       if(!baseline&&path==='/admin/overview'){
-        const values={accounts:width===820?'Chưa có số liệu':width===390?'0':'31',
-          facilities:width===1024?'Chưa có số liệu':width===390?'0':'2',
-          templates:width===1040?'Chưa có số liệu':width===390?'0':'7'};
-        for(const [key,expected] of Object.entries(values)){
-          const label=page.locator('[data-overview-count="'+key+'"]');
-          assert.equal(await label.innerText(),expected,'true total vs missing: '+key);
+        const body=page.locator('[data-overview-body]');
+        await page.waitForFunction(()=>document.querySelector('[data-overview-body]')?.getAttribute('aria-busy')==='false');
+        assert.equal(await page.getByRole('heading',{name:'Truy cập nhanh',exact:true}).count(),0);
+        if(width===1024)assert.match(await body.innerText(),/Không tải được số liệu/,'failed overview presented as data');
+        else{
+          assert.equal(await page.locator('[data-kpi="accounts"] p').innerText(),width===390?'0':'31','active account KPI');
+          assert.equal(await page.locator('.ov-chart svg').count(),width===390?0:2,'charts drawn only when there is data');
+          if(width!==390)assert.equal(await page.locator('.ov-branch-table th[scope="row"] b').count(),0,'branch name must be escaped');
         }
       }
       if(demo){
@@ -133,8 +141,9 @@ async function test(role,{id,home,routes,excluded},width){
         }
       }
       if(!baseline&&path==='/admin/users'){
-        const searchFold=page.locator('#search-fold-admin-accounts-toggle');
-        assert(await page.locator('#search-fold-admin-accounts-panel').isHidden());
+        const searchFold=page.locator('#u-filter-toggle');
+        assert(await page.locator('#u-filter-pop').isHidden());
+        assert(await page.locator('#u-keyword').isVisible());
         await searchFold.click();
         const select=page.locator('#u-filter-role');
         await select.scrollIntoViewIfNeeded();

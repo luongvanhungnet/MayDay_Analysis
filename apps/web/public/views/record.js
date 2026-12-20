@@ -125,7 +125,8 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
     const staff = ['doctor', 'nurse'].includes(role);
     return {
       isAdmin: role === 'admin',
-      canAccept: role === 'doctor' && r.status === 'pending',
+      canAccept: role === 'doctor' && r.status === 'pending' &&
+        (!appState.nativeSchema || (!r.has_assigned_doctor && r.assigned_doctor_id == null) || assigned),
       canComplete: assigned && r.status === 'in_progress',
       canEditRecordKind: appState.nativeSchema && assigned && r.status === 'in_progress',
       canOrder: assigned && r.status === 'in_progress',
@@ -134,7 +135,7 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
         (role === 'patient' && r.status === 'pending') ||
         (assigned && r.status === 'in_progress') ||
         (role === 'admin' && open),
-      canAdminDelete: role === 'admin' && (!appState.nativeSchema || open),
+      canAdminDelete: role === 'admin' && !appState.nativeSchema,
       canEditAnswers: appState.nativeSchema ? assigned && r.status === 'in_progress' && Boolean(r.template_id) :
         open &&
         ((role === 'patient' && Number(r.patient_id) === Number(appState.user.id)) ||
@@ -909,15 +910,17 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
 
     if (activeTab === 'overview') {
       tabBodyHtml = `
-        ${(record.status === 'completed' || record.instructions?.trim()) ? `
+        ${perms.isAdmin ? detailProfile : ''}
+        ${(record.instructions?.trim() || (!perms.isAdmin && record.status === 'completed')) ? `
           <section class="card rec-aftercare" aria-label="Hướng dẫn sau khám">
             <div class="card-header"><h2 class="card-title">Hướng dẫn sau khám</h2>${record.status==='completed'?'<span class="badge badge-ok">Phiếu chuyên môn đã hoàn tất · Chỉ xem</span>':''}</div>
             <p class="rec-instructions${record.instructions?.trim() ? '' : ' muted'}">${escapeHtml(record.instructions?.trim() || 'Không có')}</p>
           </section>` : ''}
-        ${openFormAction ? `<div class="cw-intro"><span class="care-kicker">Phiếu chuyên môn</span>${openFormAction}</div>` : ''}
-        ${detailProfile}
-        ${answerError ? `<div class="inline-notice notice-danger" role="alert">${escapeHtml(answerError)}</div>` : ''}
-        ${sectionChecklist}
+        ${perms.isAdmin ? '' : `
+          ${openFormAction ? `<div class="cw-intro"><span class="care-kicker">Phiếu chuyên môn</span>${openFormAction}</div>` : ''}
+          ${detailProfile}
+          ${answerError ? `<div class="inline-notice notice-danger" role="alert">${escapeHtml(answerError)}</div>` : ''}
+          ${sectionChecklist}`}
         <div class="rec-overview ${staffRecord?'md-staff-visit-overview':''}">
           <section class="card md-staff-timeline">
             <div class="card-header"><h2 class="card-title">${staffRecord?'Dòng thời gian':'Mốc thời gian'}</h2><small class="muted">Giờ Việt Nam (UTC+7)</small></div>
@@ -1319,7 +1322,7 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
       <div class="back-bar">
         ${showOriginBack ? `<button type="button" id="btn-record-back" class="btn btn-outline btn-sm">← ${escapeHtml(origin.label)}</button>` : ''}
         <div class="page-actions">
-          <button type="button" id="btn-record-reload" class="btn btn-outline btn-sm">Tải lại toàn bộ hồ sơ</button>
+          <button type="button" id="btn-record-reload" class="btn btn-outline btn-sm">${perms.isAdmin ? 'Tải lại' : 'Tải lại toàn bộ hồ sơ'}</button>
           <button type="button" id="btn-rec-copy" class="btn btn-outline btn-sm" title="Sao chép liên kết đến mục hiện tại; người mở vẫn cần quyền xem hồ sơ.">Sao chép liên kết mục</button>
         </div>
       </div>
@@ -1345,10 +1348,10 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
           <div class="page-actions rec-actions">
             ${perms.canAccept ? `<button type="button" id="btn-rec-accept" class="btn btn-primary">Tiếp nhận</button>` : ''}
             ${perms.canComplete ? `<button type="button" id="btn-rec-complete" class="btn btn-primary">Hoàn tất</button>` : ''}
-            ${perms.canCancel ? `<button type="button" id="btn-rec-cancel" class="btn btn-outline">Hủy hồ sơ</button>` : ''}
-            ${perms.isAdmin ? `<details class="rec-admin-menu"><summary>Thao tác quản trị</summary><div>
-              <button type="button" id="btn-rec-admin-del" class="btn btn-danger-soft btn-sm" ${perms.canAdminDelete?'':'disabled aria-describedby="record-delete-locked"'}>Xóa hồ sơ</button>
-              ${perms.canAdminDelete?'':'<p class="muted" id="record-delete-locked">Không thể xóa hồ sơ đã hoàn tất hoặc đã hủy.</p>'}
+            ${!perms.isAdmin && perms.canCancel ? '<button type="button" id="btn-rec-cancel" class="btn btn-outline">Hủy hồ sơ</button>' : ''}
+            ${perms.isAdmin && (perms.canCancel || perms.canAdminDelete) ? `<details class="rec-admin-menu"><summary>Thao tác quản trị</summary><div>
+              ${perms.canCancel ? '<button type="button" id="btn-rec-cancel" class="btn btn-danger-soft btn-sm">Hủy hồ sơ</button>' : ''}
+              ${perms.canAdminDelete ? '<button type="button" id="btn-rec-admin-del" class="btn btn-danger-soft btn-sm">Xóa hồ sơ</button>' : ''}
             </div></details>` : ''}
           </div>
         </div>
@@ -1633,7 +1636,7 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
         bodyHtml: `
           <div id="can-err" class="inline-notice notice-danger" role="alert" hidden></div>
           <div class="field">
-            <label for="can-reason">Lý do hủy <span class="req-mark">*</span></label>
+            <label for="can-reason">Lý do hủy (không bắt buộc)</label>
             <input id="can-reason" type="text" placeholder="Nhập lý do hủy hồ sơ..." />
           </div>
         `,

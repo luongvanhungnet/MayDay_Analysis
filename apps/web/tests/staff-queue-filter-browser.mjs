@@ -6,9 +6,10 @@ const web=createWebServer({apiUrl:'http://127.0.0.1:1',fixtureMode:false,staticR
 await new Promise(r=>web.listen(0,'127.0.0.1',r));
 const base='http://127.0.0.1:'+web.address().port;
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||undefined});
+const widths=process.argv.includes('--desktop-only') ? [1440] : [1440,390];
 const fixture={patient_id:12,patient_name:'Nguyễn Mẫu An',template_id:'MAU',status:'pending',intake_submitted_at:'2026-12-15T17:30:00Z'};
 try {
-for (const width of [1440,390]) {
+for (const width of widths) {
   const page=await browser.newPage({viewport:{width,height:900},timezoneId:'America/Los_Angeles',reducedMotion:'reduce'});
   page.setDefaultTimeout(7000);
   const queries=[],errors=[];
@@ -53,7 +54,7 @@ for (const width of [1440,390]) {
   const params={page:'1',limit:'6',status:'pending',keyword:'Mẫu',submitted_from:'2026-12-16',submitted_to:'2026-12-17'};
   assert.deepEqual(queries.at(-1),params);
   assert.equal(await page.locator('#q-results').getByText(/16\/12\/2026 00:30:00/).first().count(),1);
-  await page.getByLabel('Đến trang').fill('3');await page.locator('#q-go-page').click();await ready();
+  await page.getByLabel('Trang hiện tại').fill('3');await page.getByLabel('Trang hiện tại').press('Enter');await ready();
   assert.deepEqual(queries.at(-1),{...params,page:'3'});
   await page.locator('[data-open-record-btn="13"]:visible').click();await page.waitForURL('**/records/13');
   await page.getByRole('button',{name:/Quay lại hàng đợi/}).first().click();await ready();
@@ -94,5 +95,105 @@ for (const width of [1440,390]) {
   if(width===1440&&process.env.MAYDAY_QUEUE_SCREENSHOT){await page.locator('#btn-q-clear').click();await ready();await page.screenshot({path:process.env.MAYDAY_QUEUE_SCREENSHOT});}
   assert.deepEqual(errors,[]);await page.close();
   console.log('PASS nurse queue at',width,'px: single status, date boundaries/focus, errors, cancellation, paging + return');
+}
+for (const width of widths) {
+  const page=await browser.newPage({viewport:{width,height:900},timezoneId:'Asia/Ho_Chi_Minh'});
+  page.setDefaultTimeout(7000);
+  const queries=[],errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  const actor={user_id:3,role_key:'admin',role_id:1,full_name:'Quản trị mẫu',phone:'0900000003',is_active:1};
+  let historyReads=0;
+  const waiting={...fixture,medical_record_id:13,template_name:'Phiếu khám mẫu',created_at:'2026-12-16T10:00:00Z'};
+  const completed={...waiting,medical_record_id:14,status:'completed',created_at:'2026-12-14T10:00:00Z',
+    exam_date:'2026-12-20',assigned_doctor_name:'Bác sĩ mẫu',record_type:'CAP',visit_number:1};
+  await page.route('**/api/**',async route=>{
+    const url=new URL(route.request().url());
+    const path=url.pathname;
+    let data=[];
+    if(path==='/api/health') data={native_schema:true};
+    if(path==='/api/auth/login') data={token:'fixture',refresh_token:'fixture-refresh',user_info:actor};
+    if(path==='/api/profile') data=actor;
+    if(path==='/api/medical_records/all'){
+      const params=Object.fromEntries(url.searchParams);
+      queries.push(params);
+      const items=!params.status?[waiting,completed]:params.status==='completed'?[completed]:params.status==='pending'?[waiting]:[];
+      data={items,total:items.length,page:Number(params.page),submitted_range_applied:true};
+    }
+    if(path==='/api/medical_records/14') data={...completed,patient_profile:{city_address:'Hà Nội'}};
+    if(path==='/api/medical_records/patients/12'){
+      historyReads++;
+      data=[completed,waiting];
+    }
+    await route.fulfill({json:{code:'1000',data}}).catch(()=>{});
+  });
+  await page.goto(base+'/login');
+  await page.fill('#login-phone',actor.phone);
+  await page.fill('#login-password','Fixture!123');
+  await page.click('#btn-login-submit');
+  await page.getByRole('button',{name:'Hàng đợi khám',exact:true}).click();
+  await page.getByRole('heading',{name:'Chờ tiếp nhận',exact:true}).waitFor();
+  assert.deepEqual(queries.at(-1),{page:'1',limit:'10',status:'pending'});
+  assert.equal(await page.getByRole('button',{name:'Chờ tiếp nhận',exact:true}).getAttribute('aria-pressed'),'true');
+  assert.deepEqual((await page.locator('[data-queue-status]').allTextContents()).map(label=>label.trim()),
+    ['Tất cả (trừ đã hủy)','Chờ tiếp nhận','Đang khám','Đã hoàn tất','Đã hủy','Bản nháp']);
+  await page.getByRole('button',{name:'Tất cả (trừ đã hủy)',exact:true}).click();
+  await page.getByRole('heading',{name:'Tất cả (trừ đã hủy)',exact:true}).waitFor();
+  assert.deepEqual(queries.at(-1),{page:'1',limit:'10'});
+  await page.getByRole('button',{name:'Chờ tiếp nhận',exact:true}).click();
+  await page.getByRole('heading',{name:'Chờ tiếp nhận',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Ngày gửi phiếu',exact:true}).click();
+  const dateFilter=page.getByRole('group',{name:'Khoảng ngày gửi phiếu'});
+  await dateFilter.getByLabel('Từ ngày').fill('2026-12-16');
+  await page.getByRole('heading',{name:'Chờ tiếp nhận',exact:true}).waitFor();
+  assert.equal(queries.at(-1).submitted_from,'2026-12-16');
+  await page.getByRole('button',{name:'Ngày gửi phiếu',exact:true}).click();
+  await page.getByText('Ngày gửi phiếu từ 16/12/2026',{exact:true}).waitFor();
+
+  await page.getByRole('button',{name:'Đã hoàn tất',exact:true}).click();
+  const open=page.getByRole('button',{name:'Mở hồ sơ HS-14'});
+  await open.waitFor();
+  assert.equal(await page.getByText('Xem nhanh',{exact:true}).count(),0);
+  await page.getByLabel('Tìm hồ sơ',{exact:true}).fill('Mẫu');
+  await open.waitFor();
+  assert.equal(queries.at(-1).keyword,'Mẫu');
+  await open.click();
+  await page.waitForURL('**/records/14');
+  if (width===390) await page.locator('#mob-rec-tab').waitFor();
+  else await page.getByRole('tab',{name:'Phiếu bệnh án'}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Tiếp nhận',exact:true}).count(),0);
+  assert.equal(await page.getByRole('heading',{name:'Hướng dẫn sau khám',exact:true}).count(),0);
+  await page.getByText('Hồ sơ hành chính',{exact:true}).click();
+  await page.getByText('Hà Nội',{exact:true}).waitFor();
+  assert.equal(historyReads,0);
+  await page.getByRole('button',{name:/Quay lại hàng đợi/}).first().click();
+  await open.waitFor();
+  assert.equal(await page.getByLabel('Tìm hồ sơ',{exact:true}).inputValue(),'Mẫu');
+  assert.equal(queries.at(-1).status,'completed');
+  assert.equal(queries.at(-1).submitted_from,'2026-12-16');
+
+  await page.getByRole('button',{name:'Lịch sử khám của Nguyễn Mẫu An'}).click();
+  await page.waitForURL('**/staff/patients/12');
+  await page.getByRole('heading',{name:'Lịch sử khám · Nguyễn Mẫu An'}).waitFor();
+  assert.equal(historyReads,1);
+  assert.deepEqual(await page.locator('[data-open-hist-rec]').evaluateAll(buttons=>buttons.map(b=>b.dataset.openHistRec)),['13','14']);
+  await page.locator('.list-card [data-open-hist-rec="14"]').click();
+  await page.waitForURL('**/records/14');
+  await page.getByRole('button',{name:/Quay lại lịch sử bệnh nhân/}).click();
+  await page.getByRole('heading',{name:'Lịch sử khám · Nguyễn Mẫu An'}).waitFor();
+  await page.getByRole('button',{name:/Quay lại hàng đợi/}).first().click();
+  await open.waitFor();
+  await page.getByRole('button',{name:'Đã hủy',exact:true}).click();
+  await page.getByText('Không có hồ sơ phù hợp.',{exact:true}).waitFor();
+  assert.equal(queries.at(-1).status,'cancelled');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+  if(process.env.MAYDAY_ADMIN_QUEUE_SCREENSHOT){
+    await page.getByRole('button',{name:'Chờ tiếp nhận',exact:true}).click();
+    await page.getByRole('button',{name:'Mở hồ sơ HS-13'}).waitFor();
+    await page.getByRole('button',{name:'Ngày gửi phiếu',exact:true}).click();
+    await page.screenshot({path:`${process.env.MAYDAY_ADMIN_QUEUE_SCREENSHOT}-${width}.png`});
+  }
+  assert.deepEqual(errors,[]);
+  await page.close();
+  console.log('PASS admin queue at',width,'px: status, direct record and history, retained search, empty list');
 }
 } finally{await browser.close();await new Promise(r=>web.close(r))}

@@ -10,7 +10,7 @@ const roles=[{id:1,name:'admin'},{id:2,name:'doctor'},{id:8,name:'patient'}];
 const profile={user_id:1,role_id:1,phone:'0900000001',full_name:'Quản trị mẫu',is_active:1};
 const rows=Array.from({length:19},(_,i)=>({user_id:i+1,role_id:i%2===0?8:2,phone:'090000'+String(i+1).padStart(4,'0'),full_name:(i<8?'Tài khoản':'Hồ sơ Minh')+' mẫu '+(i+1),is_active:1}));
 try {
-  for (const width of [1440,390]){
+  for (const width of process.argv.includes('--desktop-only') ? [1440] : [1440,390]){
     const page=await browser.newPage({viewport:{width,height:940}});
     page.setDefaultTimeout(5000);
     const errors=[],details=[],searches=[];let posts=0,failDuplicate=true;
@@ -26,8 +26,8 @@ try {
         const pageNumber=Number(url.searchParams.get('page')),keyword=url.searchParams.get('keyword')||'',role=url.searchParams.get('role_id');
         const match=rows.filter(r=>(!role||Number(role)===r.role_id)&&(!keyword||r.phone.includes(keyword)||r.full_name.toLowerCase().includes(keyword.toLowerCase())));
         const sort=url.searchParams.get('sort');
-        if(sort==='newest')match.reverse();
-        if(sort==='name_asc')match.sort((a,b)=>a.full_name.localeCompare(b.full_name,'vi')||a.user_id-b.user_id);
+        if(!sort)match.reverse();
+        if(sort==='name_desc')match.sort((a,b)=>b.full_name.localeCompare(a.full_name,'vi',{numeric:true}));
         if(sort!=='oldest')sort_applied=sort||undefined; // Simulate older server omitting acknowledgement.
         searches.push({pageNumber,keyword,role,sort});total=match.length;data=match.slice((pageNumber-1)*8,pageNumber*8);
         if(keyword==='fixture-error')code='9999';
@@ -44,18 +44,16 @@ try {
     });
     await page.goto('http://127.0.0.1:'+server.address().port+'/login');
     await page.fill('#login-phone',profile.phone);await page.fill('#login-password','Example@123');await page.click('#btn-login-submit');
-    await page.click('#btn-go-users');
-    const search=page.locator('#search-fold-admin-accounts-toggle');
-    const searchPanel=page.locator('#search-fold-admin-accounts-panel');
-    await search.waitFor();
+    await page.click('#nav-links [data-nav-path="/admin/users"]');
+    // Facebook-style: the search box is always visible; role/status/sort live in a small filter popup.
+    const search=page.locator('#u-filter-toggle');
+    const searchPanel=page.locator('#u-filter-pop');
+    await page.locator('#u-keyword').waitFor();
     assert(await searchPanel.isHidden());
     assert.equal(await search.getAttribute('aria-expanded'),'false');
-    await search.click();
-    assert.equal(await search.getAttribute('aria-expanded'),'true');
-    assert.equal(await page.evaluate(()=>document.activeElement.id),'u-keyword');
-    await page.locator('#u-filter').waitFor();
     assert.equal(await page.locator('#u-list-title').textContent(),'Danh sách tài khoản');
-    assert.equal(await page.locator('.admin-account-query svg').count(),1);
+    assert.equal(await page.locator('.acc-search-glyph svg').count(),1);
+    assert.equal(await page.getByText('Đang bảo vệ vai trò').count(),0);
     assert.equal(await page.locator('.admin-account-mobile-arrow svg').count(),8);
     assert.equal(await page.locator('#u-results').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),width===1440?2:1);
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
@@ -70,22 +68,28 @@ try {
     assert.equal(await page.inputValue('#u-keyword'),'fixture-error');
     assert.equal(await page.locator('#u-keyword').isEnabled(),true);
     await page.fill('#u-keyword','minh');
-    await page.locator('#u-results .live-search-progress').waitFor();assert.equal(await page.locator('[data-select-user]').count(),0);await page.locator('#u-clear').waitFor();
+    await page.locator('#u-results .live-search-progress').waitFor();assert.equal(await page.locator('[data-select-user]').count(),0);
     assert.match(await resultText(),/Trang 1\/2 \(Tổng 11\)/);
     await page.fill('#u-page-number','2');await page.press('#u-page-number','Enter');
     await page.waitForFunction(()=>document.querySelector('#u-results .pagination')?.textContent.includes('Trang 2/2'));
     assert.equal(await page.inputValue('#u-keyword'),'minh');
-    await page.selectOption('#u-sort','newest');
+    await search.click();assert.equal(await search.getAttribute('aria-expanded'),'true');
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'u-filter-role');
+    await page.selectOption('#u-sort','name_desc');
     await page.locator('[data-select-user="19"]').waitFor();
     assert.match(await resultText(),/Trang 1\/2/);
+    assert.match(await page.locator('#u-chips').innerText(),/Tên Z–A/);
     assert.equal(await page.locator('[data-select-user]').first().getAttribute('data-select-user'),'19');
-    assert.equal(searches.at(-1).sort,'newest');
+    assert.equal(searches.at(-1).sort,'name_desc');
     await page.selectOption('#u-sort','oldest');
     await page.locator('#u-list-body [role=alert]').getByText(/Máy chủ chưa hỗ trợ cách sắp xếp/).waitFor();
+    assert.equal(await search.getAttribute('aria-expanded'),'false');
     await page.locator('#u-list-body').getByRole('button',{name:'Về mặc định'}).click();
-    await page.locator('[data-select-user="9"]').waitFor();
+    await page.locator('[data-select-user="19"]').waitFor();
     assert.equal(await page.inputValue('#u-sort'),'');
-    await page.selectOption('#u-sort','newest');
+    assert.doesNotMatch(await page.locator('#u-chips').innerText(),/Sắp xếp/);
+    await search.click();
+    await page.selectOption('#u-sort','name_desc');
     await page.locator('[data-select-user="19"]').waitFor();
     await page.selectOption('#u-filter-role','8');await page.waitForFunction(()=>document.querySelector('#u-results .pagination')?.textContent.includes('Tổng 6'));
     await page.fill('#u-keyword','0019');
@@ -93,15 +97,16 @@ try {
     assert.equal(details.length,0);assert(!((await page.locator('#u-results').innerText()).includes('0900000019')));
     assert.match(await page.locator('#u-results').innerText(),/••••0019/);
     const filteredRequestCount=searches.length;
-    await search.click();assert(await searchPanel.isHidden());
+    await search.click();if(!(await searchPanel.isHidden()))await search.click();assert(await searchPanel.isHidden());
     assert.match(await resultText(),/Tổng 1/);
-    assert(await search.evaluate(el=>el===document.activeElement));
-    await search.click();
+    await search.click();assert(await searchPanel.isVisible());
     assert.equal(await page.inputValue('#u-keyword'),'0019');
     assert.equal(await page.inputValue('#u-filter-role'),'8');
-    assert.equal(await page.inputValue('#u-sort'),'newest');
-    await page.press('#u-keyword','Escape');
+    assert.equal(await page.inputValue('#u-sort'),'name_desc');
+    await page.press('#u-filter-role','Escape');
     assert(await searchPanel.isHidden());
+    assert(await search.evaluate(el=>el===document.activeElement));
+    assert.equal(await page.locator('#u-filter-count').innerText(),'2');
     assert.equal(searches.length,filteredRequestCount,'toggle must not refresh or reset filters');
     await page.evaluate(()=>{window.originalList=document.getElementById('u-list-body');window.originalFilter=document.getElementById('u-filter');});
     const listRequests=searches.length;
@@ -111,7 +116,7 @@ try {
     assert(await page.evaluate(()=>window.originalList===document.getElementById('u-list-body')&&window.originalFilter===document.getElementById('u-filter')));
 
     assert.equal(await page.locator('[data-select-user="19"]').getAttribute('aria-pressed'),'true');
-    assert.match(await page.locator('#user-detail-panel').innerText(),/0900000019/);
+    assert.match(await page.locator('#user-detail-panel').innerText(),/0900 000 019/);
     await page.click('#btn-edit-user');
     const edit=page.getByRole('dialog');
     assert.match(await edit.getByRole('heading').innerText(),/Sửa tài khoản/);
@@ -119,7 +124,7 @@ try {
     await page.keyboard.press('Escape');
     await edit.waitFor({state:'hidden'});
     assert.equal(await page.evaluate(()=>document.activeElement.id),'btn-edit-user');
-    await search.click();await page.click('#u-clear');await page.waitForFunction(()=>document.querySelector('#u-results .pagination')?.textContent.includes('Tổng 19'));
+    await search.click();await page.click('#u-clear');await page.click('#u-filter-done');await page.waitForFunction(()=>document.querySelector('#u-results .pagination')?.textContent.includes('Tổng 19'));
     assert.equal(await page.inputValue('#u-keyword'),'');assert.equal(await page.inputValue('#u-filter-role'),'all');
     assert.equal(await page.inputValue('#u-sort'),'');assert.match(await resultText(),/Trang 1\/3/);
     await page.click('#btn-add-user');const dialog=page.getByRole('dialog'),save=dialog.getByRole('button',{name:'Tạo tài khoản',exact:true});

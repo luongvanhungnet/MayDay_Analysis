@@ -14,10 +14,10 @@ const chapters = [
   {
     key: 'records', title: 'Tìm và mở hồ sơ', tab: 'Hồ sơ của tôi', action: 'Mở hồ sơ của tôi', to: '/patient/records',
     intro: 'Xem nhanh trạng thái hoặc mở toàn bộ nội dung của một hồ sơ.',
-    alt: 'Minh họa danh sách hồ sơ: kính lúp ở đầu danh sách, ô số trang cạnh nút Đi, và nút Chi tiết trên dòng hồ sơ.',
+    alt: 'Minh họa danh sách hồ sơ với ô số trang giữa hai nút Trang trước và Trang sau.',
     steps: [
       ['Lọc khi cần', 'Bấm kính lúp. Gõ từ khóa, chọn trạng thái hoặc khoảng ngày. Bấm X để thu gọn mà không mất bộ lọc; dùng Đặt lại để xóa lọc.'],
-      ['Đến trang cần xem', 'Khi danh sách có nhiều trang, nhập số trang trong ô cạnh nút Đi, rồi bấm Đi.'],
+      ['Đến trang cần xem', 'Sửa số trang ở giữa hai nút Trang trước và Trang sau, rồi nhấn Enter.'],
       ['Chọn đúng mức chi tiết', 'Bấm Xem tóm tắt để kiểm tra nhanh; bấm Chi tiết để mở hồ sơ đầy đủ.'],
     ],
     tip: 'Nếu không thấy hồ sơ, thử đặt lại bộ lọc trước khi đổi trang.',

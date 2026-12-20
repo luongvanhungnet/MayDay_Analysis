@@ -1,9 +1,10 @@
 import {bindSearchInput,createLiveSearch,matchesSearch,searchSpinner} from '../live-search.js';
 import {listPage, listPageControls, attachListPagination} from './patient.js';
-import {catalogSearchButton,openCatalogSearch,sortDirectoryRows} from './admin-controls.js';
+import {sortDirectoryRows} from './admin-controls.js';
+import {statusPill, templateCatalogCard, tplIcon} from './admin-templates.js';
 import {apiRequest, openDialog,confirmDialog, escapeHtml, renderSkeleton} from '../api.js';
 import {CODE_HINT, setupStudioValidation, validateOptions} from './studio-validation.js';
-import {templateBanner} from './template-preview.js';
+import {previewField, previewVisible, savePreviewInput} from './template-preview.js';
 import {clearDirtyGuard, focusHeadingOrMain, setDirtyGuard} from '../router.js';
 
 const endpoint = '/api/templates/studio';
@@ -41,8 +42,7 @@ export function openStudioCreate(opener,created,stash={}) {
         if(!form.isConnected)return;
         if(!res.ok){
           btn.disabled=false;
-          const note=res.code===9996?'Mã mẫu đã được sử dụng. Hãy chọn mã khác.':
-            res.data?.reason==='admin_template_create_restricted'?'Cơ sở dữ liệu hiện tại từ chối tạo mẫu bằng tài khoản quản trị. Nội dung vẫn ở trong biểu mẫu; hãy kiểm tra quyền tạo mẫu của tài khoản này trên máy chủ.':res.message;
+          const note=res.code===9996?'Mã mẫu đã được sử dụng. Hãy chọn mã khác.':res.message;
           if(res.code===9996){validation.showError(form.elements.code,note);form.elements.code.focus();}
           if(res.code!==9996){alert.textContent=note;alert.hidden=false;}return;
         }
@@ -56,7 +56,7 @@ export async function renderTemplateStudio(root,{startId=null,back=null}={}) {
   clearDirtyGuard();
   let selected = startId;
   const draftStash={};
-  let keyword="", catalogSort="";
+  let keyword='', catalogSort='', catalogStatus='', catalogOwner='';
   let dirty = false;
   let catalogPage=1;
   // Separate positions per template; discard local form drafts upon a real reload/save.
@@ -65,7 +65,9 @@ export async function renderTemplateStudio(root,{startId=null,back=null}={}) {
   setDirtyGuard(() => dirty);
 
   async function request(path, method, body, onError) {
+    const marker=root.firstElementChild;
     const response = await apiRequest(path, {method,body});
+    if(!marker?.isConnected||root.firstElementChild!==marker)return null;
     if (!response.ok) {
       const alert = root.querySelector('#studio-error');
       const message = onError?.(response) || response.message;
@@ -130,42 +132,102 @@ export async function renderTemplateStudio(root,{startId=null,back=null}={}) {
     const alert = '<div id="studio-error" class="inline-notice notice-danger" role="alert" hidden></div>';
     if (!selected) {
       const rows=Array.isArray(response.data)?response.data:[];
-      root.innerHTML=`<header class="tws-catalog-heading"><span class="tws-kicker">Thư viện mẫu</span><h1 class="page-title">Tất cả mẫu khám</h1>
-        <p>Tổ chức câu hỏi và xem trước phiếu dùng trong buổi khám.</p></header>${alert}
-        <section class="card tws-card tws-catalog"><div class="tws-list-head"><h2 class="card-title">Danh sách mẫu khám</h2>
-        <div class="page-actions">${catalogSearchButton('studio-search-open','Tìm mẫu khám')}
-        <button type="button" class="btn btn-primary" id="studio-open-create" aria-haspopup="dialog">+ Tạo mẫu khám</button></div></div>
-        <div id="studio-list"></div></section>`;
-      const out=root.querySelector('#studio-list');let matchCount=rows.length;
-      const draw=(q)=>{
-        const filtered=sortDirectoryRows(rows.filter(t=>matchesSearch(q,t.name,t.code,t.description,t.version,t.status,statuses[t.status])),catalogSort,t=>t.name);
-        matchCount=filtered.length;
-        const status=document.querySelector('#dialog-root #catalog-match-count');if(status)status.textContent=matchCount+' mẫu phù hợp';
+      root.innerHTML=`<div class="page-header admin-workspace-title">
+        <div class="page-header-left"><h1 class="page-title">Mẫu khám</h1>
+          <p class="page-subtitle">Soạn mẫu của bạn và tra cứu mẫu được chia sẻ cho cơ sở y tế.</p></div>
+        <div class="page-actions"><button type="button" class="btn btn-primary btn-sm" id="studio-open-create" aria-haspopup="dialog">${tplIcon('plus',16)} Tạo mẫu khám</button></div></div>${alert}
+        <section class="card tpc-card" aria-label="Danh sách mẫu khám">
+          <div class="tpc-toolbar">
+            <form id="studio-search-form" class="acc-search tpc-search" role="search" aria-label="Tìm mẫu khám">
+              <div class="acc-search-box"><span class="acc-search-glyph">${tplIcon('search',17)}</span>
+                <input id="studio-search" type="search" maxlength="100" autocomplete="off" aria-label="Tìm theo tên, mã hoặc mô tả mẫu" placeholder="Tìm theo tên, mã hoặc mô tả mẫu" value="${escapeHtml(keyword)}">
+                <button id="studio-search-clear" class="tpc-clear" type="button" aria-label="Xóa từ khóa" ${keyword?'':'hidden'}>${tplIcon('close',14)}</button>
+              </div></form>
+            <label class="tpc-sort">Sắp xếp <select id="studio-sort">
+              ${[['','Mẫu tạo mới nhất'],['name_asc','Tên A → Z'],['name_desc','Tên Z → A']].map(([value,label])=>`<option value="${value}" ${catalogSort===value?'selected':''}>${label}</option>`).join('')}
+            </select></label>
+          </div>
+          <div class="tpc-filters">
+            <div class="ar-seg" id="studio-status" role="group" aria-label="Lọc theo trạng thái"></div>
+            <div class="ar-seg" id="studio-owner" role="group" aria-label="Phạm vi mẫu">
+              ${[['','Tất cả nguồn'],['own','Mẫu của tôi'],['shared','Mẫu chia sẻ']].map(([value,label])=>`<button type="button" data-owner="${value}" aria-pressed="${catalogOwner===value}">${label}</button>`).join('')}
+            </div>
+          </div><div id="studio-list" aria-live="polite"></div>
+        </section>`;
+      const out=root.querySelector('#studio-list'), status=root.querySelector('#studio-status');
+      const input=root.querySelector('#studio-search'), clear=root.querySelector('#studio-search-clear');
+      const draw=()=>{
+        const scoped=rows.filter(t=>(!catalogOwner || (t.can_edit===true)===(catalogOwner==='own')) &&
+          matchesSearch(keyword,t.name,t.code,t.description,t.version,t.status,statuses[t.status]));
+        status.querySelectorAll('[data-status]').forEach(button=>{
+          const key=button.dataset.status;
+          button.setAttribute('aria-pressed',String(key===catalogStatus));
+          button.querySelector('span').textContent=scoped.filter(t=>!key||t.status===key).length;
+        });
+        const filtered=sortDirectoryRows(scoped.filter(t=>!catalogStatus||t.status===catalogStatus),catalogSort,t=>t.name);
         const page=listPage(filtered,catalogPage,catalogPageSize);catalogPage=page.current;
-        out.innerHTML=`<div class="tws-catalog-items">${page.items.length?page.items.map(t=>`<button type="button" class="tws-catalog-row" data-studio-open="${escapeHtml(t.id)}">
-          <strong>${escapeHtml(t.name)}</strong><span>${escapeHtml(t.code)} · v${escapeHtml(t.version)} · ${escapeHtml(statuses[t.status] || t.status)}</span><img class="tws-next" src="/figma-ui/template-next.svg" alt="" width="18" height="18"></button>`).join(''):`<p>${q?'Không tìm thấy mẫu phù hợp.':'Chưa có mẫu khám.'}</p>`}</div>
-          ${listPageControls(page,'studio','Phân trang mẫu khám')}`;
-        attachListPagination(out,'studio',d=>catalogPage+=d,()=>draw(q));
+        out.innerHTML=page.items.length
+          ? `<ul class="tpc-grid" role="list">${page.items.map(t=>templateCatalogCard({...t,code_template:t.code},{studio:true})).join('')}</ul>
+            ${listPageControls(page,'studio','Phân trang mẫu khám')}`
+          : `<div class="tpc-empty"><strong>${keyword||catalogStatus||catalogOwner?'Không tìm thấy mẫu phù hợp.':'Chưa có mẫu khám.'}</strong></div>`;
+        attachListPagination(out,'studio',d=>catalogPage+=d,draw);
         out.querySelectorAll('[data-studio-open]').forEach(b=>b.addEventListener('click',async()=>{
           if(dirty&&!await confirmDialog({title:'Bỏ thay đổi chưa lưu?',confirmLabel:'Bỏ thay đổi'}))return;
           selected=Number(b.dataset.studioOpen);await load();
         }));
       };
-      const live=createLiveSearch({pending(){out.innerHTML=searchSpinner();},run(q,{isCurrent}){if(isCurrent()&&out.isConnected)draw(q);}});
-      const search=root.querySelector('#studio-search-open');
-      search.onclick=()=>openCatalogSearch(search,{id:'studio-search',label:'Tìm mẫu khám',value:keyword,sort:catalogSort,sortOptions:{defaultLabel:'Mẫu tạo mới nhất'},
-        count:()=>matchCount+' mẫu phù hợp',change:(value,sort,{immediate})=>{keyword=value.trim();catalogSort=sort;catalogPage=1;live.schedule(keyword,{immediate});}});
-      draw(keyword);
+      status.innerHTML=[['','Tất cả'],['DANG_DUNG',statuses.DANG_DUNG],['NHAP',statuses.NHAP],['NGUNG_DUNG',statuses.NGUNG_DUNG]]
+        .map(([value,label])=>`<button type="button" data-status="${value}">${label} <span></span></button>`).join('');
+      const live=createLiveSearch({pending(){out.innerHTML=searchSpinner();},run(_,{isCurrent}){if(isCurrent()&&out.isConnected)draw();}});
+      const search=(immediate=false)=>{
+        keyword=input.value.trim();clear.hidden=!keyword;catalogPage=1;
+        void live.schedule(null,{immediate});
+      };
+      bindSearchInput(input,()=>search());
+      root.querySelector('#studio-search-form').onsubmit=e=>{e.preventDefault();search(true);};
+      clear.onclick=()=>{input.value='';input.dispatchEvent(new Event('live-search-reset'));search(true);input.focus();};
+      input.onkeydown=e=>{if(e.key==='Escape'&&input.value){e.preventDefault();clear.click();}};
+      root.querySelector('#studio-sort').onchange=e=>{catalogSort=e.target.value;search(true);};
+      status.querySelectorAll('button').forEach(button=>button.onclick=()=>{catalogStatus=button.dataset.status;search(true);});
+      root.querySelectorAll('[data-owner]').forEach(button=>button.onclick=()=>{
+        catalogOwner=button.dataset.owner;
+        root.querySelectorAll('[data-owner]').forEach(item=>item.setAttribute('aria-pressed',String(item===button)));
+        search(true);
+      });
+      draw();
       const create=root.querySelector('#studio-open-create');
       create.onclick=()=>openStudioCreate(create,async data=>{selected=data.id;await load();},draftStash);
     } else {
       const template = response.data;
       const base = `${endpoint}/${selected}`;
-      const editable=template.can_edit===true||!Object.hasOwn(template,'can_edit');
+      const editable=template.can_edit===true;
       const draft = editable && template.status === 'NHAP';
       if(!detailPositions.has(selected)) detailPositions.set(selected,new Map());
       const positions=detailPositions.get(selected);
       const drafts=new Map();
+      const previewAnswers=new Map();
+      const allQuestions=template.sections.flatMap(section=>section.questions);
+      let tab='structure', previewIndex=0;
+      function previewMarkup() {
+        const section=template.sections[previewIndex];
+        if(!section)return '<div class="card tws-card">Mẫu chưa có phần câu hỏi để xem trước.</div>';
+        const shown=previewVisible(allQuestions,previewAnswers,true);
+        return `<div class="tw-split">
+          <aside class="card tw-sections" aria-label="Các phần của mẫu">
+            <div class="tw-pane-head"><h2>Các phần</h2><span class="tw-count">${template.sections.length}</span></div>
+            <ol class="tw-sec-list">${template.sections.map((part,i)=>`<li><button type="button" class="tw-sec-item" data-preview-section="${i}"
+              ${i===previewIndex?'aria-current="true"':''}><span class="tw-sec-no">${i+1}</span><span class="tw-sec-name">${escapeHtml(part.title)}</span></button></li>`).join('')}</ol>
+          </aside>
+          <section class="card tw-main tw-preview" aria-labelledby="studio-preview-title">
+            <div class="tw-main-head"><h2 id="studio-preview-title">${escapeHtml(section.title)}</h2>
+              <button type="button" class="btn btn-outline btn-sm" id="studio-preview-reset" ${previewAnswers.size?'':'disabled'}>Xóa câu trả lời thử</button></div>
+            <form class="form-stack tw-pv-form">${section.questions.map(q=>`<div class="tw-pv-row" data-preview-question="${escapeHtml(q.question_id)}"
+              ${shown.has(q.question_id)?'':'hidden'}>${previewField(q,previewAnswers)}</div>`).join('')}
+              <p id="studio-preview-empty" ${section.questions.some(q=>shown.has(q.question_id))?'hidden':''}>Chưa có câu hỏi hiển thị trong phần này.</p>
+            </form>
+          </section>
+        </div>`;
+      }
       function rememberForms() {
         for (const form of root.querySelectorAll('form[id]')) {
           const fields=Array.from(form.elements).filter(e=>e.name).map(e=>[e.name,e.type==='checkbox'?e.checked:e.value]);
@@ -194,12 +256,26 @@ export async function renderTemplateStudio(root,{startId=null,back=null}={}) {
         };
         const sections=pageOf('studio-sections',template.sections,4,'Phân trang các phần của mẫu');
         const questions=new Map(sections.items.map(s=>[s,pageOf('studio-qs-'+template.sections.indexOf(s),s.questions,8,'Phân trang câu hỏi: '+s.title,'questions:'+s.section_id)]));
-        root.innerHTML = `<div class="back-bar tws-back"><button type="button" class="btn btn-outline" id="studio-back">← Danh sách mẫu</button></div>
-          ${templateBanner('Mẫu khám',template.name,`${template.code} · v${template.version}`,statuses[template.status] || template.status,template.status)}${alert}
-          <div class="page-actions tws-actions">
-            ${!editable ? '<span class="badge badge-neutral">Chỉ xem</span>' : draft ? '<button type="button" class="btn btn-primary" data-studio-action="publish">Phát hành</button><button type="button" class="btn btn-danger-soft" data-studio-action="delete">Xóa bản nháp</button>' :
-              `<button type="button" class="btn btn-primary" data-studio-action="version">Tạo phiên bản mới</button>${template.status==='DANG_DUNG'?'<button type="button" class="btn btn-outline" data-studio-action="archive">Ngừng dùng</button>':''}`}
+        root.innerHTML = `<div class="back-bar tws-back"><button type="button" class="btn btn-outline btn-sm" id="studio-back">${tplIcon('back',16)} Danh sách mẫu</button></div>
+          <header class="card tw-head">
+            <span class="tpc-icon" data-kind="exam">${tplIcon('exam',26)}</span>
+            <div class="tw-id">
+              <div class="tw-title"><h1 class="page-title">${escapeHtml(template.name)}</h1>${statusPill(template.status)}</div>
+              <p class="tw-meta"><span class="ar-code">${escapeHtml(template.code)}</span><span>Phiên bản ${escapeHtml(template.version)}</span>
+                <span>${template.sections.length} phần · ${allQuestions.length} câu hỏi</span><span>${template.shared?'Chia sẻ cho cơ sở':'Mẫu riêng'}</span></p>
+              ${template.description ? `<p class="tw-desc">${escapeHtml(template.description)}</p>` : ''}
+            </div>
+            <div class="tw-actions">
+              ${!editable ? '<span class="badge badge-neutral">Chỉ xem</span>' : draft ? '<button type="button" class="btn btn-danger-soft btn-sm" data-studio-action="delete">Xóa bản nháp</button><button type="button" class="btn btn-primary btn-sm" data-studio-action="publish">Phát hành</button>' :
+                `<button type="button" class="btn btn-primary btn-sm" data-studio-action="version">Tạo phiên bản mới</button>${template.status==='DANG_DUNG'?'<button type="button" class="btn btn-outline btn-sm" data-studio-action="archive">Ngừng dùng</button>':''}`}
+            </div>
+          </header>${alert}
+          <div class="tw-tabs" role="tablist" aria-label="Mục mẫu khám">
+            ${[['structure','Cấu trúc','layers'],['preview','Xem trước','eye']].map(([key,label,icon])=>`<button type="button"
+              id="studio-tab-${key}" role="tab" aria-selected="${tab===key}" aria-controls="studio-panel" tabindex="${tab===key?0:-1}"
+              data-studio-tab="${key}">${tplIcon(icon,17)} ${label}</button>`).join('')}
           </div>
+          <div id="studio-panel" role="tabpanel" aria-labelledby="studio-tab-${tab}">${tab==='preview' ? previewMarkup() : `
           <div class="${draft ? 'tws-draft' : 'tws-sections'}">
           ${draft ? `<form id="studio-metadata" class="card tws-card tws-template-form form-stack"><h2 class="card-title">Thông tin mẫu</h2>${templateFields(template)}<button type="submit" class="btn btn-outline">Lưu thông tin</button></form><div class="tws-draft-sections"><h2 class="tws-draft-title">Phần và câu hỏi</h2>` : ''}
           ${sections.items.map(s=>`<section class="card tws-card tws-section"><h2 class="card-title">${escapeHtml(s.title)}</h2>
@@ -216,13 +292,49 @@ export async function renderTemplateStudio(root,{startId=null,back=null}={}) {
           ${!sections.items.length && !draft ? '<p class="tws-empty">Mẫu chưa có phần câu hỏi.</p>' : ''}
           ${!draft ? '</div>' : ''}
           ${sections.nav}
-          ${draft ? '<form id="studio-new-section" class="card tws-card form-stack"><label>Tên phần mới <input name="title" maxlength="200" placeholder="Nhập tên phần" required /></label><button type="submit" class="btn btn-primary">Thêm phần</button></form></div></div>' : ''}`;
+          ${draft ? '<form id="studio-new-section" class="card tws-card form-stack"><label>Tên phần mới <input name="title" maxlength="200" placeholder="Nhập tên phần" required /></label><button type="submit" class="btn btn-primary">Thêm phần</button></form></div></div>' : ''}`}</div>`;
         restoreForms(); // before validators initialize type-dependent controls
+        const tabs=[...root.querySelectorAll('[data-studio-tab]')];
+        const selectTab=target=>{
+          if(tab===target)return;
+          if(tab==='structure')rememberForms();
+          tab=target;
+          renderDetail();
+          root.querySelector('#studio-tab-'+target).focus();
+        };
+        tabs.forEach((button,index)=>{
+          button.onclick=()=>selectTab(button.dataset.studioTab);
+          button.onkeydown=e=>{
+            const next={ArrowLeft:1-index,ArrowRight:1-index,Home:0,End:1}[e.key];
+            if(next==null)return;
+            e.preventDefault();selectTab(tabs[next].dataset.studioTab);
+          };
+        });
+        const previewForm=root.querySelector('.tw-pv-form');
+        if(previewForm){
+          previewForm.onsubmit=e=>e.preventDefault();
+          previewForm.oninput=e=>{
+            if(!e.target.matches('[data-pv-q]'))return;
+            savePreviewInput(e.target,previewAnswers);
+            const shown=previewVisible(allQuestions,previewAnswers,true);
+            const rows=[...previewForm.querySelectorAll('[data-preview-question]')];
+            for(const row of rows)row.hidden=!shown.has(row.dataset.previewQuestion);
+            root.querySelector('#studio-preview-empty').hidden=rows.some(row=>!row.hidden);
+            root.querySelector('#studio-preview-reset').disabled=false;
+          };
+          root.querySelector('#studio-preview-reset').onclick=()=>{
+            previewAnswers.clear();renderDetail();root.querySelector('#studio-tab-preview').focus();
+          };
+          root.querySelectorAll('[data-preview-section]').forEach(button=>button.onclick=()=>{
+            previewIndex=Number(button.dataset.previewSection);
+            renderDetail();root.querySelector('[data-preview-section][aria-current="true"]').focus();
+          });
+        }
         for(const [key,stateKey] of pagers) attachListPagination(root,key,delta=>{
           rememberForms();
           positions.set(stateKey,positions.get(stateKey)+delta);
         },renderDetail);
-        root.querySelectorAll('form').forEach(form=>form.addEventListener('input',()=>{dirty=true;}));
+        root.querySelectorAll('form[id]').forEach(form=>form.addEventListener('input',()=>{dirty=true;}));
         root.querySelector('#studio-back').addEventListener('click',async()=>{if(!dirty||await confirmDialog({title:'Bỏ thay đổi chưa lưu?',confirmLabel:'Bỏ thay đổi'})){dirty=false;if(back)return back();selected=null;await load();}});
         submit('studio-metadata',base,'PUT',templatePayload);
         submit('studio-new-section',`${base}/sections`,'POST',data=>({title:data.get('title').trim()}));
@@ -250,7 +362,6 @@ export async function renderTemplateStudio(root,{startId=null,back=null}={}) {
       }
       renderDetail();
     }
-    if (!selected) root.querySelectorAll('form').forEach(form=>form.addEventListener('input',()=>{dirty=true;}));
     focusHeadingOrMain();
   }
 

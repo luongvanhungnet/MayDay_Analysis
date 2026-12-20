@@ -12,6 +12,13 @@ async function branchFor(actor:Actor,person:number){
   return previous?.branch??configuredClinicBranch();
 }
 
+function intakePhone(value:unknown) {
+  if(typeof value!=='string'||!/^[+\d\s().-]+$/.test(value))return null;
+  const compact=value.replace(/[\s().-]/g,'');
+  const local=compact.replace(/^\+84(?=\d{9}$)/,'0');
+  return /^\d+$/.test(local)?local:null;
+}
+
 async function patientFor(c:Context,payload:any){
   const {actor}=c;
   check(['patient','doctor','nurse'].includes(actor.role),1009);
@@ -22,12 +29,15 @@ async function patientFor(c:Context,payload:any){
   check(p,9992);
   if(actor.role!=='patient'){
     const branch=await staffBranch(actor.person);
-    check(branch!=null,1009);
+    if(branch==null)fail(1009,{intake_conflict:'staff_branch_required'});
     const scopes=await sql(`select distinct coalesce(nv.ma_chi_nhanh,intake.ma_chi_nhanh,prior.ma_chi_nhanh) as branch ${nativeRecordFrom}
       where h.ma_benh_nhan=$1 and h.trang_thai<>'cancelled'`,[p.person]);
     const established=scopes.filter(s=>s.branch!=null);
-    check(!established.length||established.some(s=>s.branch===branch),1009);
-    if(c.method==='POST')check(typeof payload.patient_phone==='string'&&payload.patient_phone===p.phone,1009);
+    if(established.length&&!established.some(s=>String(s.branch)===String(branch)))fail(1009,{intake_conflict:'patient_outside_branch'});
+    if(c.method==='POST'){
+      const supplied=intakePhone(payload.patient_phone),registered=intakePhone(p.phone);
+      if(!supplied||supplied!==registered)fail(1009,{intake_conflict:'patient_phone_mismatch'});
+    }
   }
   return p;
 }

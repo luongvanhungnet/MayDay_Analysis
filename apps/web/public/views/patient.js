@@ -1,3 +1,4 @@
+import {bindPageJump, pageJumpMarkup} from '../page-jump.js';
 import { explicitVisitTypeLabel } from './visit-type.js';
 import {doctorDisplay} from './doctor-label.js';
 import {mountQuickInputs} from '../quick-inputs.js';
@@ -118,6 +119,7 @@ export function listPageControls(page, prefix, label) {
   return `<nav class="pagination" aria-label="${escapeHtml(label)}">
     <span>Trang ${page.current}/${page.totalPages}</span>
     <div class="pagination-controls">
+      ${pageJumpMarkup(prefix,page.current,page.totalPages)}
       <button type="button" class="btn btn-outline btn-sm" id="${prefix}-prev" ${page.current <= 1 ? 'disabled' : ''}>Trang trước</button>
       <button type="button" class="btn btn-outline btn-sm" id="${prefix}-next" ${page.current >= page.totalPages ? 'disabled' : ''}>Trang sau</button>
     </div>
@@ -125,6 +127,14 @@ export function listPageControls(page, prefix, label) {
 }
 
 export function attachListPagination(root, prefix, setPage, render) {
+  const pageInput = () => root.querySelector('#' + CSS.escape(prefix + '-page-number'));
+  const current = pageInput()?.defaultValue;
+  bindPageJump(root,prefix,async page=>{
+    if(page===Number(current))return;
+    setPage(page-Number(current));
+    await render();
+    pageInput()?.focus();
+  });
   for (const [suffix, delta] of [['prev',-1],['next',1]]) {
     root.querySelector(`#${prefix}-${suffix}`)?.addEventListener('click', () => {
       setPage(delta);
@@ -381,12 +391,14 @@ export async function renderPatientRecordsView(root) {
           <div class="pagination">
             <span>Trang ${cache.page}/${totalPages} (Tổng ${total} hồ sơ)</span>
             <div class="pagination-controls">
+              ${pageJumpMarkup('pr', cache.page, totalPages)}
               <button type="button" class="btn btn-outline btn-sm" id="pr-prev" ${cache.page <= 1 ? 'disabled' : ''}>Trang trước</button>
               <button type="button" class="btn btn-outline btn-sm" id="pr-next" ${cache.page >= totalPages ? 'disabled' : ''}>Trang sau</button>
             </div>
           </div>
         `;
       output.setAttribute('aria-busy','false');
+      bindPageJump(output,'pr',page=>{cache.page=page; paintMatches(); output.querySelector('#pr-page-number')?.focus();});
       output.querySelector('#pr-prev')?.addEventListener('click', () => {cache.page--; paintMatches();});
       output.querySelector('#pr-next')?.addEventListener('click', () => {cache.page++; paintMatches();});
     }
@@ -1536,6 +1548,7 @@ export async function renderImageLibraryView(root) {
     const pages=Math.max(1,Math.ceil(recordTotal/recordPageSize));
     return `<nav class="pagination" aria-label="Phân trang hồ sơ tải ảnh">
       <span>Trang ${recordPage}/${pages}</span><div class="pagination-controls">
+        ${pageJumpMarkup('lib-record', recordPage, pages)}
         <button type="button" class="btn btn-outline btn-sm" id="lib-record-prev" ${recordPage<=1?'disabled':''}>Trước</button>
         <button type="button" class="btn btn-outline btn-sm" id="lib-record-next" ${recordPage>=pages?'disabled':''}>Sau</button>
       </div>
@@ -1648,6 +1661,10 @@ export async function renderImageLibraryView(root) {
       const keyword=root.querySelector('#lib-record-search');
       let retryPage={status:recordStatus,page:recordPage,keyword:recordKeyword};
       let selected=picker.value;
+      const pickPage=(status,page,immediate=false)=>live.schedule({status,page,keyword:keyword.value},{immediate});
+      const bindRecordJump=()=>bindPageJump(pager,'lib-record',async page=>{
+        if(await pickPage(recordStatus,page,true))pager.querySelector('#lib-record-page-number')?.focus();
+      });
       const live=createLiveSearch({
         pending(value){
           retryPage=value;
@@ -1674,11 +1691,13 @@ export async function renderImageLibraryView(root) {
           if(uploadRecords.some(r=>String(r.medical_record_id)===selected))picker.value=selected;
           picker.disabled=button.disabled=false;
           pager.innerHTML=recordControls();
+          bindRecordJump();
           message.textContent='';
           return true;
         },
       });
-      const pickPage=(status,page,immediate=false)=>live.schedule({status,page,keyword:keyword.value},{immediate});
+
+      bindRecordJump();
       keyword.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing)e.preventDefault();});
       bindSearchInput(keyword,()=>void pickPage(staffStatus.value,1));
       staffStatus.addEventListener('change',()=>void pickPage(staffStatus.value,1));

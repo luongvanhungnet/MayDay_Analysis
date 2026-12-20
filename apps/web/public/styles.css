@@ -692,6 +692,10 @@ table.data-table tr.selected {
   align-items: center;
 }
 
+.page-jump{display:inline-flex;align-items:center;gap:.375rem;flex-wrap:wrap}
+.page-jump input{inline-size:5.25rem;min-inline-size:0}
+.pagination-controls{flex-wrap:wrap}
+
 .tabs-bar {
   display: flex;
   flex-wrap: wrap;

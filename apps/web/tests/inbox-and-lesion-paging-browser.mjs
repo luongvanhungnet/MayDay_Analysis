@@ -78,7 +78,7 @@ try{
   const go=p=>page.evaluate(async({routerPath,p})=>(await import(routerPath)).navigate(p),{routerPath,p});
   const heading=(n,k)=>page.getByText(`Danh sách (Trang ${n} · ${k} mục)`,{exact:true}).waitFor();
   await go('/notifications');await heading(1,10);
-  await page.click('#noti-next');await heading(2,10);
+  await page.fill('#noti-page-number','2');await page.click('#noti-go-page');await heading(2,10);
   assert(await page.locator('#noti-next').isDisabled());
   if(width===1440&&process.env.MAYDAY_INBOX_SCREENSHOT)await page.screenshot({path:process.env.MAYDAY_INBOX_SCREENSHOT});
   await page.click('#noti-prev');await heading(1,10);

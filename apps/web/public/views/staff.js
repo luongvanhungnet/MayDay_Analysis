@@ -1,3 +1,4 @@
+import {bindPageJump, pageJumpMarkup} from '../page-jump.js';
 import {bindSearchInput, createLiveSearch, matchesSearch, preserveSearchFocus, searchSpinner} from '../live-search.js';
 import {bindDateRange,dateInRange,dateRangeError,dateRangeMarkup} from '../date-range.js';
 import {doctorDisplay} from './doctor-label.js';
@@ -215,6 +216,7 @@ export async function renderStaffQueueView(root) {
         <div class="pagination">
           <span>Trang ${cache.page}/${totalPages} (Tổng ${total} hồ sơ)</span>
           <div class="pagination-controls">
+            ${pageJumpMarkup('q', cache.page, totalPages)}
             <button type="button" class="btn btn-outline btn-sm" id="q-prev" ${cache.page <= 1 ? 'disabled' : ''}>Trang trước</button>
             <button type="button" class="btn btn-outline btn-sm" id="q-next" ${cache.page >= totalPages ? 'disabled' : ''}>Trang sau</button>
           </div>
@@ -317,6 +319,7 @@ export async function renderStaffQueueView(root) {
       return applyFilters('active','',true);
     };
 
+    bindPageJump(root,'q',async page=>{cache.page=page; await load(); root.querySelector('#q-page-number')?.focus();});
     root.querySelector('#q-prev')?.addEventListener('click', async () => {
       cache.page = Math.max(1, cache.page - 1);
       await load();
@@ -584,6 +587,7 @@ export async function renderPatientSearchView(root, { forceReadback = false } = 
             <div class="pagination">
               <span>Trang ${cache.results.page}/${cache.results.total_pages} (Tổng ${cache.results.total})</span>
               <div class="pagination-controls">
+                ${pageJumpMarkup('ps', cache.results.page, cache.results.total_pages)}
                 <button type="button" class="btn btn-outline btn-sm" id="ps-prev" ${cache.results.page <= 1 ? 'disabled' : ''}>Trang trước</button>
                 <button type="button" class="btn btn-outline btn-sm" id="ps-next" ${cache.results.page >= cache.results.total_pages ? 'disabled' : ''}>Trang sau</button>
               </div>
@@ -677,6 +681,7 @@ export async function renderPatientSearchView(root, { forceReadback = false } = 
       });
     });
 
+    bindPageJump(root,'ps',async page=>{root.querySelector('#ps-err').hidden=true; await runSearch(page); root.querySelector('#ps-page-number')?.focus();});
     root.querySelector('#ps-prev')?.addEventListener('click', async () => {
       root.querySelector('#ps-err').hidden = true;
       await runSearch(Math.max(1, cache.page - 1));

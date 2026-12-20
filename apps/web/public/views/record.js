@@ -1,3 +1,4 @@
+import {bindPageJump} from '../page-jump.js';
 import {renderAdministrativeProfile} from './record-profile.js';
 import {openLabResultEntry} from './lab-result-entry.js';
 import {doctorDisplay, doctorName} from './doctor-label.js';
@@ -1342,6 +1343,13 @@ export async function renderClinicalRecordView(root, recordId) {
 
     let retainedPageButton = null;
     for (const {key,prefix,page} of pagers) {
+      bindPageJump(root,prefix,target=>{
+        pageNumbers.set(key,target);
+        render(undefined,{pageKey:key,direction:'jump'});
+      });
+      if(sectionControl?.pageKey===key && sectionControl.direction==='jump'){
+        retainedPageButton=root.querySelector('#'+CSS.escape(prefix+'-page-number'));
+      }
       for (const [suffix,delta] of [['prev',-1],['next',1]]) {
         const button = root.querySelector('#'+CSS.escape(prefix+'-'+suffix));
         if (!button || button.disabled) continue;

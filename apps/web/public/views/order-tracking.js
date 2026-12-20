@@ -1,3 +1,4 @@
+import {bindPageJump, pageJumpMarkup} from '../page-jump.js';
 import {clinicDay,dateInRange,dateRangeError} from '../date-range.js';
 import {bindSearchInput,createLiveSearch,searchSpinner} from '../live-search.js';
 import {matchesCareRecord,matchesCareSearch} from './care-search.js';
@@ -145,6 +146,7 @@ export async function renderOrderTracking(root, kind) {
             box.innerHTML=(legacy?'<p class="inline-notice notice-info">Máy chủ hiện chỉ trả về toa gần nhất của hồ sơ này.</p>':'')
               + (rows.length || !(keyword || range.from || range.to) ? prescriptionCards(rows) : '<p class="empty-state">Không có toa thuốc phù hợp với bộ lọc.</p>')
               + pager('rx',page,!legacy && res.data.has_more);
+            bindPageJump(box,'ot-rx',target=>live.schedule(readFilter(target),{immediate:true}));
             for(const [suffix,step] of [['prev',-1],['next',1]]) box.querySelector('#ot-rx-'+suffix).onclick=()=>live.schedule(readFilter(page+step),{immediate:true});
             return;
           }
@@ -156,7 +158,8 @@ export async function renderOrderTracking(root, kind) {
         const matches=matchingDays.filter(row=>status==='all'||resultReady(row)===(status==='ready'));
         box.setAttribute('aria-busy','false');
         box.innerHTML=`<div class="ot-status" aria-label="Tình trạng trong phạm vi tìm kiếm"><span>${readyCount} đã có kết quả</span><span>${matchingDays.length-readyCount} đang chờ</span></div>`
-          + labCards(matches.slice((page-1)*size,page*size))+pager('labs',page,matches.length>page*size);
+          + labCards(matches.slice((page-1)*size,page*size))+pager('labs',page,matches.length>page*size,Math.max(1,Math.ceil(matches.length/size)));
+        bindPageJump(box,'ot-labs',target=>live.schedule(readFilter(target),{immediate:true}));
         for(const [suffix,step] of [['prev',-1],['next',1]]) box.querySelector('#ot-labs-'+suffix).onclick=()=>live.schedule(readFilter(page+step),{immediate:true});
       }
     });
@@ -186,9 +189,9 @@ export async function renderOrderTracking(root, kind) {
     live.schedule(readFilter(),{immediate:true});
   }
 
-  function pager(type,p,more) {
+  function pager(type,p,more,lastPage = more ? 10000 : p) {
     return `<div class="ot-pager" ${p === 1 && !more ? 'hidden' : ''}>
-      <span>Trang ${p}</span><button type="button" id="ot-${type}-prev" class="btn btn-outline btn-sm" ${p<=1 ? 'disabled' : ''}>Trước</button>
+      <span>Trang ${p}</span>${pageJumpMarkup('ot-'+type,p,lastPage)}<button type="button" id="ot-${type}-prev" class="btn btn-outline btn-sm" ${p<=1 ? 'disabled' : ''}>Trước</button>
       <button type="button" id="ot-${type}-next" class="btn btn-outline btn-sm" ${more ? '' : 'disabled'}>Sau</button></div>`;
   }
 
@@ -196,7 +199,7 @@ export async function renderOrderTracking(root, kind) {
     recordsBox.innerHTML = (records.length ? `<ul class="ot-record-list">${records.map((r) => `<li><button type="button" data-ot-record="${e(r.medical_record_id)}" aria-pressed="${String(String(r.medical_record_id)===String(selected?.medical_record_id))}">
       <span><strong>${e(formatRecordCode(r.medical_record_id))}</strong><small>${e(statusLabel(r.status))}</small></span>
       <span>${e(r.patient_name || (patient ? user.name : 'Bệnh nhân'))}</span></button></li>`).join('')}</ul>` : '<p class="empty-state">Không có hồ sơ phù hợp.</p>')
-      + pager('records',recordPage,recordTotal > recordPage * size);
+      + pager('records',recordPage,recordTotal > recordPage * size,Math.max(1,Math.ceil(recordTotal/size)));
     for (const button of recordsBox.querySelectorAll('[data-ot-record]')) {
       button.onclick = () => {
         selected = records.find((r) => String(r.medical_record_id) === button.dataset.otRecord);
@@ -204,6 +207,7 @@ export async function renderOrderTracking(root, kind) {
         void loadDetail(selected);
       };
     }
+    bindPageJump(recordsBox,'ot-records',page=>scheduleRecords(page,true));
     recordsBox.querySelector('#ot-records-prev').onclick = () => scheduleRecords(recordPage-1,true);
     recordsBox.querySelector('#ot-records-next').onclick = () => scheduleRecords(recordPage+1,true);
   }

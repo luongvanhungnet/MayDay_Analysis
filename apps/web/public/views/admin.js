@@ -1,3 +1,4 @@
+import {bindPageJump, pageJumpMarkup} from '../page-jump.js';
 import {directoryFilter} from './directory-search.js';
 import {bindSearchInput,createLiveSearch,searchSpinner} from '../live-search.js';
 import {previewVisible, previewField, savePreviewInput, layoutTemplatePreview} from './template-preview.js';
@@ -737,6 +738,7 @@ export async function renderAdminUsersView(root) {
           <div class="pagination">
             <span>Trang ${cache.page}/${totalPages} (Tổng ${totalUsers})</span>
             <div class="pagination-controls">
+              ${pageJumpMarkup('u', cache.page, totalPages)}
               <button type="button" class="btn btn-outline btn-sm" id="u-prev" ${cache.page <= 1 ? 'disabled' : ''}>Trang trước</button>
               <button type="button" class="btn btn-outline btn-sm" id="u-next" ${cache.page >= totalPages ? 'disabled' : ''}>Trang sau</button>
             </div>
@@ -833,6 +835,7 @@ export async function renderAdminUsersView(root) {
       });
     });
 
+    bindPageJump(root,'u',async page=>{cache.page=page; await load(); root.querySelector('#u-page-number')?.focus();});
     root.querySelector('#u-prev')?.addEventListener('click', async () => {
       cache.page = Math.max(1, cache.page - 1);
       await load();
@@ -1577,6 +1580,7 @@ export async function renderAdminTemplatesListView(root) {
         <div class="pagination">
           <span>Trang ${cache.page}/${totalPages} (Tổng ${total} mẫu)</span>
           <div class="pagination-controls">
+            ${pageJumpMarkup('tpl', cache.page, totalPages)}
             <button type="button" class="btn btn-outline btn-sm" id="tpl-prev" ${cache.page <= 1 ? 'disabled' : ''}>Trang trước</button>
             <button type="button" class="btn btn-outline btn-sm" id="tpl-next" ${cache.page >= totalPages ? 'disabled' : ''}>Trang sau</button>
           </div>
@@ -1602,6 +1606,7 @@ export async function renderAdminTemplatesListView(root) {
       });
     });
 
+    bindPageJump(root,'tpl',async page=>{cache.page=page; await load(); root.querySelector('#tpl-page-number')?.focus();});
     root.querySelector('#tpl-prev')?.addEventListener('click', async () => {
       cache.page = Math.max(1, cache.page - 1);
       await load();

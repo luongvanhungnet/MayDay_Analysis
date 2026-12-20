@@ -1,3 +1,4 @@
+import {bindPageJump, pageJumpMarkup} from '../page-jump.js';
 import { createLiveSearch, searchSpinner } from '../live-search.js';
 import { bindDateRange, dateRangeMarkup } from '../date-range.js';
 import {mountQuickInputs} from '../quick-inputs.js';
@@ -942,7 +943,7 @@ export async function renderNotificationsView(root, onUnreadChange) {
   const load = (refreshUnread = false) => rangeError ? Promise.resolve(false) :
     search.schedule({page: cache.page, refreshUnread}, {immediate: true});
 
-  async function readPage({page, refreshUnread}, {signal,isCurrent}) {
+  async function readPage({page, refreshUnread, fallbackPage}, {signal,isCurrent}) {
     const query = new URLSearchParams({page:String(page),limit:String(PAGE_LIMIT),pagination:'1'});
     if (cache.keyword) query.set('keyword',cache.keyword);
     if (cache.read && cache.read !== 'all') query.set('read',cache.read);
@@ -984,10 +985,11 @@ export async function renderNotificationsView(root, onUnreadChange) {
       probeFailed = !tail?.ok;
     }
     if (nextItems.length === 0 && page > 1) {
-      cache.page = page - 1;
+      cache.page = fallbackPage ?? page - 1;
       void load();
       return;
     }
+    cache.page = page;
     items = nextItems;
     hasMore = nextHasMore;
     pageProbeFailed = probeFailed;
@@ -1008,6 +1010,7 @@ export async function renderNotificationsView(root, onUnreadChange) {
 
   const pageControls = () => `<nav class="pagination" aria-label="Phân trang thông báo">
     <span>Trang ${cache.page}</span><div class="pagination-controls">
+      ${pageJumpMarkup('noti', cache.page, hasMore ? undefined : cache.page)}
       <button type="button" class="btn btn-outline btn-sm" id="noti-prev" ${cache.page<=1?'disabled':''}>Trang trước</button>
       <button type="button" class="btn btn-outline btn-sm" id="noti-next" ${!hasMore?'disabled':''}>Trang sau</button>
     </div>
@@ -1285,6 +1288,11 @@ export async function renderNotificationsView(root, onUnreadChange) {
       });
     });
 
+    bindPageJump(root,'noti',async page=>{
+      if (rangeError || page===cache.page) return;
+      await search.schedule({page, refreshUnread:false, fallbackPage:cache.page},{immediate:true});
+      root.querySelector('#noti-page-number')?.focus();
+    });
     root.querySelector('#noti-prev')?.addEventListener('click', async () => {
       cache.page = Math.max(1, cache.page - 1);
       await load();

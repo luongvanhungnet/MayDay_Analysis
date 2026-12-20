@@ -67,9 +67,14 @@ try{
       await page.locator('[data-result]').filter({hasText:'Phòng 17'}).click();
       await page.locator('.selected [data-select-room="17"]').waitFor();
       assert(queries.includes('/api/departments?branch_id=17'));
-      await page.click('#fac-br-prev');await page.click('#fac-br-prev');await page.click('[data-select-branch="1"]');
+      await page.fill('#fac-br-page-number','1');
+      await page.press('#fac-br-page-number','Enter');
+      await page.click('[data-select-branch="1"]');
       await page.locator('.selected [data-select-branch="1"]').waitFor();
-      await page.click('#fac-br-next');await page.click('#fac-dep-next');await page.click('#fac-room-next');await page.click('#fac-room-next');
+      await page.click('#fac-br-next');await page.click('#fac-dep-next');
+      await page.fill('#fac-room-page-number','4');await page.click('#fac-room-go-page');
+      assert.equal(await page.locator('#fac-room-page-number').evaluate(input=>input.validity.rangeOverflow),true);
+      await page.fill('#fac-room-page-number','3');await page.click('#fac-room-go-page');
       for(const key of ['branch','dep'])assert.equal(await page.locator('[data-select-'+key+']').count(),8);
       assert.equal(await page.locator('[data-select-room]').count(),1);
       assert(await page.locator('#fac-room-next').isDisabled());

@@ -57,7 +57,8 @@ try {
     await page.fill('#u-keyword','minh');
     await page.locator('#u-results .live-search-progress').waitFor();assert.equal(await page.locator('[data-select-user]').count(),0);await page.locator('#u-clear').waitFor();
     assert.match(await resultText(),/Trang 1\/2 \(Tổng 11\)/);
-    await page.click('#u-next');await page.waitForFunction(()=>document.querySelector('#u-results .pagination')?.textContent.includes('Trang 2/2'));
+    await page.fill('#u-page-number','2');await page.press('#u-page-number','Enter');
+    await page.waitForFunction(()=>document.querySelector('#u-results .pagination')?.textContent.includes('Trang 2/2'));
     assert.equal(await page.inputValue('#u-keyword'),'minh');
     await page.selectOption('#u-filter-role','8');await page.waitForFunction(()=>document.querySelector('#u-results .pagination')?.textContent.includes('Tổng 6'));
     await page.fill('#u-keyword','0019');

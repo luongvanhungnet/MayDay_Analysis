@@ -52,20 +52,28 @@ try {
       await page.waitForFunction(()=>document.querySelector('#view-root h1')&&!/Không tải được trang này|Không có quyền truy cập/.test(document.querySelector('#view-root').textContent));
       if (['/login', '/signup', '/forgot-password'].includes(path)) {
         assert.equal(await style('.auth-panel','backgroundColor'), width > 820 ? 'rgb(17, 63, 62)' : 'rgb(255, 255, 255)');
+      } else if (role === 'admin') {
+        assert.equal(await style('.app-shell','backgroundColor'),'rgb(245, 248, 250)');
       } else {
         assert.match(await style('.app-shell','backgroundImage'),/gradient/);
       }
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,path+' overflow');
-      if(await page.locator('#view-root > .page-header').count())assert.match(await style('#view-root > .page-header','backgroundImage'),/gradient/);
+      if(await page.locator('#view-root > .page-header').count()){
+        if(role==='admin') assert.equal(await style('#view-root > .page-header','backgroundImage'),'none');
+        else assert.match(await style('#view-root > .page-header','backgroundImage'),/gradient/);
+      }
       count++;
     };
     await page.goto(base+'/login');await check('/login');assert.equal(await style('.auth-panel .display-type','color'),'rgb(255, 255, 255)');
     if(role==='patient'&&width===1440){await snap(page,'MayDay-Dang-Nhap-Desktop');await go('/signup');await check('/signup');await go('/forgot-password');await check('/forgot-password');await go('/login')}
     await page.fill('#login-phone',actor.phone);await page.fill('#login-password','QaTest@2026');await page.click('#btn-login-submit');
     await page.waitForURL('**'+info.home);await check(info.home);
-    assert.match(await style('#app-header','backgroundImage'),/linear-gradient/);
+    if(role==='admin'){
+      assert.equal(await style('#app-header','backgroundColor'),'rgb(255, 255, 255)');
+      assert.equal(await style('#nav-links','flexDirection'),width>=1040?'column':'row');
+    }else assert.match(await style('#app-header','backgroundImage'),/linear-gradient/);
     const current=page.locator('#app-header .nav-item[aria-current]');assert.equal(await current.count(),1);
-    assert.equal(await current.evaluate(el=>getComputedStyle(el).color),'rgb(18, 63, 72)');
+    assert.equal(await current.evaluate(el=>getComputedStyle(el).color),role==='admin'?'rgb(13, 105, 95)':'rgb(18, 63, 72)');
     if(['patient','doctor'].includes(role)&&width===1440)await snap(page,role==='patient'?'MayDay-Benh-Nhan-Desktop':'MayDay-Bac-Si-Desktop');
     for(const path of info.visits){
       await go(path);await check(path);

@@ -25,6 +25,7 @@
   <link rel="stylesheet" href="/order-tracking.css" />
   <link rel="stylesheet" href="/workspace-theme.css" />
   <link rel="stylesheet" href="/interface.css" />
+  <link rel="stylesheet" href="/admin-workspace.css" />
 </head>
 <body>
   <a href="#main-content" class="skip-link">Chuyển đến nội dung chính</a>
@@ -33,6 +34,7 @@
     <!-- Top Global Header -->
     <header id="app-header" class="app-header" hidden>
       <div class="header-left">
+        <div class="admin-toolbar-path" aria-hidden="true"><span>Không gian quản trị</span><span>/</span><strong id="admin-toolbar-section"></strong></div>
         <div class="brand-compact">
           <img class="md-mark" src="/mayday-mark.svg" width="32" height="32" alt="">
           <strong class="brand-title">DrMayDay</strong>
@@ -43,13 +45,18 @@
           <kbd>/</kbd><div id="md-results" class="md-results" hidden></div>
         </div>
       </div>
-      <nav id="nav-links" class="nav-links" aria-label="Danh mục chức năng"></nav>
+      <div class="workspace-navigation">
+        <div class="admin-sidebar-brand" aria-hidden="true"><span class="auth-mark"></span><strong>DrMayDay</strong></div>
+        <p class="admin-sidebar-label">Không gian quản trị</p>
+        <nav id="nav-links" class="nav-links" aria-label="Danh mục chức năng"></nav>
+      </div>
       <div class="header-right">
+        <time class="admin-toolbar-date"><img src="/figma-ui/admin-calendar.svg" width="17" height="17" alt=""><span id="admin-toolbar-date-text"></span></time>
         <span id="patient-contact-call" hidden></span>
         <button id="btn-hard-sync" type="button" class="md-action" title="Đồng bộ" aria-label="Đồng bộ"><svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 10a8 8 0 1 0-1.3 7M20 4v6h-6"/></svg></button>
         <button id="md-settings" type="button" class="md-action" title="Cài đặt" aria-label="Cài đặt giao diện"><svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 7h8m6 0h4M3 17h3m6 0h9"/><circle cx="14" cy="7" r="3"/><circle cx="9" cy="17" r="3"/></svg></button>
         <button type="button" id="btn-header-notifications" class="md-action" title="Thông báo" aria-label="Hộp thư thông báo" aria-controls="md-notification-popup" aria-expanded="false">
-          <svg aria-hidden="true" class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"><path d="M5 16c2-2 2-4 2-7a5 5 0 0 1 10 0c0 3 0 5 2 7l1 1H4l1-1Zm5 4a2 2 0 0 0 4 0"/></svg><span id="header-noti-badge" class="badge badge-danger-solid" hidden>0</span>
+          <svg aria-hidden="true" class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"><path d="M5 16c2-2 2-4 2-7a5 5 0 0 1 10 0c0 3 0 5 2 7l1 1H4l1-1Zm5 4a2 2 0 0 0 4 0"/></svg><img class="admin-toolbar-bell" src="/figma-ui/admin-bell.svg" width="19" height="19" alt=""><span id="header-noti-badge" class="badge badge-danger-solid" hidden>0</span>
         </button>
         <section class="md-popover md-notification-popup" id="md-notification-popup" aria-labelledby="md-notification-title" hidden>
           <div class="md-popover-heading"><h2 id="md-notification-title" tabindex="-1">Thông báo</h2><button type="button" class="md-popover-link" id="md-notification-read-all" disabled>Đánh dấu tất cả đã đọc</button></div>

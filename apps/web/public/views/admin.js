@@ -71,10 +71,14 @@ export async function renderAdminFacilitiesView(root) {
   let branchDetail = null;
   let deptDetail = null;
   let roomDetail = null;
+  let departmentError = '';
+  let roomError = '';
 
   const load = async () => {
     root.innerHTML = renderSkeleton('Đang tải cơ sở y tế...');
+    const loading = root.firstElementChild;
     const brRes = await apiRequest('/api/branches');
+    if (root.firstElementChild !== loading) return;
     if (!brRes.ok) {
       root.innerHTML = `
         <div class="card">
@@ -93,13 +97,16 @@ export async function renderAdminFacilitiesView(root) {
 
     branchDetail = null;
     departments = [];
+    departmentError = '';
     if (cache.branchId) {
       const [bDet, depRes] = await Promise.all([
         apiRequest(`/api/branches/${encodeURIComponent(cache.branchId)}`),
         apiRequest(`/api/departments?branch_id=${encodeURIComponent(cache.branchId)}`),
       ]);
+      if (root.firstElementChild !== loading) return;
       branchDetail = bDet.ok ? bDet.data : null;
       departments = depRes.ok && Array.isArray(depRes.data) ? depRes.data : [];
+      if (!depRes.ok) departmentError = depRes.message || 'Chưa tải được danh sách khoa.';
     }
 
     if (!departments.some((d) => String(d.id) === String(cache.departmentId))) {
@@ -108,13 +115,16 @@ export async function renderAdminFacilitiesView(root) {
 
     deptDetail = null;
     rooms = [];
+    roomError = '';
     if (cache.departmentId) {
       const [dDet, rmRes] = await Promise.all([
         apiRequest(`/api/departments/${encodeURIComponent(cache.departmentId)}`),
         apiRequest(`/api/rooms?department_id=${encodeURIComponent(cache.departmentId)}`),
       ]);
+      if (root.firstElementChild !== loading) return;
       deptDetail = dDet.ok ? dDet.data : null;
       rooms = rmRes.ok && Array.isArray(rmRes.data) ? rmRes.data : [];
+      if (!rmRes.ok) roomError = rmRes.message || 'Chưa tải được danh sách phòng.';
     }
 
     if (!rooms.some((r) => String(r.id) === String(cache.roomId))) {
@@ -123,6 +133,7 @@ export async function renderAdminFacilitiesView(root) {
     roomDetail = null;
     if (cache.roomId) {
       const rDet = await apiRequest(`/api/rooms/${encodeURIComponent(cache.roomId)}`);
+      if (root.firstElementChild !== loading) return;
       roomDetail = rDet.ok ? rDet.data : null;
     }
 
@@ -137,145 +148,98 @@ export async function renderAdminFacilitiesView(root) {
     const branchPage = pageOf('fac-br',branches,'Phân trang chi nhánh');
     const depPage = pageOf('fac-dep',departments,'Phân trang khoa');
     const roomPage = pageOf('fac-room',rooms,'Phân trang phòng');
+    const selectedBranch = branchDetail ?? branches.find((branch) => String(branch.id) === cache.branchId);
+    const selectedDepartment = deptDetail ?? departments.find((department) => String(department.id) === cache.departmentId);
+    const hasContact = (branch) => Boolean(String(branch.address ?? '').trim() && String(branch.phone ?? '').trim());
+    const contactCount = branches.filter(hasContact).length;
+    const metrics = [
+      { label: 'Tổng cơ sở', value: branches.length, note: 'Trong hệ thống', icon: 'facilities' },
+      { label: 'Đủ thông tin liên hệ', value: contactCount, note: 'Có địa chỉ và số điện thoại', icon: 'contact' },
+      { label: 'Khoa trực thuộc', value: selectedBranch ? (departmentError ? '—' : departments.length) : '—', note: selectedBranch?.name || 'Chọn cơ sở để xem', icon: 'departments' },
+    ];
+    const renderUnits = ({ kind, title, addLabel, disabled, rows, page, selected, parent, detail, error, empty }) => `
+      <section class="card facility-units" aria-labelledby="facility-${kind}-title">
+        <div class="card-header">
+          <h2 id="facility-${kind}-title" class="card-title">${title} (${rows.length})</h2>
+          <button type="button" id="btn-add-${kind}" class="btn btn-outline btn-sm" ${disabled ? 'disabled' : ''}>${addLabel}</button>
+        </div>
+        <p class="facility-parent">${escapeHtml(parent || 'Chưa chọn đơn vị cấp trên')}</p>
+        ${error ? `<div class="inline-notice notice-danger" role="alert">${escapeHtml(error)}</div>`
+          : page.items.length ? `<div class="card-list">${page.items.map((unit) => {
+            const active = String(unit.id) === selected;
+            return `<div class="list-card ${active ? 'selected' : ''}">
+              <div class="list-card-row">
+                <button type="button" class="facility-select" data-select-${kind}="${escapeHtml(unit.id)}" aria-pressed="${active}">${escapeHtml(unit.name)}</button>
+                <div class="facility-row-actions">
+                  <button type="button" class="btn btn-outline btn-sm" data-edit-${kind}="${escapeHtml(unit.id)}">Sửa</button>
+                  <button type="button" class="btn btn-danger-soft btn-sm" data-del-${kind}="${escapeHtml(unit.id)}">Xóa</button>
+                </div>
+              </div>
+              ${(active ? detail?.description || unit.description : unit.description) ? `<p class="facility-parent">${escapeHtml(active ? detail?.description || unit.description : unit.description)}</p>` : ''}
+            </div>`;
+          }).join('')}</div>` : `<div class="empty-state">${empty}</div>`}
+        ${page.nav}
+      </section>`;
     root.innerHTML = `
-      <div class="page-header">
+      <div class="page-header facilities-title">
         <div class="page-header-left">
+          <p class="admin-section-label">Quản trị hệ thống</p>
           <h1 class="page-title">Cơ sở y tế</h1>
-          <p class="page-subtitle">Chọn chi nhánh để xem khoa và phòng trực thuộc.</p>
+          <p class="page-subtitle">Tổ chức cơ sở, chi nhánh và các đơn vị khám.</p>
         </div>
         <div class="page-actions">
-          <button type="button" id="btn-go-users" class="btn btn-outline btn-sm">Sang Tài khoản &amp; Phân công →</button>
-          <button type="button" id="btn-add-branch" class="btn btn-primary btn-sm">+ Thêm chi nhánh</button>
+          <button type="button" id="btn-go-users" class="btn btn-outline btn-sm">Tài khoản &amp; Phân công</button>
+          <button type="button" id="btn-add-branch" class="btn btn-primary btn-sm">+ Thêm cơ sở</button>
         </div>
       </div>
 
-      ${branchDetail ? `<section class="care-panel" aria-label="Thông tin liên hệ của chi nhánh">
-        <span class="care-kicker">Chi nhánh đang chọn</span><h2>${escapeHtml(branchDetail.name)}</h2>
-        <dl class="rec-facts"><div><dt>Điện thoại</dt><dd>${escapeHtml(branchDetail.phone || 'Chưa cập nhật')}</dd></div><div><dt>Địa chỉ</dt><dd>${escapeHtml(branchDetail.address || 'Chưa cập nhật')}</dd></div></dl>
-        ${!branchDetail.address || !branchDetail.phone ? '<p>Nhắc cập nhật: thông tin liên hệ của chi nhánh chưa đầy đủ.</p>' : ''}
-      </section>` : ''}
-      <div class="three-col-grid">
-        <!-- Column 1: Branches -->
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">1. Chi nhánh (${branches.length})</h2>
-          </div>
-          ${
-            branches.length === 0
-              ? `<div class="empty-state">Chưa có chi nhánh nào. Bấm <strong>+ Thêm chi nhánh</strong> để khởi tạo.</div>`
-              : `<div class="card-list">
-                  ${branchPage.items
-                    .map(
-                      (b) => `
-                    <div class="list-card ${String(b.id) === String(cache.branchId) ? 'selected' : ''}">
-                      <div class="list-card-row">
-                        <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 4px; font-weight:700;" data-select-branch="${escapeHtml(b.id)}">
-                          ${escapeHtml(b.name)}
-                        </button>
-                        <div style="display:flex; gap:4px;">
-                          <button type="button" class="btn btn-outline btn-sm" data-edit-branch="${escapeHtml(b.id)}">Sửa</button>
-                          <button type="button" class="btn btn-danger-soft btn-sm" data-del-branch="${escapeHtml(b.id)}">Xóa</button>
-                        </div>
-                      </div>
-                      <div class="muted">${escapeHtml(b.address || '—')} · ${escapeHtml(b.phone || '—')}</div>
-                    </div>
-                  `
-                    )
-                    .join('')}
-                </div>`
-          }
-          ${branchPage.nav}
-          ${
-            branchDetail
-              ? `<div class="inline-notice" style="margin-top:10px; font-size:12.5px;">
-                  <strong>Chi tiết chi nhánh #${escapeHtml(branchDetail.id)}:</strong> ${escapeHtml(branchDetail.name)} · ${escapeHtml(branchDetail.phone || '—')}
-                </div>`
-              : ''
-          }
-        </div>
+      <section class="facility-metrics" aria-label="Tổng quan cơ sở y tế">
+        ${metrics.map(({ label, value, note, icon }) => `<div class="card facility-metric">
+          <p>${label}</p>
+          <strong>${value}</strong>
+          <small>${escapeHtml(note)}</small>
+          <span class="facility-stat-icon facility-stat-${icon}"><img src="${new URL(`../figma-ui/admin-stat-${icon}.svg`, import.meta.url).href}" width="20" height="20" alt=""></span>
+        </div>`).join('')}
+      </section>
 
-        <!-- Column 2: Departments -->
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">2. Khoa (${departments.length})</h2>
-            <button type="button" id="btn-add-dep" class="btn btn-outline btn-sm" ${!cache.branchId ? 'disabled' : ''}>+ Thêm khoa</button>
-          </div>
-          <p class="muted" style="margin-top:0;">Chi nhánh: <strong>${escapeHtml(branchDetail?.name || '—')}</strong></p>
-          ${
-            departments.length === 0
-              ? `<div class="empty-state">Chi nhánh này chưa có khoa.</div>`
-              : `<div class="card-list">
-                  ${depPage.items
-                    .map(
-                      (d) => `
-                    <div class="list-card ${String(d.id) === String(cache.departmentId) ? 'selected' : ''}">
-                      <div class="list-card-row">
-                        <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 4px; font-weight:700;" data-select-dep="${escapeHtml(d.id)}">
-                          ${escapeHtml(d.name)}
-                        </button>
-                        <div style="display:flex; gap:4px;">
-                          <button type="button" class="btn btn-outline btn-sm" data-edit-dep="${escapeHtml(d.id)}">Sửa</button>
-                          <button type="button" class="btn btn-danger-soft btn-sm" data-del-dep="${escapeHtml(d.id)}">Xóa</button>
-                        </div>
-                      </div>
-                      <div class="muted">${escapeHtml(d.description || '—')}</div>
-                    </div>
-                  `
-                    )
-                    .join('')}
-                </div>`
-          }
-          ${depPage.nav}
-          ${
-            deptDetail
-              ? `<div class="inline-notice" style="margin-top:10px; font-size:12.5px;">
-                  <strong>Chi tiết khoa #${escapeHtml(deptDetail.id)}:</strong> ${escapeHtml(deptDetail.name)}
-                </div>`
-              : ''
-          }
-        </div>
+      <section class="card facilities-list" aria-labelledby="facilities-list-title">
+        <h2 class="card-title" id="facilities-list-title">Danh sách cơ sở</h2>
+        ${branches.length ? `<div class="table-wrap">
+          <table class="data-table facility-table">
+            <thead><tr><th scope="col">Cơ sở</th><th scope="col">Địa chỉ</th><th scope="col">Điện thoại</th><th scope="col">Liên hệ</th><th scope="col">Thao tác</th></tr></thead>
+            <tbody>${branchPage.items.map((branch) => {
+              const active = String(branch.id) === cache.branchId;
+              const complete = hasContact(branch);
+              return `<tr class="${active ? 'selected' : ''}">
+                <td><button type="button" class="facility-select" data-select-branch="${escapeHtml(branch.id)}" aria-pressed="${active}" aria-controls="facility-branch-details">${escapeHtml(branch.name)}</button></td>
+                <td>${escapeHtml(branch.address || 'Chưa cập nhật')}</td>
+                <td>${escapeHtml(branch.phone || 'Chưa cập nhật')}</td>
+                <td><span class="facility-badge ${complete ? 'is-complete' : ''}">${complete ? 'Đầy đủ' : 'Chưa đầy đủ'}</span></td>
+                <td><div class="facility-row-actions">
+                  <button type="button" class="btn btn-outline btn-sm" data-edit-branch="${escapeHtml(branch.id)}">Sửa</button>
+                  <button type="button" class="btn btn-danger-soft btn-sm" data-del-branch="${escapeHtml(branch.id)}">Xóa</button>
+                </div></td>
+              </tr>`;
+            }).join('')}</tbody>
+          </table>
+        </div>` : '<p class="empty-state">Chưa có cơ sở y tế. Bấm Thêm cơ sở để bắt đầu.</p>'}
+        ${branchPage.nav || `<p class="facility-list-count">${branches.length} cơ sở</p>`}
+      </section>
 
-        <!-- Column 3: Rooms -->
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">3. Phòng (${rooms.length})</h2>
-            <button type="button" id="btn-add-room" class="btn btn-outline btn-sm" ${!cache.departmentId ? 'disabled' : ''}>+ Thêm phòng</button>
-          </div>
-          <p class="muted" style="margin-top:0;">Khoa: <strong>${escapeHtml(deptDetail?.name || '—')}</strong></p>
-          ${
-            rooms.length === 0
-              ? `<div class="empty-state">Khoa này chưa có phòng.</div>`
-              : `<div class="card-list">
-                  ${roomPage.items
-                    .map(
-                      (r) => `
-                    <div class="list-card ${String(r.id) === String(cache.roomId) ? 'selected' : ''}">
-                      <div class="list-card-row">
-                        <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 4px; font-weight:700;" data-select-room="${escapeHtml(r.id)}">
-                          ${escapeHtml(r.name)}
-                        </button>
-                        <div style="display:flex; gap:4px;">
-                          <button type="button" class="btn btn-outline btn-sm" data-edit-room="${escapeHtml(r.id)}">Sửa</button>
-                          <button type="button" class="btn btn-danger-soft btn-sm" data-del-room="${escapeHtml(r.id)}">Xóa</button>
-                        </div>
-                      </div>
-                      <div class="muted">${escapeHtml(r.description || '—')}</div>
-                    </div>
-                  `
-                    )
-                    .join('')}
-                </div>`
-          }
-          ${roomPage.nav}
-          ${
-            roomDetail
-              ? `<div class="inline-notice" style="margin-top:10px; font-size:12.5px;">
-                  <strong>Chi tiết phòng #${escapeHtml(roomDetail.id)}:</strong> ${escapeHtml(roomDetail.name)}
-                </div>`
-              : ''
-          }
-        </div>
-      </div>
+      ${selectedBranch ? `<div class="facility-structure" id="facility-branch-details" aria-label="Thông tin cơ sở được chọn">
+        <section class="card facility-selected">
+          <h2 class="card-title">${escapeHtml(selectedBranch.name)}</h2>
+          <dl class="rec-facts">
+            <div><dt>Địa chỉ</dt><dd>${escapeHtml(selectedBranch.address || 'Chưa cập nhật')}</dd></div>
+            <div><dt>Điện thoại</dt><dd>${escapeHtml(selectedBranch.phone || 'Chưa cập nhật')}</dd></div>
+          </dl>
+        </section>
+        ${renderUnits({ kind: 'dep', title: 'Khoa', addLabel: '+ Thêm khoa', disabled: !cache.branchId, rows: departments,
+          page: depPage, selected: cache.departmentId, parent: selectedBranch.name, detail: deptDetail, error: departmentError, empty: 'Cơ sở này chưa có khoa.' })}
+        ${renderUnits({ kind: 'room', title: 'Phòng', addLabel: '+ Thêm phòng', disabled: !cache.departmentId, rows: rooms,
+          page: roomPage, selected: cache.roomId, parent: selectedDepartment?.name, detail: roomDetail, error: roomError,
+          empty: selectedDepartment ? 'Khoa này chưa có phòng.' : 'Chọn một khoa để xem danh sách phòng.' })}
+      </div>` : ''}
     `;
 
     focusHeadingOrMain();

@@ -33,6 +33,44 @@ async function notificationPage(query:Context['query'], fetchRows:(limit:number,
  const rows=await fetchRows(limit+Number(paged),offset);
  return paged?{items:rows.slice(0,limit),has_more:rows.length>limit}:rows;
 }
+function inboxDate(value:unknown){
+ if(value==null) return null;
+ check(typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&!value.startsWith('0000'));
+ const parsed=new Date(value);
+ check(Number.isFinite(parsed.getTime())&&parsed.toISOString().slice(0,10)===value);
+ return value;
+}
+async function searchNotifications(c:Context, native:boolean, cols:string){
+ const q=c.query;
+ const raw=q.keyword??'';
+ check(typeof raw==='string'&&raw.length<=100,1004);
+ const keyword=raw.trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[đĐ]/g,'d').toLowerCase();
+ const state=q.read??'all';
+ check(state==='all'||state==='unread'||state==='read',1004);
+ const dateFrom=inboxDate(q.date_from),dateTo=inboxDate(q.date_to);
+ check(!dateFrom||!dateTo||dateFrom<=dateTo);
+ const source=native
+  ? {table:'thongbao',scope:'ma_tai_khoan=$1 and thoi_diem_xoa is null',title:'tieu_de',body:'noi_dung',data:'du_lieu',type:'ma_loai_thong_bao',read:'(thoi_diem_doc is not null)',sent:'thoi_diem_tao',sort:'thoi_diem_tao desc,ma_thong_bao desc'}
+  : {table:'notifications',scope:'user_id=$1',title:'title',body:'body',data:'data',type:'type',read:'is_read',sent:'created_at',sort:'created_at desc,notifications.id desc'};
+ const displayTitle=`case when ${source.type} in ('prescription','DON_THUOC') then 'toa thuoc'
+  when ${source.type} in ('lab_request','KET_QUA_CAN_LAM_SANG') then 'chi dinh xet nghiem' end`;
+ const folded=`lower(translate(normalize(concat_ws(' ',${source.title},${source.body},${displayTitle}),NFD),'đĐ\u0300\u0301\u0303\u0309\u0323\u0306\u0302\u031b','dd'))`;
+ const record=(keyword.match(/^hs[- ]*(\d+)$/)?.[1]??'').replace(/^0+(?=\d)/,'');
+ const related=(keyword.match(/^#?(\d+)$/)?.[1]??'').replace(/^0+(?=\d)/,'');
+ const dateRange=Boolean(dateFrom||dateTo);
+ const searchMode=Boolean(keyword||state!=='all'||dateRange);
+ // Compare instants with clinic-local midnight; the end date is inclusive
+ // even for records sent just before midnight. Keep the column indexable.
+ const page=await notificationPage(q,(limit,offset)=>sql(`select ${cols} from ${source.table} where ${source.scope}
+   and ($4::text='' or strpos(${folded},$4)>0
+    or ($6::text<>'' and ${source.data}->>'medical_record_id'=$6)
+    or ($7::text<>'' and $7 in (${source.data}->>'medical_record_id',${source.data}->>'lab_request_id',${source.data}->>'prescription_id')))
+   and ($5::text='all' or ${source.read}=($5='read'))
+   and ($8::date is null or ${source.sent}>=($8::date::timestamp at time zone 'Asia/Ho_Chi_Minh'))
+   and ($9::date is null or ${source.sent}<(($9::date+1)::timestamp at time zone 'Asia/Ho_Chi_Minh'))
+   order by ${source.sort} limit $2 offset $3`,[c.actor.id,limit,offset,keyword,state,record,related,dateFrom,dateTo]));
+ return searchMode&&q.pagination==='1'?{...page,search_applied:true,...(dateRange?{date_range_applied:true}:{})}:page;
+}
 async function notifications(c:Context){
  const {actor:a,parts:[,k],body:b,method:m,query:q}=c
  if(m==='POST'&&k==='register_token'){
@@ -64,7 +102,7 @@ async function notifications(c:Context){
  if(!legacy)return nativeNotifications(c)
  const cols="id::text,user_id::text,type,title,body,data,is_read::int::text as is_read,created_at"
  if(m==='GET'&&!k){
- return notificationPage(q,(limit,offset)=>sql('select '+cols+' from notifications where user_id=$1 order by created_at desc,notifications.id desc limit $2 offset $3',[a.id,limit,offset]))
+ return searchNotifications(c,false,cols);
  }
  const row=await one('select user_id from notifications where id=$1',[id(k)])
  check(row,9992);check(row.user_id===a.id,1009)
@@ -72,12 +110,12 @@ async function notifications(c:Context){
  check(m==='DELETE',9992)
  await sql('delete from notifications where id=$1',[k]);return {}
 }
-async function nativeNotifications({actor,parts:[,key],method,query}:Context){
+async function nativeNotifications(c:Context){
+ const {actor,parts:[,key],method}=c;
  const cols=`ma_thong_bao::text id,ma_tai_khoan::text user_id,ma_loai_thong_bao type,tieu_de title,
    noi_dung body,du_lieu data,(thoi_diem_doc is not null)::int::text is_read,thoi_diem_tao created_at`;
  if(method==='GET'&&!key){
-  return notificationPage(query,(limit,offset)=>sql(`select ${cols} from thongbao where ma_tai_khoan=$1 and thoi_diem_xoa is null
-    order by thoi_diem_tao desc,ma_thong_bao desc limit $2 offset $3`,[actor.id,limit,offset]));
+  return searchNotifications(c,true,cols);
  }
  check(method==='PUT'||method==='DELETE',9992);
  const notification=id(key);
@@ -109,7 +147,10 @@ async function orders(c:Context){
  }
  if(key==='lab-results'&&m==='GET'){
  const r=await record(c,k)
- return sql('select i.id,i.test_name,i.lab_request_id,v.result_value,v.unit,v.reference_range,v.note from lab_request_items i join lab_requests p on p.id=i.lab_request_id left join lab_results v on v.lab_request_item_id=i.id where p.medical_record_id=$1 order by i.id',[r.ma_ho_so])
+ return sql(`select i.id,i.test_name,i.lab_request_id,v.result_value,v.unit,v.reference_range,v.note,
+    ((to_jsonb(p)->>'created_at')::timestamptz at time zone 'Asia/Ho_Chi_Minh')::date::text as ordered_on
+    from lab_request_items i join lab_requests p on p.id=i.lab_request_id
+      left join lab_results v on v.lab_request_item_id=i.id where p.medical_record_id=$1 order by i.id`,[r.ma_ho_so]);
  }
  check(m==='POST'&&!k&&key!=='lab-results',9992);check(a.role==='doctor',1009)
  required(b,'medical_record_id','items')

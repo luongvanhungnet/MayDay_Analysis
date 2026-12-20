@@ -1,3 +1,4 @@
+import {bindSearchInput,createLiveSearch,searchSpinner} from '../live-search.js';
 import { escapeHtml } from '../api.js';
 
 // Search terms never become test identities. The code must come from one explicit
@@ -23,15 +24,26 @@ export function bindLabPicker(root, catalog, item, i, changed) {
   const search = root.querySelector('#lab-name-'+i);
   const select = root.querySelector('#lab-choice-'+i);
   const status = root.querySelector('#lab-status-'+i);
-  search.addEventListener('input', () => {
-    item.query = search.value;
-    item.test_code = ''; // changing the query always requires a new choice
-    const available = catalog.filter(x => matches(x,item.query));
-    select.innerHTML = options(available,'');
-    select.disabled = !available.length;
-    status.textContent = available.length ? available.length + ' xét nghiệm phù hợp.' : 'Không có kết quả. Hãy đổi từ khóa.';
-    changed();
+  const live=createLiveSearch({
+    delay:120,
+    pending(){
+      item.test_code='';
+      select.innerHTML=options([],'');
+      select.disabled=true;
+      select.setAttribute('aria-busy','true');
+      status.innerHTML=searchSpinner();
+      changed();
+    },
+    run(query,{isCurrent}){
+      if(!isCurrent() || !select.isConnected) return;
+      const available=catalog.filter(x=>matches(x,query));
+      select.innerHTML=options(available,'');
+      select.disabled=!available.length;
+      select.removeAttribute('aria-busy');
+      status.textContent=available.length ? available.length+' xét nghiệm phù hợp.' : 'Không có kết quả. Hãy đổi từ khóa.';
+    },
   });
+  bindSearchInput(search,query=>{item.query=query;void live.schedule(query);});
   select.addEventListener('change', () => {
     const selected = catalog.find(x => x.code === select.value);
     item.test_code = selected?.code || '';

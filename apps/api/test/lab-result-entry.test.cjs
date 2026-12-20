@@ -45,10 +45,11 @@ for(const native of [true,false])test((native?'native':'compatibility')+' lab re
   // The deployed order/catalog extension is newer than the checked-in dump;
   // mirror only its columns referenced by the existing production API.
   await db.exec(`
-  create table chidinhcanlamsang(ma_chi_dinh int primary key,ma_phien_kham bigint,trang_thai text,ghi_chu text);
+  create table chidinhcanlamsang(ma_chi_dinh int primary key,ma_phien_kham bigint,trang_thai text,ghi_chu text,thoi_diem_chi_dinh timestamptz,thoi_diem_tao timestamptz);
   create table danhmuccanlamsang(ma_can_lam_sang text primary key,ten text,cot_ket_qua text[]);
   create table chitietchidinhcanlamsang(ma_chi_tiet int primary key,ma_chi_dinh int,ma_can_lam_sang text,ghi_chu text,trang_thai text,ma_ket_qua_can_lam_sang bigint references ketquacanlamsang);
-  insert into chidinhcanlamsang values (76,3001,'MOI',null),(77,3002,'MOI',null),(78,3001,'HUY',null),(79,3003,'MOI',null);
+  insert into chidinhcanlamsang(ma_chi_dinh,ma_phien_kham,trang_thai,ghi_chu) values (76,3001,'MOI',null),(77,3002,'MOI',null),(78,3001,'HUY',null),(79,3003,'MOI',null);
+  update chidinhcanlamsang set thoi_diem_chi_dinh='2026-12-19 18:00Z',thoi_diem_tao='2026-12-18 18:00Z' where ma_chi_dinh=76;
   insert into danhmuccanlamsang values
   ('CBC','CBC QA',array['${base}wbc','${cap}lym','${cap}neu','${cap}nlr','${base}ma_phien_kham']),
   ('ASST','ASST QA',array['${man}test_huyet_thanh_tu_than','${man}asst_duong_kinh_mm']),
@@ -57,10 +58,10 @@ for(const native of [true,false])test((native?'native':'compatibility')+' lab re
    (10,76,'CBC',null,'HUY',null),(11,78,'CBC',null,'CHO',null),(12,76,'NO',null,'CHO',null),(13,79,'CBC',null,'CHO',null);
   `);
  }else{
-  await db.exec(`create table lab_requests(id int primary key,medical_record_id int,created_by int);
+  await db.exec(`create table lab_requests(id int primary key,medical_record_id int,created_by int,created_at timestamptz);
   create table lab_request_items(id int primary key,lab_request_id int,test_name text,note text);
   create table lab_results(id int generated always as identity,lab_request_item_id int,result_value text,unit text,reference_range text,note text);
-  insert into lab_requests values(76,101,30),(77,102,30),(79,103,30);
+  insert into lab_requests values(76,101,30,'2026-12-19 18:00Z'),(77,102,30,null),(79,103,30,null);
   insert into lab_request_items values(8,76,'CBC QA',null),(9,77,'ASST QA',null),(13,79,'CBC QA',null);`);
  }
  await t.test('only the chart/visit doctor, only the matching active order item',async()=>{
@@ -86,6 +87,7 @@ for(const native of [true,false])test((native?'native':'compatibility')+' lab re
   const [row]=await call(patient,'GET',101,'');
   assert.match(row.result_value,native?/wbc: 0.*nlr: 2\.125/:/^0$/);
   assert.equal(row.id,8);
+  assert.equal(row.ordered_on,'2026-12-20');
   await assert.rejects(call(doctor,'PUT',101,8,{}),{code:1010});
   if(native){
    assert.equal(row.result_status,'CO_KET_QUA');
@@ -100,6 +102,7 @@ for(const native of [true,false])test((native?'native':'compatibility')+' lab re
   await call(doctor,'PUT',102,9,{[man+'test_huyet_thanh_tu_than']:'Duong tinh',[man+'asst_duong_kinh_mm']:'2'});
   const [row]=await call(doctor,'GET',102,'');
   assert.match(row.result_value,/Duong tinh.*2/);
+  assert.equal(row.ordered_on,null,'Do not invent the order date from a result.');
  });
  }finally{pool.query=origQuery;pool.connect=origConnect;await db.close();}
 });

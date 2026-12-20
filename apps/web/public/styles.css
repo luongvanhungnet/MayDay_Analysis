@@ -1248,6 +1248,8 @@ tbody tr:last-child td {border-bottom:0}
 .rec-facts div,.rec-milestones div {min-width:0}
 .rec-facts dt,.rec-milestones dt {color:var(--color-text-muted);font-size:.78rem;font-weight:550}
 .rec-facts dd,.rec-milestones dd {margin:2px 0 0;font-weight:650;overflow-wrap:anywhere}
+.rec-facts .rec-kind-value {display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.rec-kind-value .icon-btn {flex:none;min-width:32px;min-height:32px}
 .rec-header .rec-tabs {margin:0 -8px;padding:0 8px;gap:4px 8px;border-block:1px solid var(--color-border-subtle);border-bottom:0}
 .rec-tabs .tab-btn {padding:10px 12px;border:0;border-bottom:3px solid transparent;border-radius:5px 5px 0 0;color:var(--color-text-secondary);font-size:.86rem}
 .rec-tabs .tab-btn:hover {background:#f1f7f9}

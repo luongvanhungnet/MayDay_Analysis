@@ -816,13 +816,7 @@ async function main() {
         recordEvidence(evidenceMap, 'GET /api/medical_records/all', 'UI_E2E_REAL', `${vp.name} staff queue`);
 
         // Verify Queue filter & Reload button preserves session
-        if (isMobile) {
-          await pDD.click('#btn-mobile-filter');
-          await pDD.selectOption('#mob-q-status', 'pending');
-          await pDD.click('[data-dlg-btn="1"]');
-        } else {
-          await pDD.selectOption('#q-filter-status', 'pending');
-        }
+        await pDD.selectOption('#q-filter-status', 'pending');
         await pDD.click('#btn-queue-reload');
         await pDD.waitForSelector(`[data-open-record-btn="${createdRecordId}"]:visible`);
 
@@ -1091,7 +1085,6 @@ async function main() {
           await pBS1.waitForSelector('#ps-keyword');
           // Empty search
           await pBS1.fill('#ps-keyword', 'KhongTonTaiXYZ');
-          await pBS1.click('#btn-ps-submit');
           await pBS1.waitForSelector('#btn-open-create-pat');
           // Create patient with duplicate phone -> 9996
           await pBS1.click('#btn-open-create-pat');
@@ -1105,7 +1098,6 @@ async function main() {
 
           await pBS1.click('#btn-cp-cancel');
           await pBS1.fill('#ps-keyword', 'Nguyễn Mẫu An');
-          await pBS1.click('#btn-ps-submit');
           await pBS1.waitForSelector('[data-open-pat-history]');
           recordEvidence(evidenceMap, 'GET /api/doctor/patients', 'FIXTURE_ISOLATED', 'Isolated /api/web-fixtures/doctor/patients search');
           await pBS1.locator('[data-open-pat-history]').first().click();

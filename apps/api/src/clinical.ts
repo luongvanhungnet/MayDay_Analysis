@@ -1,8 +1,11 @@
+import {changeNativeRecordKind} from './native-record-kind'
 import {Context,check,fail,id,int,one,required,sql,str,tx,withIdempotency,assertRecordScope,assertPatientScope,configuredClinicBranch,staffBranch} from './core'
 import {nativeRecord, nativeRecordFrom, setNativeClinician, usesNativeRecords} from './native'
+import {searchSql,searchText} from './search'
 import {nativeUpdatedAt} from './record-timeline'
 import {nativeIntake} from './native-intake'
 import {nativeTemplateSections} from './native-template-studio'
+import {nativeIntakeVisitTypeSql,readNativeIntakeVisitType} from './native-intake-visit-type'
 
 const demographicColumns=`extract(year from n.ngay_sinh)::int as patient_year_of_birth,
  extract(year from age((now() at time zone 'Asia/Ho_Chi_Minh')::date,n.ngay_sinh))::int as patient_age,
@@ -124,6 +127,23 @@ async function createRecord(c:Context){
  return r
 }
 
+function recordSearchFilter(query:Context['query'], params:any[]) {
+ if (query.keyword==null) return '';
+ check(typeof query.keyword==='string'&&query.keyword.length<=100);
+ const raw=query.keyword.trim();
+ if(!raw) return '';
+ const keyword=searchText(raw);
+ params.push(keyword);
+ const q='$'+params.length+'::text';
+ const recordCode=`('hs-'||medical_record_id::text)`;
+ return ` and (strpos(${searchSql('patient_name')},${q})>0
+  or strpos(${searchSql('assigned_doctor_name')},${q})>0
+  or strpos(${searchSql('template_id::text')},${q})>0
+  or (${q} ~ '^[0-9]+$' and (patient_id::text=${q} or medical_record_id::text=${q}))
+  or (${q} ~ '^hs-[0-9]+$' and (strpos(${recordCode},${q})=1
+      or ltrim(substr(${q},4),'0')=medical_record_id::text)))`;
+}
+
 async function listRecords(c:Context){
  const {query:q,actor:a}=c
  check(['doctor','admin','nurse'].includes(a.role),1009)
@@ -147,9 +167,10 @@ async function listRecords(c:Context){
    $3::bigint
   )=$4::bigint))`
  }
- const {total}=await one('select count(*) as total from ('+filtered+') records',params)
+ const matching='select * from ('+filtered+') scoped where true'+recordSearchFilter(q,params);
+ const {total}=await one('select count(*) as total from ('+matching+') records',params)
  const limitIdx=params.length+1, offsetIdx=params.length+2
- const items=await sql(filtered+ordered+` limit $${limitIdx} offset $${offsetIdx}`,[...params,limit,(page-1)*limit])
+ const items=await sql(matching+' order by created_at desc, medical_record_id desc'+` limit $${limitIdx} offset $${offsetIdx}`,[...params,limit,(page-1)*limit])
  return {items,total,page,limit}
 }
 
@@ -161,7 +182,10 @@ const nativeRecords=(withTimeline=false)=>`select h.ma_ho_so as medical_record_i
  coalesce(submission.submitted_at,h.thoi_diem_kham_lan_dau) as created_at,${withTimeline?nativeUpdatedAt:"null::timestamptz"} as updated_at,
  submission.submitted_at as intake_submitted_at,
  encounter.ngay_kham::text as exam_date,encounter.lan_kham_thu as visit_number,
- encounter.ngay_hen_tai_kham::text as follow_up_date,encounter.loai_phien_kham as visit_type,
+ encounter.ngay_hen_tai_kham::text as follow_up_date,
+ case when encounter.lan_kham_thu is null or encounter.lan_kham_thu=1
+   then coalesce(encounter.loai_phien_kham,${nativeIntakeVisitTypeSql('h.ma_ho_so')})
+   else encounter.loai_phien_kham end as visit_type,
  case when encounter.lan_kham_thu=1 then h.thoi_diem_kham_lan_dau end as exam_started_at,
  encounter.dan_do as instructions,null::timestamptz as completed_at,
  coalesce(nv.ma_chi_nhanh,intake.ma_chi_nhanh,prior.ma_chi_nhanh) as branch_id
@@ -182,11 +206,12 @@ async function readNativeRecords({actor,parts:[,key,action],query,res}:Context){
   const page=id(query.page??1),limit=id(query.limit??20);check(limit<=100);
   if(query.status!==undefined)check(['draft','pending','in_progress','completed','cancelled'].includes(query.status));
   const params=[query.patient_id===undefined?null:id(query.patient_id),query.status??null,staff,branch,intakeBranch];
-  const filtered=`select * from (${nativeRecords()}) records where ($1::bigint is null or patient_id=$1)
+  let filtered=`select * from (${nativeRecords()}) records where ($1::bigint is null or patient_id=$1)
     and (case when $2::text is null then status<>'cancelled' else status=$2 end)
     and (not $3::boolean or coalesce(branch_id,case when status='pending' then $5::bigint end)=$4::bigint)`;
+  filtered+=recordSearchFilter(query,params);
   const {total}=await one(`select count(*) as total from (${filtered}) counted`,params);
-  const items=await sql(`${filtered} order by created_at desc nulls last, medical_record_id desc limit $6 offset $7`,[...params,limit,(page-1)*limit]);
+  const items=await sql(`${filtered} order by created_at desc nulls last, medical_record_id desc limit $${params.length+1} offset $${params.length+2}`,[...params,limit,(page-1)*limit]);
   return {items:items.map(withoutBranch),total,page,limit};
  }
  if(key==='patients'&&action){
@@ -208,6 +233,7 @@ async function readNativeRecords({actor,parts:[,key,action],query,res}:Context){
 async function nativeRecordAction(c:Context,key:string,action?:string){
  const {actor:a,method:m,body:b}=c;
  const rid=id(key);
+ if(m==='PATCH'&&action==='record-type')return changeNativeRecordKind(c,rid);
  if(m==='GET'&&action==='doctor'){
   const record=await nativeRecord(a,rid);
   c.res.set('Cache-Control','private, no-store');
@@ -243,9 +269,10 @@ async function nativeRecordAction(c:Context,key:string,action?:string){
     return {id:rid,status:'in_progress'};
    }
    await setNativeClinician(a);
-   const visit=await one(`insert into phienkham(ma_ho_so,ma_bac_si,ma_phong_kham,loai_benh_an,ngay_kham,lan_kham_thu,ma_mau)
-     select $1,$2,n.ma_phong_kham,$3,current_date,1,$4 from nhanvien n where n.ma_nhan_vien=$2 returning ma_phien_kham`,
-     [rid,a.person,r.loai_benh_an,r.ma_mau_ban_dau]);
+   const visitType=await readNativeIntakeVisitType(rid);
+   const visit=await one(`insert into phienkham(ma_ho_so,ma_bac_si,ma_phong_kham,loai_benh_an,ngay_kham,lan_kham_thu,ma_mau,loai_phien_kham)
+     select $1,$2,n.ma_phong_kham,$3,current_date,1,$4,$5 from nhanvien n where n.ma_nhan_vien=$2 returning ma_phien_kham`,
+     [rid,a.person,r.loai_benh_an,r.ma_mau_ban_dau,visitType]);
    check(visit,1009);
    if(r.loai_benh_an==='CAP')await sql('insert into phienkhamcap(ma_phien_kham) values($1)',[visit.ma_phien_kham]);
    if(r.loai_benh_an==='MAN')await sql('insert into phienkhamman(ma_phien_kham) values($1)',[visit.ma_phien_kham]);

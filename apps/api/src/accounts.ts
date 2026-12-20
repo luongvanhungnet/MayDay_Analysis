@@ -1,3 +1,4 @@
+import {searchSql,searchText} from './search'
 import {Actor,Context,one,sql,tx,check,required,fail,str,id,int,testing,testFile,hasColumn} from './core';
 import {JwtService} from '@nestjs/jwt';
 import {compare,hash} from 'bcryptjs';
@@ -164,7 +165,9 @@ async function doctorPatients(c:Context){
  check(method==='GET',9992);
  const page=id(query.page??1),limit=id(query.limit??20);
  check(limit<=100&&Number.isSafeInteger(page*limit));
- const keyword=query.keyword==null?'':str(query.keyword,100);
+ const raw=query.keyword==null?'':str(query.keyword,100);
+ const keyword=searchText(raw);
+ const phoneDigits=/^[0-9 +().-]+$/.test(raw)?raw.replace(/[^0-9]/g,''):'';
  const gender=query.gender==null?null:sex(query.gender);
  const min=query.min_year==null?null:birthYear(query.min_year),max=query.max_year==null?null:birthYear(query.max_year);
  check(min==null||max==null||min<=max);
@@ -182,13 +185,14 @@ async function doctorPatients(c:Context){
   from benhnhan b join nguoi n on n.ma_nguoi=b.ma_benh_nhan join taikhoan a using(ma_nguoi)
   where ${visibleAccount} and a.trang_thai_hoat_dong and (
     exists(select 1 from visits where person=b.ma_benh_nhan and branch=$1)
-    or (n.so_dien_thoai=$2 and not exists(select 1 from visits where person=b.ma_benh_nhan)))
-   and ($2='' or strpos(lower(n.ho_ten),lower($2))>0 or strpos(n.so_dien_thoai,$2)>0)
+    or ($6<>'' and n.so_dien_thoai=$6 and not exists(select 1 from visits where person=b.ma_benh_nhan)))
+   and ($2='' or strpos(${searchSql('n.ho_ten')},$2)>0 or ($6<>'' and strpos(n.so_dien_thoai,$6)>0)
+     or strpos(${searchSql("to_jsonb(b)->>'ma_his'")},$2)>0 or a.ma_tai_khoan::text=ltrim(regexp_replace($2,'^(bn[- #]*|#)',''),'0'))
    and ($3::text is null or n.gioi_tinh=$3)
    and ($4::int is null or extract(year from n.ngay_sinh) between $4 and $5)`;
- const params=[branch,keyword,gender,min??max,max??min];
+ const params=[branch,keyword,gender,min??max,max??min,phoneDigits];
  const {total}=await one(`select count(*) as total from (${filtered}) matched`,params);
- const rows=await sql(`${filtered} order by full_name,user_id limit $6 offset $7`,[...params,limit,(page-1)*limit]);
+ const rows=await sql(`${filtered} order by full_name,user_id limit $7 offset $8`,[...params,limit,(page-1)*limit]);
  c.extra.total=total;
  return {items:rows.map(row=>({...row,patient_id:row.user_id})),total,total_records:total,page,limit};
 }
@@ -259,6 +263,8 @@ export async function accounts(c:Context){
  check(m==='GET',9992);
  const page=id(q.page??1),limit=id(q.limit??20),rid=q.role_id===undefined?null:id(q.role_id);
  check(limit<=100 && Number.isSafeInteger(page*limit));
+ const status=q.active??'';
+ check(typeof status==='string' && ['','0','1'].includes(status));
  const raw=q.keyword??'';
  check(typeof raw==='string',1003); check(raw.length<=100);
  const keyword=raw.trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[đĐ]/g,'d').toLowerCase();
@@ -266,10 +272,11 @@ export async function accounts(c:Context){
  // No extension or schema change: strip Vietnamese tone/vowel combining marks after NFD.
  const foldedName=`lower(translate(normalize(n.ho_ten,NFD),'đĐ\u0300\u0301\u0303\u0309\u0323\u0306\u0302\u031b','dd'))`;
  const filter=` and ($1::bigint is null or a.ma_vai_tro=$1)
-   and ($2::text='' or strpos(${foldedName},$2)>0 or ($3::text<>'' and strpos(n.so_dien_thoai,$3)>0))`;
- const params=[rid,keyword,digits];
+   and ($2::text='' or strpos(${foldedName},$2)>0 or a.ma_tai_khoan::text=$2 or ($3::text<>'' and strpos(n.so_dien_thoai,$3)>0))
+   and ($4::boolean is null or a.trang_thai_hoat_dong=$4)`;
+ const params=[rid,keyword,digits,status===''?null:status==='1'];
  c.extra.total=(await one(`select count(*) total from taikhoan a join nguoi n using(ma_nguoi) where ${visibleAccount}${filter}`,params)).total;
- return sql(userQuery+filter+' order by user_id limit $4 offset $5',[...params,limit,(page-1)*limit])
+ return sql(userQuery+filter+' order by user_id limit $5 offset $6',[...params,limit,(page-1)*limit])
  }
  const uid=id(p[2])
  if(p.length===3&&m==='GET')return user(uid)

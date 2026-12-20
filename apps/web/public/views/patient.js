@@ -1,3 +1,4 @@
+import { explicitVisitTypeLabel } from './visit-type.js';
 import {doctorDisplay} from './doctor-label.js';
 import {mountQuickInputs} from '../quick-inputs.js';
 import { icon } from '../ui-kit.js';
@@ -30,6 +31,9 @@ import {
   clearDirtyGuard,
   focusHeadingOrMain,
 } from '../router.js';
+import {bindSearchInput,createLiveSearch,matchesSearch,preserveSearchFocus,searchSpinner} from '../live-search.js';
+import {bindDateRange,dateInRange,dateRangeError,dateRangeMarkup} from '../date-range.js';
+import {matchesCareRecord} from './care-search.js';
 import { evaluateShowIf } from './admin.js';
 import { renderNativeIntake } from './native-intake.js';
 
@@ -68,9 +72,9 @@ export function examDetails(record) {
   const examStarted = record.exam_started_at;
   const examDate = record.exam_date;
   const visit = Number(record.visit_number);
-  const visitLabel = Number.isInteger(visit) && visit > 0
+  const visitLabel = explicitVisitTypeLabel(record.visit_type) || (Number.isInteger(visit) && visit > 0
     ? visit === 1 ? 'Khám lần đầu' : `Tái khám lần ${visit - 1}`
-    : '';
+    : '');
   const timeLabels = [
     record.intake_submitted_at ? `Gửi phiếu: ${displayDate(record.intake_submitted_at)}` : '',
     examStarted || examDate ? `Khám: ${displayDate(examStarted || examDate)}` : '',
@@ -209,10 +213,14 @@ export async function renderPatientRecordsView(root) {
   const cache = appState.viewCache.patientRecords;
   const PAGE_LIMIT = 6;
   let allRecords = [];
-
+  const owner = appState.user;
+  let keyword = '';
+  cache.dateRange??={};
   const load = async () => {
-    root.innerHTML = renderSkeleton('Đang tải hồ sơ của tôi...');
+    root.innerHTML = '<div data-records-loading>'+renderSkeleton('Đang tải hồ sơ của tôi...')+'</div>';
+    const loading = root.firstElementChild;
     const res = await apiRequest(`/api/medical_records/patients/${encodeURIComponent(appState.user.id)}`);
+    if (!loading.isConnected || appState.user !== owner) return;
     if (!res.ok) {
       root.innerHTML = `
         <div class="card">
@@ -229,11 +237,6 @@ export async function renderPatientRecordsView(root) {
   };
 
   const render = () => {
-    const total = allRecords.length;
-    const totalPages = Math.max(1, Math.ceil(total / PAGE_LIMIT));
-    if (cache.page > totalPages) cache.page = totalPages;
-    const pageItems = allRecords.slice((cache.page - 1) * PAGE_LIMIT, cache.page * PAGE_LIMIT);
-
     const pendingRecord = allRecords.find((r) => r.status === 'pending');
     const activeRecord = allRecords.find((r) => r.status === 'in_progress');
     const nextRecord = pendingRecord || activeRecord;
@@ -284,10 +287,49 @@ export async function renderPatientRecordsView(root) {
         <button class="btn btn-outline btn-sm" type="button" data-open-rec-btn="${escapeHtml(nextFollowUp.record.medical_record_id)}">Xem hồ sơ liên quan</button>
       </section>` : ''}
       <section class="card history-card">
-        <div class="card-header"><h2 class="card-title">Lịch sử khám</h2><span class="badge badge-neutral">${total} hồ sơ</span></div>
-        ${
-          pageItems.length === 0
-            ? `<div class="empty-state">Chưa có hồ sơ khám nào. Bấm <strong>Tạo phiếu khám</strong> để bắt đầu sàng lọc.</div>`
+        <div class="card-header"><h2 class="card-title">Lịch sử khám</h2><span class="badge badge-neutral" id="pr-count"></span></div>
+        <div class="field"><label for="pr-search">Tìm trong lịch sử khám</label>
+          <input id="pr-search" type="search" maxlength="100" placeholder="Mã hồ sơ, bác sĩ, mẫu khám, trạng thái hoặc ngày" aria-controls="pr-matches"></div>
+        ${dateRangeMarkup('pr-date',cache.dateRange,'Ngày khám')}
+        <div id="pr-matches" aria-live="polite"></div>
+      </section>
+    `;
+
+    focusHeadingOrMain();
+    if (cache.scrollY) {
+      window.scrollTo(0, cache.scrollY);
+      cache.scrollY = 0;
+    }
+
+    root.querySelector('#btn-create-intake').addEventListener('click', () => {
+      appState.drafts.intake = null;
+      navigate('/patient/intake', {
+        origin: { type: 'patient-records', label: 'Quay lại hồ sơ của tôi', path: '/patient/records' },
+      });
+    });
+
+    root.querySelector('#btn-go-tracking').addEventListener('click', () => {
+      navigate('/patient/tracking/uas7', {
+        origin: { type: 'patient-records', label: 'Quay lại hồ sơ của tôi', path: '/patient/records' },
+      });
+    });
+
+    root.querySelector('#btn-go-lesions').addEventListener('click', () => {
+      navigate('/patient/tracking/lesions', {
+        origin: { type: 'patient-records', label: 'Quay lại hồ sơ của tôi', path: '/patient/records' },
+      });
+    });
+
+    const output = root.querySelector('#pr-matches'), count = root.querySelector('#pr-count');
+    const input = root.querySelector('#pr-search');
+    function paintMatches() {
+      const filtered = allRecords.filter(r => dateInRange(r.exam_date||r.exam_started_at,cache.dateRange)&&matchesCareRecord(r, keyword));
+      const total = filtered.length, totalPages = Math.max(1, Math.ceil(total / PAGE_LIMIT));
+      cache.page = Math.max(1, Math.min(cache.page, totalPages));
+      const pageItems = filtered.slice((cache.page - 1) * PAGE_LIMIT, cache.page * PAGE_LIMIT);
+      count.textContent = total+' hồ sơ';
+      output.innerHTML = pageItems.length === 0
+            ? `<div class="empty-state">${keyword || cache.dateRange.from || cache.dateRange.to ? 'Không có hồ sơ khớp bộ lọc.' : 'Chưa có hồ sơ khám nào. Bấm <strong>Tạo phiếu khám</strong> để bắt đầu sàng lọc.'}</div>`
             : `
           <div class="card-list">
             ${pageItems
@@ -321,53 +363,40 @@ export async function renderPatientRecordsView(root) {
               <button type="button" class="btn btn-outline btn-sm" id="pr-next" ${cache.page >= totalPages ? 'disabled' : ''}>Trang sau</button>
             </div>
           </div>
-        `
-        }
-      </section>
-    `;
-
-    focusHeadingOrMain();
-    if (cache.scrollY) {
-      window.scrollTo(0, cache.scrollY);
-      cache.scrollY = 0;
+        `;
+      output.setAttribute('aria-busy','false');
+      output.querySelector('#pr-prev')?.addEventListener('click', () => {cache.page--; paintMatches();});
+      output.querySelector('#pr-next')?.addEventListener('click', () => {cache.page++; paintMatches();});
     }
-
-    root.querySelector('#btn-create-intake').addEventListener('click', () => {
-      appState.drafts.intake = null;
-      navigate('/patient/intake', {
+    const live = createLiveSearch({
+      pending() {count.textContent = ''; output.setAttribute('aria-busy','true'); output.innerHTML = searchSpinner();},
+      run(value,{isCurrent}) {
+        if (!isCurrent() || !input.isConnected || appState.user !== owner) return;
+        keyword = value; cache.page = 1; paintMatches();
+      }
+    });
+    bindSearchInput(input,value=>{
+      keyword=value;
+      if(!dateRangeError(cache.dateRange))void live.schedule(value);
+    });
+    bindDateRange(root,'pr-date',(range,error)=>{
+      cache.dateRange=range;
+      if(error){
+        live.cancel();count.textContent='';output.removeAttribute('aria-busy');
+        output.innerHTML=`<p class="inline-notice notice-danger" role="alert">${escapeHtml(error)}</p>`;
+      }else void live.schedule(input.value);
+    });
+    function openRecord(evt) {
+      const btn = evt.target.closest('[data-open-rec-btn]');
+      if (!btn) return;
+      cache.scrollY = window.scrollY;
+      navigate('/records/'+encodeURIComponent(btn.dataset.openRecBtn), {
         origin: { type: 'patient-records', label: 'Quay lại hồ sơ của tôi', path: '/patient/records' },
       });
-    });
-
-    root.querySelector('#btn-go-tracking').addEventListener('click', () => {
-      navigate('/patient/tracking/uas7', {
-        origin: { type: 'patient-records', label: 'Quay lại hồ sơ của tôi', path: '/patient/records' },
-      });
-    });
-
-    root.querySelector('#btn-go-lesions').addEventListener('click', () => {
-      navigate('/patient/tracking/lesions', {
-        origin: { type: 'patient-records', label: 'Quay lại hồ sơ của tôi', path: '/patient/records' },
-      });
-    });
-
-    root.querySelectorAll('[data-open-rec-btn]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        cache.scrollY = window.scrollY;
-        navigate(`/records/${encodeURIComponent(btn.dataset.openRecBtn)}`, {
-          origin: { type: 'patient-records', label: 'Quay lại hồ sơ của tôi', path: '/patient/records' },
-        });
-      });
-    });
-
-    root.querySelector('#pr-prev')?.addEventListener('click', () => {
-      cache.page = Math.max(1, cache.page - 1);
-      render();
-    });
-    root.querySelector('#pr-next')?.addEventListener('click', () => {
-      cache.page = Math.min(totalPages, cache.page + 1);
-      render();
-    });
+    }
+    output.addEventListener('click',openRecord);
+    root.querySelectorAll('.care-reminder').forEach(panel=>panel.addEventListener('click',openRecord));
+    paintMatches();
   };
 
   await load();
@@ -1438,10 +1467,11 @@ export async function renderImageLibraryView(root) {
   let uploadRecords = [];
   const staffRecordPicker = () => Boolean(appState.nativeSchema && appState.user.role !== 'patient');
   const recordPageSize = 20;
-  let recordPage = 1, recordTotal = 0, recordStatus = 'in_progress', recordPageError = '';
-  const loadStaffRecords = async (status,page) => {
+  let recordPage = 1, recordTotal = 0, recordStatus = 'in_progress', recordPageError = '', recordKeyword = '';
+  const loadStaffRecords = async (status,page,keyword=recordKeyword,signal) => {
     const params = new URLSearchParams({status,page:String(page),limit:String(recordPageSize)});
-    const records = await apiRequest('/api/medical_records/all?'+params);
+    if(keyword.trim())params.set('keyword',keyword.trim());
+    const records = await apiRequest('/api/medical_records/all?'+params,{signal});
     if (!records.ok) return records;
     return {ok:true,items:Array.isArray(records.data?.items)?records.data.items:[],total:Number(records.data?.total)||0};
   };
@@ -1510,7 +1540,7 @@ export async function renderImageLibraryView(root) {
             ${staffRecordPicker()?`<label for="lib-record-status">Trạng thái hồ sơ</label><select id="lib-record-status">
               <option value="in_progress" ${recordStatus==='in_progress'?'selected':''}>Đang khám</option>
               <option value="pending" ${recordStatus==='pending'?'selected':''}>Chờ tiếp nhận</option>
-            </select>`:''}
+            </select><label for="lib-record-search">Tìm theo mã hồ sơ hoặc tên bệnh nhân</label><input type="search" id="lib-record-search" maxlength="100" autocomplete="off" value="${escapeHtml(recordKeyword)}">`:''}
             <label for="lib-record">Hồ sơ khám</label><select id="lib-record" required>${recordOptions()}</select>
             ${staffRecordPicker()?`<div id="lib-record-pager">${recordControls()}</div><div id="lib-record-message" class="field-help" role="status">${escapeHtml(recordPageError)}</div>
               <button type="button" id="lib-record-retry" class="btn btn-outline btn-sm" ${recordPageError?'':'hidden'}>Tải lại hồ sơ</button>`:''}
@@ -1566,38 +1596,49 @@ export async function renderImageLibraryView(root) {
       const message=root.querySelector('#lib-record-message');
       const retry=root.querySelector('#lib-record-retry');
       const button=root.querySelector('#btn-lib-upload');
-      let retryPage={status:recordStatus,page:recordPage};
-      const pickPage=async(status,page)=>{
-        if(pager.getAttribute('aria-busy')==='true'||button.disabled)return;
-        const initial=picker.value;
-        pager.setAttribute('aria-busy','true');
-        staffStatus.disabled=picker.disabled=button.disabled=true;
-        retry.hidden=true;
-        retryPage={status,page};
-        message.textContent='Đang tải hồ sơ…';
-        const results=await loadStaffRecords(status,page);
-        if(!picker.isConnected)return;
-        picker.disabled=staffStatus.disabled=button.disabled=false;
-        pager.removeAttribute('aria-busy');
-        if(!results.ok){
-          staffStatus.value=recordStatus;
-          message.textContent=results.message||'Không tải được danh sách hồ sơ.';
-          retry.hidden=false;
-          return;
-        }
-        applyRecords(results,status,page);
-        picker.innerHTML=recordOptions();
-        if(uploadRecords.some(r=>String(r.medical_record_id)===initial))picker.value=initial;
-        pager.innerHTML=recordControls();
-        message.textContent='';
-      };
-      staffStatus.addEventListener('change',()=>pickPage(staffStatus.value,1));
-      retry.addEventListener('click',()=>pickPage(retryPage.status,retryPage.page));
+      const keyword=root.querySelector('#lib-record-search');
+      let retryPage={status:recordStatus,page:recordPage,keyword:recordKeyword};
+      let selected=picker.value;
+      const live=createLiveSearch({
+        pending(value){
+          retryPage=value;
+          if(picker.value)selected=picker.value;
+          picker.disabled=button.disabled=true;
+          picker.replaceChildren();
+          pager.setAttribute('aria-busy','true');
+          pager.replaceChildren();
+          retry.hidden=true;
+          message.innerHTML=searchSpinner();
+        },
+        async run({status,page,keyword:term},{signal,isCurrent}){
+          const results=await loadStaffRecords(status,page,term,AbortSignal.any([signal,AbortSignal.timeout(10000)]));
+          if(!isCurrent()||!picker.isConnected)return false;
+          pager.removeAttribute('aria-busy');
+          if(!results.ok){
+            message.textContent=results.message||'Không tải được danh sách hồ sơ.';
+            retry.hidden=false;
+            return false;
+          }
+          recordKeyword=term;
+          applyRecords(results,status,page);
+          picker.innerHTML=recordOptions();
+          if(uploadRecords.some(r=>String(r.medical_record_id)===selected))picker.value=selected;
+          picker.disabled=button.disabled=false;
+          pager.innerHTML=recordControls();
+          message.textContent='';
+          return true;
+        },
+      });
+      const pickPage=(status,page,immediate=false)=>live.schedule({status,page,keyword:keyword.value},{immediate});
+      keyword.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing)e.preventDefault();});
+      bindSearchInput(keyword,()=>void pickPage(staffStatus.value,1));
+      staffStatus.addEventListener('change',()=>void pickPage(staffStatus.value,1));
+      retry.addEventListener('click',()=>live.schedule(retryPage,{immediate:true}));
       pager.addEventListener('click',event=>{
         const target=event.target.closest('button');
         if(target?.id==='lib-record-prev'||target?.id==='lib-record-next')
-          void pickPage(recordStatus,recordPage+(target.id.endsWith('next')?1:-1)).then(()=>{
-            (pager.querySelector('#'+target.id+':not(:disabled)')||pager.querySelector('button:not(:disabled)')||picker).focus();
+          void pickPage(recordStatus,recordPage+(target.id.endsWith('next')?1:-1),true).then(success=>{
+            if(success&&!keyword.matches(':focus')) (pager.querySelector('#'+target.id+':not(:disabled)')||pager.querySelector('button:not(:disabled)')||picker).focus();
           });
       });
     }
@@ -1679,6 +1720,29 @@ export async function renderImageLibraryView(root) {
   await load();
 }
 
+// Filters are separate from write forms; hide only result rows while applying.
+function mountLocalListSearch(root,{prefix,updateRange,updateKeyword,render,keywordId}) {
+  const results=root.querySelector('#'+prefix+'-results');
+  if(!results)return;
+  const refresh=createLiveSearch({
+    delay:140,
+    pending(){results.setAttribute('aria-busy','true');results.innerHTML=searchSpinner();},
+    run(_,{isCurrent}){if(isCurrent()&&results.isConnected)preserveSearchFocus(root,render);},
+  });
+  if(updateRange)bindDateRange(root,prefix,(range,error)=>{
+    updateRange(range);
+    if(error){
+      refresh.cancel();results.removeAttribute('aria-busy');
+      results.innerHTML=`<p class="inline-notice notice-danger" role="alert">${escapeHtml(error)}</p>`;
+    }else void refresh.schedule(null);
+  });
+  if(keywordId)bindSearchInput(root.querySelector('#'+keywordId),value=>{
+    updateKeyword(value);
+    const invalid=[...root.querySelectorAll('.date-range input[aria-invalid=true]')].length;
+    if(!invalid)void refresh.schedule(null);
+  });
+}
+
 // =========================================================================
 // 4. Patient UAS7 Tracking (4 real APIs · A7)
 // =========================================================================
@@ -1686,6 +1750,7 @@ export async function renderPatientUas7View(root) {
   clearDirtyGuard();
   const cache = appState.viewCache.uas7;
   if (!cache.startDate) cache.startDate = formatDateOffset(-3);
+  cache.historyRange??={};
 
   let eligibility = { eligible: 'false', medical_record_id: null };
   let history = [];
@@ -1711,9 +1776,55 @@ export async function renderPatientUas7View(root) {
     render();
   };
 
-  const render = () => {
+  const renderWeek = week => `
+          <div class="inline-notice ${week.isCompleteWeek ? 'notice-success' : 'notice-warn'}" style="margin-bottom:12px;">
+            <strong>${escapeHtml(week.summaryBanner)}</strong>
+            ${
+              !week.isCompleteWeek
+                ? `<div class="muted" style="margin-top:4px; color:inherit;">Khoảng ${escapeHtml(week.startDate)} → ${escapeHtml(week.endDate)} còn ${week.missingDays} ngày <strong>Chưa ghi</strong>. Không coi ngày chưa ghi là 0 điểm và không phân mức như tuần đủ 7 ngày.</div>`
+                : ''
+            }
+          </div>
+
+          <div class="week-grid">
+            ${week.days
+              .map(
+                (d) => `
+              <div class="day-card ${d.recorded ? '' : 'missing'}">
+                <strong class="mono">${escapeHtml(d.date)}</strong>
+                ${
+                  d.recorded
+                    ? `<div>Tổng: <strong>${d.total}</strong></div><div class="muted">Ngứa: ${d.iss} · Sẩn phù: ${d.hss}</div>`
+                    : `<span class="badge badge-warn">Chưa ghi</span>`
+                }
+              </div>
+            `
+              )
+              .join('')}
+          </div>
+  `;
+  const weekSearch=createLiveSearch({
+    pending({box}){box.setAttribute('aria-busy','true');box.innerHTML=searchSpinner();},
+    async run({box,start},{signal,isCurrent}){
+      if(!box.isConnected)return;
+      const res=await apiRequest(`/api/uas7-scores/week/${encodeURIComponent(appState.user.id)}?start_date=${encodeURIComponent(start)}`,{signal:AbortSignal.any([signal,AbortSignal.timeout(10000)])});
+      if(!box.isConnected||!isCurrent())return;
+      box.removeAttribute('aria-busy');
+      if(!res.ok){
+        box.innerHTML=`<div class="inline-notice notice-danger" role="alert">${escapeHtml(res.message)}</div><button id="uas-week-retry" type="button" class="btn btn-outline btn-sm">Thử lại</button>`;
+        box.querySelector('#uas-week-retry').onclick=()=>weekSearch.schedule({box,start},{immediate:true});
+        return;
+      }
+      weekApi=res.data;
+      cache.startDate=start;
+      box.innerHTML=renderWeek(buildUas7WeekModel(start,weekApi));
+    },
+  });
+
+  const render = (moveFocus=true) => {
     setDirtyGuard(() => mode === 'log' && dirty);
-    const historyPage = listPage(history,cache.historyPage,14);
+    const filteredHistory=history.filter(row=>dateInRange(row.score_date,cache.historyRange));
+    const historyPage = listPage(filteredHistory,cache.historyPage,14);
     cache.historyPage = historyPage.current;
     const today = todayIsoDate();
     const isEligible = String(eligibility.eligible) === 'true' && Boolean(eligibility.medical_record_id);
@@ -1903,41 +2014,18 @@ export async function renderPatientUas7View(root) {
               <label for="uas-week-start">Ngày đầu tuần (YYYY-MM-DD)</label>
               <input id="uas-week-start" type="date" max="${escapeHtml(today)}" value="${escapeHtml(week.startDate)}" />
             </div>
-            <button type="button" id="btn-uas-load-week" class="btn btn-outline btn-sm">Xem tuần</button>
           </div>
 
-          <div class="inline-notice ${week.isCompleteWeek ? 'notice-success' : 'notice-warn'}" style="margin-bottom:12px;">
-            <strong>${escapeHtml(week.summaryBanner)}</strong>
-            ${
-              !week.isCompleteWeek
-                ? `<div class="muted" style="margin-top:4px; color:inherit;">Khoảng ${escapeHtml(week.startDate)} → ${escapeHtml(week.endDate)} còn ${week.missingDays} ngày <strong>Chưa ghi</strong>. Không coi ngày chưa ghi là 0 điểm và không phân mức như tuần đủ 7 ngày.</div>`
-                : ''
-            }
-          </div>
-
-          <div class="week-grid">
-            ${week.days
-              .map(
-                (d) => `
-              <div class="day-card ${d.recorded ? '' : 'missing'}">
-                <strong class="mono">${escapeHtml(d.date)}</strong>
-                ${
-                  d.recorded
-                    ? `<div>Tổng: <strong>${d.total}</strong></div><div class="muted">Ngứa: ${d.iss} · Sẩn phù: ${d.hss}</div>`
-                    : `<span class="badge badge-warn">Chưa ghi</span>`
-                }
-              </div>
-            `
-              )
-              .join('')}
-          </div>
+          <div id="uas-week-results">${renderWeek(week)}</div>
         </div>
       `
           : `
         <div class="card">
+          ${dateRangeMarkup('uas-history',cache.historyRange,'Ngày ghi điểm')}
+          <div id="uas-history-results">
           ${
-            history.length === 0
-              ? `<div class="empty-state">Chưa có ngày nào được ghi điểm.</div>`
+            filteredHistory.length === 0
+              ? `<div class="empty-state">${history.length?'Không có điểm trong khoảng ngày đã chọn.':'Chưa có ngày nào được ghi điểm.'}</div>`
               : `<div class="card-list">
                   ${historyPage.items
                     .map(
@@ -1955,14 +2043,15 @@ export async function renderPatientUas7View(root) {
                 </div>`
           }
           ${listPageControls(historyPage,'uas-page','Phân trang lịch sử UAS7')}
+          </div>
         </div>
       `
       }
     `;
 
-    focusHeadingOrMain();
-
-    attachListPagination(root,'uas-page',delta=>{cache.historyPage+=delta},render);
+    if(moveFocus)focusHeadingOrMain();
+    mountLocalListSearch(root,{prefix:'uas-history',updateRange:range=>{cache.historyRange=range;cache.historyPage=1;},render:()=>render(false)});
+    attachListPagination(root,'uas-page',delta=>{cache.historyPage+=delta},()=>render());
     root.querySelector('#btn-uas-back-records').addEventListener('click', () => navigate('/patient/records'));
     root.querySelector('#btn-uas-log-today')?.addEventListener('click', () => {
       mode = 'log';
@@ -1980,15 +2069,21 @@ export async function renderPatientUas7View(root) {
       cache.tab = e.target.value;
       render();
     });
-    root.querySelector('#btn-uas-load-week')?.addEventListener('click', async () => {
-      const val = root.querySelector('#uas-week-start').value;
-      if (!val || val > today) {
-        showToast('Ngày đầu tuần không hợp lệ hoặc nằm ở tương lai', 'error');
-        return;
-      }
-      cache.startDate = val;
-      await load();
-    });
+    const startField=root.querySelector('#uas-week-start');
+    if(startField) {
+      bindSearchInput(startField,val=>{
+        const box=root.querySelector('#uas-week-results');
+        if(!val || val>today || !startField.validity.valid){
+          weekSearch.cancel();box.removeAttribute('aria-busy');
+          box.innerHTML='<div class="inline-notice notice-danger" role="alert">Chọn ngày đầu tuần hợp lệ, không sau hôm nay.</div>';
+          startField.setAttribute('aria-invalid','true');
+          return;
+        }
+        startField.removeAttribute('aria-invalid');
+        void weekSearch.schedule({box,start:val});
+      });
+    }
+
   };
 
   await load();
@@ -2007,6 +2102,8 @@ export async function renderPatientLesionsView(root) {
   let selectedLocPhotos = [];
   let locationPage = 1;
   let photoPage = 1;
+  let locationRange={},photoRange={},locationKeyword='',episodeKeyword='';
+  cache.episodeRange??={};
 
   const load = async () => {
     root.innerHTML = renderSkeleton('Đang tải theo dõi tổn thương...');
@@ -2053,10 +2150,10 @@ export async function renderPatientLesionsView(root) {
 
   // When only the read-only rows change page, preserve the text and choices
   // in the adjacent write form. These forms do not contain file inputs.
-  const renderKeepingDraft = (formId) => () => {
+  const renderKeepingDraft = (formId,moveFocus=true) => () => {
     const read = () => [...(root.querySelector(formId)?.querySelectorAll('input[id],select[id],textarea[id]') || [])];
     const values = new Map(read().map(field => [field.id,field.value]));
-    render();
+    render(moveFocus);
     for (const field of read()) {
       if (!values.has(field.id)) continue;
       field.value = values.get(field.id);
@@ -2064,13 +2161,14 @@ export async function renderPatientLesionsView(root) {
     }
   };
 
-  const render = () => {
+  const render = (moveFocus=true) => {
     const selectedLoc =
       selectedEpDetail?.locations?.find((l) => String(l.lesion_location_id) === String(cache.locationId)) || null;
 
     // ---- LEVEL 3: PHOTO TIMELINE ----
     if (selectedEpDetail && selectedLoc) {
-      const pagedPhotos = listPage(selectedLocPhotos,photoPage,12);
+      const photos=selectedLocPhotos.filter(p=>dateInRange(p.taken_at,photoRange));
+      const pagedPhotos = listPage(photos,photoPage,12);
       photoPage = pagedPhotos.current;
       const canWrite = isRecordWritable(selectedEpDetail.medical_record_id);
       root.innerHTML = `
@@ -2136,10 +2234,12 @@ export async function renderPatientLesionsView(root) {
         }
 
         <div class="card">
-          <h2 class="card-title" style="margin-bottom:10px;">Dòng thời gian (${selectedLocPhotos.length} ảnh)</h2>
+          <h2 class="card-title" style="margin-bottom:10px;">Dòng thời gian ảnh</h2>
+          ${dateRangeMarkup('les-photo',photoRange,'Ngày chụp')}
+          <div id="les-photo-results"><p class="muted">${photos.length} ảnh</p>
           ${
-            selectedLocPhotos.length === 0
-              ? `<div class="empty-state">Chưa có ảnh nào ở vị trí này.</div>`
+            photos.length === 0
+              ? `<div class="empty-state">${selectedLocPhotos.length?'Không có ảnh chụp trong khoảng đã chọn.':'Chưa có ảnh nào ở vị trí này.'}</div>`
               : `<div class="image-grid" id="lesion-photo-grid">
                   ${pagedPhotos.items
                     .map(
@@ -2167,11 +2267,13 @@ export async function renderPatientLesionsView(root) {
                 </div>`
           }
           ${listPageControls(pagedPhotos,'pt-lesion-photos','Phân trang ảnh dòng thời gian')}
+          </div>
         </div>
       `;
 
-      focusHeadingOrMain();
+      if(moveFocus)focusHeadingOrMain();
       hydrateAuthImages(root);
+      mountLocalListSearch(root,{prefix:'les-photo',updateRange:range=>{photoRange=range;photoPage=1;},render:renderKeepingDraft('#add-lp-form',false)});
       attachListPagination(root,'pt-lesion-photos',delta=>{photoPage+=delta},renderKeepingDraft('#add-lp-form'));
 
       root.querySelector('#btn-back-ep').addEventListener('click', async () => {
@@ -2323,7 +2425,8 @@ export async function renderPatientLesionsView(root) {
     // ---- LEVEL 2: LOCATIONS IN EPISODE ----
     if (selectedEpDetail) {
       const canWrite = isRecordWritable(selectedEpDetail.medical_record_id);
-      const locs = selectedEpDetail.locations || [];
+      const allLocations=selectedEpDetail.locations||[];
+      const locs=allLocations.filter(l=>dateInRange(l.created_at,locationRange) && matchesSearch(locationKeyword,l.body_part,l.description));
       const pagedLocations = listPage(locs,locationPage,8);
       locationPage = pagedLocations.current;
       root.innerHTML = `
@@ -2364,10 +2467,13 @@ export async function renderPatientLesionsView(root) {
         }
 
         <div class="card">
-          <h2 class="card-title" style="margin-bottom:10px;">Vị trí trong đợt (${locs.length})</h2>
+          <h2 class="card-title" style="margin-bottom:10px;">Vị trí trong đợt</h2>
+          <div class="field"><label for="les-location-keyword">Tìm theo vùng cơ thể hoặc mô tả</label><input type="search" id="les-location-keyword" maxlength="100" value="${escapeHtml(locationKeyword)}"></div>
+          ${dateRangeMarkup('les-location',locationRange,'Ngày thêm vị trí')}
+          <div id="les-location-results"><p class="muted">${locs.length} vị trí</p>
           ${
             locs.length === 0
-              ? `<div class="empty-state">Chưa có vị trí nào. Thêm vị trí cơ thể để gắn ảnh dòng thời gian.</div>`
+              ? `<div class="empty-state">${allLocations.length?'Không có vị trí khớp bộ lọc.':'Chưa có vị trí nào. Thêm vị trí cơ thể để gắn ảnh dòng thời gian.'}</div>`
               : `<div class="card-list">
                   ${pagedLocations.items
                     .map(
@@ -2387,10 +2493,12 @@ export async function renderPatientLesionsView(root) {
                 </div>`
           }
           ${listPageControls(pagedLocations,'pt-lesion-locations','Phân trang vị trí trong đợt')}
+          </div>
         </div>
       `;
 
-      focusHeadingOrMain();
+      if(moveFocus)focusHeadingOrMain();
+      mountLocalListSearch(root,{prefix:'les-location',keywordId:'les-location-keyword',updateKeyword:value=>{locationKeyword=value;locationPage=1;},updateRange:range=>{locationRange=range;locationPage=1;},render:renderKeepingDraft('#add-loc-form',false)});
       attachListPagination(root,'pt-lesion-locations',delta=>{locationPage+=delta},renderKeepingDraft('#add-loc-form'));
       root.querySelector('#btn-back-ep-list').addEventListener('click', () => {
         cache.episodeId = null;
@@ -2420,7 +2528,7 @@ export async function renderPatientLesionsView(root) {
       root.querySelectorAll('[data-open-loc]').forEach((btn) => {
         btn.addEventListener('click', async () => {
           cache.locationId = btn.dataset.openLoc;
-          photoPage = 1;
+          photoPage = 1;photoRange={};
           await load();
         });
       });
@@ -2484,7 +2592,8 @@ export async function renderPatientLesionsView(root) {
 
     // ---- LEVEL 1: EPISODES LIST ----
     const openRecs = writableRecords();
-    const page = listPage(episodes,cache.episodePage,8);
+    const matchedEpisodes=episodes.filter(e=>dateInRange(e.created_at,cache.episodeRange)&&matchesSearch(episodeKeyword,e.name,e.description,formatRecordCode(e.medical_record_id)));
+    const page = listPage(matchedEpisodes,cache.episodePage,8);
     cache.episodePage = page.current;
     root.innerHTML = `
       <div class="back-bar">
@@ -2530,10 +2639,13 @@ export async function renderPatientLesionsView(root) {
       }
 
       <div class="card">
-        <h2 class="card-title" style="margin-bottom:10px;">Danh sách đợt của tôi (${episodes.length})</h2>
+        <h2 class="card-title" style="margin-bottom:10px;">Danh sách đợt của tôi</h2>
+        <div class="field"><label for="les-episode-keyword">Tìm tên đợt, mô tả hoặc mã hồ sơ</label><input type="search" id="les-episode-keyword" maxlength="100" value="${escapeHtml(episodeKeyword)}"></div>
+        ${dateRangeMarkup('les-episode',cache.episodeRange,'Ngày tạo đợt')}
+        <div id="les-episode-results"><p class="muted">${matchedEpisodes.length} đợt</p>
         ${
-          episodes.length === 0
-            ? `<div class="empty-state">Chưa có đợt tổn thương nào được ghi nhận.</div>`
+          matchedEpisodes.length === 0
+            ? `<div class="empty-state">${episodes.length?'Không có đợt khớp bộ lọc.':'Chưa có đợt tổn thương nào được ghi nhận.'}</div>`
             : `<div class="card-list">
                 ${page.items
                   .map(
@@ -2554,11 +2666,13 @@ export async function renderPatientLesionsView(root) {
               </div>`
         }
         ${listPageControls(page,'les-page','Phân trang đợt tổn thương')}
+        </div>
       </div>
     `;
 
-    focusHeadingOrMain();
-    attachListPagination(root,'les-page',delta=>{cache.episodePage+=delta},render);
+    if(moveFocus)focusHeadingOrMain();
+    mountLocalListSearch(root,{prefix:'les-episode',keywordId:'les-episode-keyword',updateKeyword:value=>{episodeKeyword=value;cache.episodePage=1;},updateRange:range=>{cache.episodeRange=range;cache.episodePage=1;},render:renderKeepingDraft('#add-ep-form',false)});
+    attachListPagination(root,'les-page',delta=>{cache.episodePage+=delta},renderKeepingDraft('#add-ep-form'));
     root.querySelector('#btn-les-back').addEventListener('click', () => navigate('/patient/records'));
     root.querySelector('#add-ep-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -2575,7 +2689,7 @@ export async function renderPatientLesionsView(root) {
         return;
       }
       cache.episodeId = String(res.data.episode_id);
-      locationPage = 1;
+      locationPage = 1;locationRange={};locationKeyword='';
       showToast('Đã tạo đợt tổn thương', 'success');
       await load();
     });
@@ -2583,7 +2697,7 @@ export async function renderPatientLesionsView(root) {
     root.querySelectorAll('[data-open-ep]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         cache.episodeId = btn.dataset.openEp;
-        locationPage = 1;
+        locationPage = 1;locationRange={};locationKeyword='';
         cache.locationId = null;
         await load();
       });

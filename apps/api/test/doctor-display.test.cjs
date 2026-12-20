@@ -19,7 +19,10 @@ test('native patient reads the assigned clinician name even without a login acco
   create table khoaphong(ma_khoa_phong int,ten_khoa_phong text);
   create table phongkham(ma_phong_kham int,ten_phong_kham text);
   create table maubieu(ma_mau int,ma_code text);
-  create table phieutraloi(ma_ho_so int,ma_nguoi_tra_loi int,loai_mau text,ma_phieu int,thoi_diem_nop timestamptz);
+  create table phieutraloi(ma_ho_so int,ma_nguoi_tra_loi int,loai_mau text,ma_phieu int,thoi_diem_nop timestamptz,ma_mau int);
+  create table cauhoi(ma_cau_hoi int,ma_mau int,ma_code text,loai_cau_hoi text);
+  create table luachon(ma_lua_chon int,ma_cau_hoi int,ma_code text);
+  create table cautraloi(ma_cau_tra_loi int,ma_phieu int,ma_cau_hoi int,ma_lua_chon int);
   create table hosobenhan(ma_ho_so int,ma_benh_nhan int,loai_benh_an text,trang_thai text,ma_mau_ban_dau int,thoi_diem_kham_lan_dau timestamptz);
   create table phienkham(ma_phien_kham int,ma_ho_so int,ma_bac_si int,ma_mau int,dan_do text,ngay_kham date,lan_kham_thu int,ngay_hen_tai_kham date,loai_phien_kham text);
   insert into nguoi values(801,'Bệnh nhân mẫu',null,null),(300,'Nguyễn Minh An',null,null),(301,'Trần Minh Hà',null,null);
@@ -29,14 +32,20 @@ test('native patient reads the assigned clinician name even without a login acco
   insert into chinhanh values(1,'Cơ sở mẫu',null,null);
   insert into hosobenhan values(101,801,'CAP','in_progress',null,null),(102,801,'CAP','completed',null,null),(103,801,'CAP','pending',null,null);
   insert into phienkham values(1,101,300,null,null,current_date,2,null,null),(2,101,301,null,null,current_date-1,1,null,null),(3,102,301,null,null,current_date,1,null,null);
+  insert into phieutraloi values(101,801,'PHAN_LOAI',10,now(),99),(102,801,'PHAN_LOAI',11,now(),99);
+  insert into cauhoi values(20,99,'LOAI_LUOT_KHAM','CHON_MOT');
+  insert into luachon values(201,20,'DA_TUNG_KHAM');
+  insert into cautraloi values(30,10,20,201),(31,11,20,201);
   `);
   const rows=await read(patient,'patients','81');
   const get=id=>rows.find(r=>r.medical_record_id===id);
   assert.equal(get(101).assigned_doctor_name,'Nguyễn Minh An');
   assert.equal(get(101).assigned_doctor_id,null);
   assert.equal(get(101).has_assigned_doctor,true);
+  assert.equal(get(101).visit_type,null); // Do not carry original intake into a later encounter.
   assert.equal(get(102).assigned_doctor_name,'Trần Minh Hà');
   assert.equal(get(102).assigned_doctor_id,30);
+  assert.equal(get(102).visit_type,'DA_TUNG_KHAM'); // Old first encounters may not have copied the intake choice.
   assert.equal(get(103).has_assigned_doctor,false);
   assert.deepEqual(await read(patient,'101','doctor'),{name:'Nguyễn Minh An',branch:'Cơ sở mẫu',department:null,room:null,clinic_address:null,clinic_phone:null});
   await assert.rejects(read({...patient,id:82},'101','doctor'),{code:1009});

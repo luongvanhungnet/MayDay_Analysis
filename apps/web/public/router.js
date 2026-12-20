@@ -18,7 +18,7 @@ export const appState = {
 
   // In-memory UI restoration cache (never written to URL, localStorage, or sessionStorage)
   viewCache: {
-    queue: { status: 'active', patientId: '', page: 1, scrollY: 0 },
+    queue: { status: 'active', keyword: '', page: 1, scrollY: 0 },
     patientSearch: {
       keyword: '',
       gender: 'all',
@@ -118,7 +118,7 @@ export function clearSessionMemory() {
   appState.drafts.prescription = {};
   appState.drafts.labOrder = {};
   appState.submittedIntakeTokens.clear();
-  appState.viewCache.queue = { status: 'active', patientId: '', page: 1, scrollY: 0 };
+  appState.viewCache.queue = { status: 'active', keyword: '', page: 1, scrollY: 0 };
   appState.viewCache.patientSearch = {
     keyword: '',
     gender: 'all',

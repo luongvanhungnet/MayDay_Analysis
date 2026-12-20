@@ -8,10 +8,10 @@ for (const native of [true,false]) test('exact inbox pages: '+(native?'native':'
   const orig=pool.query; pool.query=(...args)=>db.query(...args);
   const check=(page=1,limit=10,extra={pagination:'1'},id=1)=>late({method:'GET',parts:['notifications'],actor:{id},query:{page,limit,...extra}});
   try{
-    if(native)await db.exec(`create table thongbao(ma_thong_bao int,ma_tai_khoan int,ma_loai_thong_bao text,tieu_de text,noi_dung text,du_lieu jsonb,thoi_diem_doc timestamp,thoi_diem_tao timestamp,thoi_diem_xoa timestamp);
+    if(native)await db.exec(`create table thongbao(ma_thong_bao int,ma_tai_khoan int,ma_loai_thong_bao text,tieu_de text,noi_dung text,du_lieu jsonb,thoi_diem_doc timestamptz,thoi_diem_tao timestamptz,thoi_diem_xoa timestamptz);
       insert into thongbao(ma_thong_bao,ma_tai_khoan,thoi_diem_tao) select i,1,'2026-01-01'::timestamp from generate_series(1,20) i;
       insert into thongbao(ma_thong_bao,ma_tai_khoan,thoi_diem_tao,thoi_diem_xoa) values(99,1,'2026-02-01','2026-02-02'),(100,2,'2026-02-01',null);`);
-    else await db.exec(`create table notifications(id int,user_id int,type text,title text,body text,data jsonb,is_read boolean,created_at timestamp);
+    else await db.exec(`create table notifications(id int,user_id int,type text,title text,body text,data jsonb,is_read boolean,created_at timestamptz);
       insert into notifications(id,user_id,is_read,created_at) select i,1,false,'2026-01-01'::timestamp from generate_series(1,20) i;
       insert into notifications(id,user_id,is_read,created_at) values(100,2,false,'2026-02-01');`);
     const asIds=rows=>rows.map(r=>Number(r.id));
@@ -24,5 +24,51 @@ for (const native of [true,false]) test('exact inbox pages: '+(native?'native':'
     assert.deepEqual(asIds((await check(1,10,{pagination:'1'},2)).items),[100]);
     await assert.rejects(check(1,101),{code:1004});
     await assert.rejects(check(Number.MAX_SAFE_INTEGER,100),{code:1004});
+    if(native)await db.exec(`
+      update thongbao set tieu_de='Đơn thuốc',ma_loai_thong_bao='DON_THUOC',du_lieu='{"medical_record_id":7,"prescription_id":45}' where ma_thong_bao in (1,2,99,100);
+      update thongbao set thoi_diem_doc='2026-01-02' where ma_thong_bao=1;
+      update thongbao set noi_dung='Lịch hẹn vào thứ năm' where ma_thong_bao=3;
+    `);
+    else await db.exec(`
+      update notifications set title='Đơn thuốc',type='prescription',data='{"medical_record_id":7,"prescription_id":45}' where id in (1,2,100);
+      update notifications set is_read=true where id=1;
+      update notifications set body='Lịch hẹn vào thứ năm' where id=3;
+    `);
+    const filtered=(keyword,page=1,limit=10,read='all',id=1)=>check(page,limit,{pagination:'1',keyword,read},id);
+    const found=await filtered('  tOA thUỐc ',1,1);
+    assert.equal(found.search_applied,true);
+    assert.equal(found.has_more,true);
+    assert.deepEqual(asIds(found.items),[2]);
+    assert.deepEqual(asIds((await filtered('toa thuoc',2,1)).items),[1]);
+    assert.deepEqual(asIds((await filtered('HS-07')).items),[2,1]);
+    assert.deepEqual(asIds((await filtered('#45')).items),[2,1]);
+    assert.deepEqual(asIds((await filtered('lich hen')).items),[3]);
+    assert.deepEqual(asIds((await filtered('toa thuoc',1,10,'read')).items),[1]);
+    assert.deepEqual(asIds((await filtered('toa thuoc',1,10,'unread')).items),[2]);
+    assert.deepEqual(asIds((await filtered('toa thuoc',1,10,'all',2)).items),[100]);
+    assert.deepEqual(asIds((await filtered("%_")).items),[]);
+    await assert.rejects(filtered('a'.repeat(101)),{code:1004});
+    await assert.rejects(filtered('',1,10,'invalid'),{code:1004});
+    const source=native?['thongbao','ma_thong_bao','thoi_diem_tao','tieu_de']:['notifications','id','created_at','title'];
+    const [table,colId,colTime,colTitle]=source;
+    // Session timezone must not be involved in the Vietnam day boundaries.
+    await db.exec(`set timezone='America/Los_Angeles';
+      update ${table} set ${colTime}='2026-03-14T16:59:59.999Z' where ${colId}=1;
+      update ${table} set ${colTime}='2026-03-14T17:00:00Z' where ${colId} in (2,99,100);
+      update ${table} set ${colTime}='2026-03-15T16:59:59.999Z',${colTitle}='Đơn thuốc' where ${colId}=3;
+      update ${table} set ${colTime}='2026-03-15T17:00:00Z' where ${colId}=4;`);
+    const localDay={pagination:'1',date_from:'2026-03-15',date_to:'2026-03-15'};
+    const datePage=await check(1,1,localDay);
+    assert.equal(datePage.date_range_applied,true);
+    assert.equal(datePage.has_more,true);
+    assert.deepEqual(asIds(datePage.items),[3]);
+    assert.deepEqual(asIds((await check(2,1,localDay)).items),[2]);
+    assert.deepEqual(asIds((await check(2,1,{...localDay,keyword:'don thuoc',read:'unread'})).items),[2]);
+    assert.deepEqual(asIds((await check(1,10,{...localDay,date_from:undefined,keyword:'don thuoc'})).items),[3,2,1]);
+    assert.deepEqual(asIds((await check(1,10,{...localDay,date_to:undefined})).items),[4,3,2]);
+    assert.deepEqual(asIds((await check(1,10,localDay,2)).items),[100]);
+    await assert.rejects(check(1,10,{...localDay,date_from:'2026-03-16'}),{code:1004});
+    await assert.rejects(check(1,10,{...localDay,date_from:'2026-02-29'}),{code:1004});
+    await assert.rejects(check(1,10,{...localDay,date_from:'0000-03-15'}),{code:1004});
   }finally{pool.query=orig;await db.close();}
 });

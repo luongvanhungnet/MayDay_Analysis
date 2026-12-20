@@ -33,3 +33,10 @@
 .ot-status span{background:#edf5f4;border-radius:100px;padding:4px 9px;color:#285250;font-size:.76rem;font-weight:650}
 .ot-result{display:flex;gap:28px;flex-wrap:wrap;margin:9px 0 0;padding:8px 10px;background:#f2f8f8;border-radius:7px;font-size:.87rem}
 @media(max-width:740px){.ot-grid{grid-template-columns:minmax(0,1fr);gap:12px}.ot-records,.ot-detail{padding:14px}.ot-table th,.ot-table td{padding:6px}}
+.ot-date-range{border:0;padding:0;margin:10px 0 8px;min-inline-size:0}
+.ot-date-range legend{font-weight:650;color:#355361}
+.ot-date-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:6px 10px}
+.ot-date-fields label{display:grid;gap:3px;min-width:0}
+.ot-date-fields input{width:100%;max-width:100%}
+.ot-date-range .muted{display:block;margin-top:5px}
+.ot-date-range button{margin-top:6px}

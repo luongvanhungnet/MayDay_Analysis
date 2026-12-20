@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {createWebServer} from '../server.mjs';
+import {dateInRange} from '../public/date-range.js';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const staticRoot=fileURLToPath(new URL('../dist',import.meta.url));
 const routerPath='/'+JSON.parse(await readFile(staticRoot+'/build-manifest.json','utf8')).files.find(x=>x.endsWith('/router.js'));
@@ -16,12 +17,18 @@ const episode={episode_id:41,medical_record_id:211,name:'Đợt mẫu'};
 const locations=make(11,i=>({lesion_location_id:i,body_part:'Vị trí mẫu '+i,photos:[]}));
 const photos=make(15,i=>({photo_id:i,attachment_id:i,milestone:'onset',taken_at:'2026-12-18T09:00:00Z'}));
 try{
- for (const [width,legacy] of [[1440,false],[390,true]]){
-  const page=await browser.newPage({viewport:{width,height:960}});
+ for (const [width,legacy] of [[1440,false],[390,false],[390,true]]){
+  const page=await browser.newPage({viewport:{width,height:960},timezoneId:'America/Los_Angeles'});
   page.setDefaultTimeout(6500);
   const notices=make(20,i=>({id:i,title:'Thông báo mẫu '+i,is_read:'0',created_at:'2026-12-18T09:00:00Z'}));
+  notices[3].title='Lịch hẹn sáng';
+  notices[3].is_read='1';
+  notices[7].title='Lịch hẹn chiều';
   const errors=[];
   const probes=[];
+  const keywords=[];
+  const dateQueries=[];
+  let slowResponseSettled = false;
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/api/**',async route=>{
     const req=route.request(),u=new URL(req.url()),p=u.pathname;
@@ -39,15 +46,30 @@ try{
     else if(p==='/api/image-attachments/user/5')data=[{attachment_id:1,file_name:'Ảnh mẫu'}];
     else if(p==='/api/notifications'){
       const page=+u.searchParams.get('page')||1,limit=+u.searchParams.get('limit')||20;
-      const rows=notices.slice((page-1)*limit,page*limit);
+      const keyword=u.searchParams.get('keyword')||'';
+      const read=u.searchParams.get('read')||'all';
+      const from=u.searchParams.get('date_from')||'';
+      const to=u.searchParams.get('date_to')||'';
+      const dateRange=Boolean(from||to);
+      const norm=s=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+      let filtered=notices;
+      if(!legacy && (keyword||read!=='all'||dateRange)){
+        keywords.push(keyword);
+        if(dateRange)dateQueries.push({from,to,page});
+        if(keyword==='sang')await new Promise(r=>setTimeout(r,750));
+        filtered=notices.filter(n=>norm(n.title).includes(norm(keyword))&&(read==='all'||(n.is_read==='1')===(read==='read'))&&dateInRange(n.created_at,{from,to}));
+      }
+      const rows=filtered.slice((page-1)*limit,page*limit);
       if(limit===1)probes.push(page);
-      data=!legacy&&u.searchParams.get('pagination')==='1'?{items:rows,has_more:page*limit<notices.length}:rows;
+      data=!legacy&&u.searchParams.get('pagination')==='1'?{items:rows,has_more:page*limit<filtered.length,...(keyword||read!=='all'||dateRange?{search_applied:true}:{}),...(dateRange?{date_range_applied:true}:{})}:rows;
     }else if(p.startsWith('/api/notifications/')&&req.method()==='DELETE'){
       const index=notices.findIndex(n=>n.id===Number(p.split('/').at(-1)));
       if(index>=0)notices.splice(index,1);
       data={};
     }
-    await route.fulfill({json:{code:'1000',message:'OK',data}});
+    try {await route.fulfill({json:{code:'1000',message:'OK',data}});}
+    catch(error){if(u.searchParams.get('keyword')!=='sang')throw error;}
+    finally {if(u.searchParams.get('keyword')==='sang')slowResponseSettled=true;}
   });
   await page.goto(origin+'/login');
   await page.fill('#login-phone',patient.phone);await page.fill('#login-password','Example@123');await page.click('#btn-login-submit');
@@ -68,6 +90,54 @@ try{
   assert(await page.locator('#noti-next').isDisabled());
   if(legacy)assert(probes.includes(11)&&probes.includes(21));
   else assert.deepEqual(probes,[]);
+  const search=page.locator('#noti-keyword');
+  const initialSearch=legacy?null:page.waitForRequest(req=>new URL(req.url()).searchParams.get('keyword')==='sang');
+  await search.fill('sang');
+  assert.equal(await page.locator('[data-noti-select]').count(),0);
+  assert(await page.locator('#noti-results .initial-orbit').isVisible());
+  assert.equal(await page.locator('#noti-detail-panel').count(),0);
+  if(legacy){
+    await page.getByText('Cần cập nhật máy chủ để tìm trong hộp thư.').waitFor();
+    assert.equal(await page.locator('[data-noti-select]').count(),0);
+  }else{
+    await initialSearch;
+    for(let i=0;i<50&&!keywords.length;i++)await new Promise(r=>setTimeout(r,5));
+    assert.deepEqual(keywords,['sang']);
+    await search.fill('chieu');
+    await page.locator('[data-noti-select="8"]').waitFor();
+    assert.equal(await page.locator('[data-noti-select]').count(),1);
+    assert.equal(await page.evaluate(()=>document.activeElement?.id),'noti-keyword');
+    for(let i=0;i<50&&!slowResponseSettled;i++)await new Promise(r=>setTimeout(r,30));
+    assert(slowResponseSettled);
+    assert.equal(await page.locator('[data-noti-select="8"]').count(),1);
+    assert.equal(await page.locator('[data-noti-select="4"]').count(),0);
+    await page.selectOption('#noti-read-filter','read');
+    await page.getByText('Không có thông báo phù hợp.').waitFor();
+  }
+  await page.click('#noti-clear');await heading(1,10);
+  assert.equal(await search.inputValue(),'');
+  notices[1].created_at='2026-12-18T16:59:59.999Z';
+  notices[7].created_at='2026-12-18T17:00:00Z';
+  await page.fill('#noti-sent-from','2026-12-19');
+  assert.equal(await page.locator('[data-noti-select]').count(),0);
+  assert(await page.locator('#noti-results .initial-orbit').isVisible());
+  if(legacy)await page.getByText('Cần cập nhật máy chủ để tìm trong hộp thư.').waitFor();
+  else {
+    await page.locator('[data-noti-select="8"]').waitFor();
+    assert.equal(await page.locator('[data-noti-select]').count(),1);
+    assert(await page.locator('[data-noti-select="8"]').getByText(/19\/12\/2026/).isVisible());
+    assert.deepEqual(dateQueries.at(-1),{from:'2026-12-19',to:'',page:1});
+    await page.fill('#noti-sent-to','2026-12-18');
+    await page.getByRole('alert').getByText('Ngày bắt đầu không được sau ngày kết thúc.').waitFor();
+    assert.equal(await page.locator('[data-noti-select]').count(),0);
+    await page.fill('#noti-sent-to','2026-12-19');
+    await page.locator('[data-noti-select="8"]').waitFor();
+    assert.deepEqual(dateQueries.at(-1),{from:'2026-12-19',to:'2026-12-19',page:1});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+  }
+  await page.click('#noti-clear');await heading(1,10);
+  assert.equal(await page.inputValue('#noti-sent-from'),'');
+  assert.equal(await page.inputValue('#noti-sent-to'),'');
 
   await go('/patient/tracking/lesions');await page.click('[data-open-ep="41"]');
   await page.locator('[data-open-loc="1"]').waitFor();
@@ -96,7 +166,8 @@ try{
    if(url.pathname==='/api/medical_records/all'){
      const size=Number(url.searchParams.get('limit'))||20;
      const page=Number(url.searchParams.get('page'))||1;
-     const rows=url.searchParams.get('status')==='pending'?[{medical_record_id:701,status:'pending'}]:records;
+     const keyword=url.searchParams.get('keyword');
+     const rows=(url.searchParams.get('status')==='pending'?[{medical_record_id:701,status:'pending'}]:records).filter(r=>!keyword||keyword===`HS-${r.medical_record_id}`);
      data={items:rows.slice((page-1)*size,page*size),total:rows.length};
    }
    await route.fulfill({json:{code:'1000',message:'OK',data}});
@@ -114,6 +185,12 @@ try{
  assert.equal(await staffPage.locator('#lib-record option[value="620"]').count(),0);
  assert.equal(await staffPage.locator('#lib-file-input').evaluate(el=>el.files.length),1);
  assert.equal(await staffPage.inputValue('#lib-desc'),'Nháp mô tả');
+ await staffPage.fill('#lib-record-search','HS-624');
+ await staffPage.locator('#lib-record-message .initial-orbit').waitFor();
+ assert.equal(await staffPage.locator('#lib-record option[value="624"]').count(),0);
+ await staffPage.locator('#lib-record option[value="624"]').waitFor({state:'attached'});
+ assert.equal(await staffPage.locator('#lib-file-input').evaluate(el=>el.files.length),1);
+ await staffPage.fill('#lib-record-search','');
  await staffPage.selectOption('#lib-record-status','pending');
  await staffPage.locator('#lib-record option[value="701"]').waitFor({state:'attached'});
  assert(await staffPage.locator('#lib-record-next').isDisabled());

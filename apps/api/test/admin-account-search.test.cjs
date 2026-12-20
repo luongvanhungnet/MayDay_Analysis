@@ -18,6 +18,10 @@ test('admin account search: whole authorized list, exact counts, literal text an
     insert into taikhoan select i,i,case when i%2=0 then 2 else 3 end,true,now(),now(),case when i=20 then now() end from generate_series(1,20)i;
     insert into nguoi(ma_nguoi,ho_ten,so_dien_thoai) select i,case when i<9 then 'Mẫu thử' else 'ĐỖ Nguyễn Mẫu' end,'090000'||lpad(i::text,4,'0') from generate_series(1,20)i;`);
     assert.equal((await get()).total,19);
+    await db.exec("update taikhoan set trang_thai_hoat_dong=false where ma_tai_khoan=18; update nguoi set so_dien_thoai='0980001234' where ma_nguoi=18;");
+    assert.equal((await get({keyword:'18',active:'0'})).rows[0].user_id,18);
+    assert.equal((await get({active:'1'})).total,18);
+    await assert.rejects(get({active:'2'}),{code:1004});
     const first=await get({keyword:'do nguyen',limit:8}),second=await get({keyword:'Đỗ NGUYỄN',page:2,limit:8});
     assert.deepEqual([first.total,first.rows.length,Number(first.rows[0].user_id)],[11,8,9]);
     assert.deepEqual(second.rows.map(r=>Number(r.user_id)),[17,18,19]);

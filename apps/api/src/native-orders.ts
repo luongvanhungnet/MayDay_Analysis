@@ -27,6 +27,8 @@ export async function nativeOrders(c:Context){
     if(kind==='lab-results'){
       return sql(`select i.ma_chi_tiet as id,d.ten as test_name,c.ma_chi_dinh as lab_request_id,
         i.trang_thai as result_status,
+        (coalesce((to_jsonb(c)->>'thoi_diem_chi_dinh')::timestamptz,
+          (to_jsonb(c)->>'thoi_diem_tao')::timestamptz) at time zone 'Asia/Ho_Chi_Minh')::date::text as ordered_on,
         case when i.trang_thai='CO_KET_QUA' then coalesce((
           select string_agg(split_part(k.column_name,'.',2)||': '||m.value,', ' order by k.position)
           from unnest(d.cot_ket_qua) with ordinality k(column_name,position)

@@ -1,3 +1,5 @@
+import { createLiveSearch, searchSpinner } from '../live-search.js';
+import { bindDateRange, dateRangeMarkup } from '../date-range.js';
 import {mountQuickInputs} from '../quick-inputs.js';
 import { attachProfilePhoto } from '../shell-kit.js';
 import { authPanel } from '../ui-kit.js';
@@ -6,7 +8,6 @@ import {
   apiRequest,
   setAuthTokens,
   escapeHtml,
-  formatTime,
   formatRecordCode,
   genderLabel,
   maskPhone,
@@ -882,6 +883,16 @@ export async function renderProfileView(root, onUserUpdated) {
   render();
 }
 
+const inboxSentTime = new Intl.DateTimeFormat('vi-VN', {
+  timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit',
+  hour:'2-digit',minute:'2-digit',hourCycle:'h23',
+});
+function formatInboxSentAt(value) {
+  if (!value) return '—';
+  const instant = new Date(value);
+  return Number.isNaN(+instant) ? String(value) : inboxSentTime.format(instant);
+}
+
 export async function renderNotificationsView(root, onUnreadChange) {
   clearDirtyGuard();
   const cache = appState.viewCache.notifications;
@@ -891,50 +902,88 @@ export async function renderNotificationsView(root, onUnreadChange) {
   let pageProbeFailed = false;
   let pushRegistered = false;
   let pushStatusNote = '';
+  let rangeError = '';
 
-  const load = async (allowStepBack=true) => {
-    root.innerHTML = renderSkeleton('Đang tải hộp thư thông báo...');
-    const loading = root.firstElementChild;
-    const [res,exactUnread] = await Promise.all([
-      apiRequest(`/api/notifications?page=${cache.page}&limit=${PAGE_LIMIT}&pagination=1`),
-      readUnreadCount(AbortSignal.timeout(6000)),
+  const user = appState.user;
+  let list, searchInput, readFilter, opening = false;
+  const inView = () => list?.isConnected && appState.user === user && window.location.pathname === '/notifications';
+  const search = createLiveSearch({
+    pending: () => {
+      items = [];
+      hasMore = false;
+      pageProbeFailed = false;
+      list.setAttribute('aria-busy','true');
+      list.innerHTML = searchSpinner('Đang tìm thông báo…');
+    },
+    run: readPage,
+  });
+
+  const filtered = () => Boolean(cache.keyword || cache.dateFrom || cache.dateTo || (cache.read && cache.read !== 'all'));
+  const load = (refreshUnread = false) => rangeError ? Promise.resolve(false) :
+    search.schedule({page: cache.page, refreshUnread}, {immediate: true});
+
+  async function readPage({page, refreshUnread}, {signal,isCurrent}) {
+    const query = new URLSearchParams({page:String(page),limit:String(PAGE_LIMIT),pagination:'1'});
+    if (cache.keyword) query.set('keyword',cache.keyword);
+    if (cache.read && cache.read !== 'all') query.set('read',cache.read);
+    if (cache.dateFrom) query.set('date_from',cache.dateFrom);
+    if (cache.dateTo) query.set('date_to',cache.dateTo);
+    const hasDateRange = query.has('date_from') || query.has('date_to');
+    const hasFilters = filtered();
+    const requestSignal = AbortSignal.any([signal,AbortSignal.timeout(10000)]);
+    const [res, exactUnread] = await Promise.all([
+      apiRequest('/api/notifications?'+query,{signal:requestSignal}).catch(() => ({ok:false})),
+      refreshUnread ? readUnreadCount(AbortSignal.any([signal,AbortSignal.timeout(6000)])).catch(() => null) : null,
     ]);
-    if (root.firstElementChild !== loading) return;
-    if (!res.ok) {
-      root.innerHTML = `
-        <div class="card">
-          <h1 class="page-title">Hộp thư thông báo</h1>
-          <div class="inline-notice notice-danger" role="alert" style="margin:12px 0;">${escapeHtml(res.message)}</div>
-          <button type="button" id="btn-noti-retry" class="btn btn-primary btn-sm">Thử lại</button>
-        </div>
-      `;
-      root.querySelector('#btn-noti-retry').addEventListener('click', () => load());
+    if (!inView() || !isCurrent()) return;
+    if (exactUnread !== null) {
+      appState.unreadCount = exactUnread;
+      onUnreadChange();
+    }
+    if (!res.ok || (hasFilters && res.data?.search_applied !== true) ||
+        (hasDateRange && res.data?.date_range_applied !== true)) {
+      const message = res.ok ? 'Cần cập nhật máy chủ để tìm trong hộp thư.' : res.message || 'Không tải được thông báo.';
+      list.setAttribute('aria-busy','false');
+      list.innerHTML = `<div class="card"><p class="inline-notice notice-danger" role="alert">${escapeHtml(message)}</p>
+        <button type="button" id="btn-noti-retry" class="btn btn-outline btn-sm">Thử lại</button></div>`;
+      list.querySelector('#btn-noti-retry').onclick = () => load(refreshUnread);
       return;
     }
     const legacy = Array.isArray(res.data);
-    items = legacy ? res.data : (Array.isArray(res.data?.items) ? res.data.items : []);
-    hasMore = !legacy && res.data?.has_more === true;
-    pageProbeFailed = false;
-    // Support a gradual frontend/backend rollout: the old API ignored
-    // pagination=1, so use an exact one-row existence check only when needed.
-    if (legacy && items.length === PAGE_LIMIT) {
-      const tail = await apiRequest(`/api/notifications?page=${cache.page * PAGE_LIMIT + 1}&limit=1`);
-      if (root.firstElementChild !== loading) return;
-      hasMore = tail.ok && Array.isArray(tail.data) && tail.data.length > 0;
-      pageProbeFailed = !tail.ok;
+    const nextItems = legacy ? res.data : (Array.isArray(res.data?.items) ? res.data.items : []);
+    let nextHasMore = !legacy && res.data?.has_more === true;
+    let probeFailed = false;
+    // An older unfiltered API ignores pagination=1; probe one row after this page.
+    if (legacy && nextItems.length === PAGE_LIMIT) {
+      let tail;
+      try {
+        tail = await apiRequest(`/api/notifications?page=${page * PAGE_LIMIT + 1}&limit=1`, {signal:requestSignal});
+      } catch {}
+      if (!inView() || !isCurrent()) return;
+      nextHasMore = tail?.ok && Array.isArray(tail.data) && tail.data.length > 0;
+      probeFailed = !tail?.ok;
     }
-    if (items.length === 0 && cache.page > 1 && allowStepBack) {
-      cache.page--;
-      return load(false);
+    if (nextItems.length === 0 && page > 1) {
+      cache.page = page - 1;
+      void load();
+      return;
     }
-    if (exactUnread !== null) appState.unreadCount = exactUnread;
-    else if (cache.page === 1) appState.unreadCount = items.filter(isUnreadNotification).length;
-    onUnreadChange();
+    items = nextItems;
+    hasMore = nextHasMore;
+    pageProbeFailed = probeFailed;
+    if (refreshUnread && exactUnread === null && page === 1 && !hasFilters) {
+      appState.unreadCount = items.filter(isUnreadNotification).length;
+      onUnreadChange();
+    }
     if (!cache.selectedId || !items.some((i) => String(i.id) === String(cache.selectedId))) {
       cache.selectedId = items[0] ? String(items[0].id) : null;
     }
-    render();
-  };
+    renderResults();
+    if (cache.scrollY) {
+      window.scrollTo(0, cache.scrollY);
+      cache.scrollY = 0;
+    }
+  }
 
   const pageControls = () => `<nav class="pagination" aria-label="Phân trang thông báo">
     <span>Trang ${cache.page}</span><div class="pagination-controls">
@@ -944,10 +993,7 @@ export async function renderNotificationsView(root, onUnreadChange) {
     ${pageProbeFailed?'<span class="muted" role="status">Chưa xác định được còn thông báo hay không. Nhấn Tải lại để thử lại.</span>':''}
   </nav>`;
 
-  const render = () => {
-    const selected = items.find((i) => String(i.id) === String(cache.selectedId)) || null;
-    const targetRecordId = notificationDestination(selected).recordId;
-
+  const mount = () => {
     root.innerHTML = `
       <div class="page-header">
         <div class="page-header-left">
@@ -962,11 +1008,120 @@ export async function renderNotificationsView(root, onUnreadChange) {
         </div>
       </div>
 
-      ${pushStatusNote ? `<div class="inline-notice notice-info" role="status">${escapeHtml(pushStatusNote)}</div>` : ''}
+      <div id="noti-push-status" class="inline-notice notice-info" role="status" ${pushStatusNote ? '' : 'hidden'}>${escapeHtml(pushStatusNote)}</div>
 
+      <form class="card filter-bar" id="noti-search" role="search" aria-label="Tìm trong hộp thư">
+        <div class="field">
+          <label for="noti-keyword">Tìm trong hộp thư</label>
+          <input id="noti-keyword" type="search" autocomplete="off" maxlength="100"
+            placeholder="Ví dụ: toa thuốc, HS-217 hoặc #123" value="${escapeHtml(cache.keyword || '')}" />
+        </div>
+        <div class="field">
+          <label for="noti-read-filter">Trạng thái đọc</label>
+          <select id="noti-read-filter">
+            <option value="all">Tất cả</option><option value="unread">Chưa đọc</option><option value="read">Đã đọc</option>
+          </select>
+        </div>
+        ${dateRangeMarkup('noti-sent',{from:cache.dateFrom,to:cache.dateTo},'Ngày gửi (giờ Việt Nam)')}
+        <button type="button" id="noti-clear" class="btn btn-outline btn-sm">Xóa bộ lọc</button>
+      </form>
+      <div id="noti-results"></div>`;
+    list = root.querySelector('#noti-results');
+    searchInput = root.querySelector('#noti-keyword');
+    readFilter = root.querySelector('#noti-read-filter');
+    readFilter.value = cache.read || 'all';
+
+    function applyFilters(immediate = false) {
+      cache.keyword = searchInput.value.trim();
+      cache.read = readFilter.value;
+      cache.page = 1;
+      cache.selectedId = null;
+      cache.scrollY = 0;
+      if (rangeError) {
+        search.cancel();
+        items = [];
+        hasMore = false;
+        list.setAttribute('aria-busy','false');
+        list.innerHTML = `<p class="inline-notice notice-danger" role="alert">${escapeHtml(rangeError)}</p>`;
+        return;
+      }
+      return search.schedule({page:1,refreshUnread:false},{immediate});
+    }
+    let composing = false;
+    searchInput.addEventListener('compositionstart', () => {
+      composing = true;
+      search.cancel();
+      items = [];
+      hasMore = false;
+      list.setAttribute('aria-busy','true');
+      list.innerHTML = searchSpinner('Đang nhập từ khóa…');
+    });
+    searchInput.addEventListener('compositionend', () => { composing = false; applyFilters(); });
+    searchInput.addEventListener('input',(event) => { if (!composing && !event.isComposing) applyFilters(); });
+    readFilter.addEventListener('change', () => applyFilters(true));
+    bindDateRange(root,'noti-sent',({from,to},error) => {
+      rangeError = error;
+      if (!error) {
+        cache.dateFrom = from;
+        cache.dateTo = to;
+      }
+      applyFilters();
+    });
+    root.querySelector('#noti-search').addEventListener('submit', (event) => { event.preventDefault(); if (!composing) applyFilters(true); });
+    root.querySelector('#noti-clear').onclick = () => {
+      searchInput.value = '';
+      readFilter.value = 'all';
+      root.querySelector('#noti-sent-clear').click();
+      searchInput.focus();
+    };
+    root.querySelector('#btn-noti-reload')?.addEventListener('click', () => load(true));
+    focusHeadingOrMain();
+
+    root.querySelector('#btn-enable-push')?.addEventListener('click', async (event) => {
+      const button = event.currentTarget;
+      const status = root.querySelector('#noti-push-status');
+      let perm = 'granted';
+      if (typeof window.Notification !== 'undefined' && typeof window.Notification.requestPermission === 'function') {
+        try {
+          perm = await window.Notification.requestPermission();
+        } catch {
+          perm = 'denied';
+        }
+      }
+      if (!inView()) return;
+      if (perm === 'denied') {
+        pushStatusNote = 'Trình duyệt đang từ chối quyền thông báo đẩy. Bạn vẫn có thể sử dụng hộp thư thông báo bình thường.';
+        status.textContent = pushStatusNote;
+        status.hidden = false;
+        return;
+      }
+      const tokenStr = `web_token_${user.id}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      const regRes = await apiRequest('/api/notifications/register_token', {
+        method: 'POST',
+        body: { fcm_token: tokenStr, device_type: 'web' },
+      });
+      if (!inView()) return;
+      if (!regRes.ok) {
+        showToast(regRes.message, 'error');
+        return;
+      }
+      pushRegistered = true;
+      pushStatusNote = 'Đã đăng ký token thiết bị web vào phiên hiện tại (POST /api/notifications/register_token). Dịch vụ gửi push ngoài cần xác minh riêng.';
+      status.textContent = pushStatusNote;
+      status.hidden = false;
+      button.textContent = 'Đã đăng ký nhận thông báo';
+      button.classList.replace('btn-primary','btn-outline');
+      showToast('Đã đăng ký nhận thông báo cho phiên này', 'success');
+    });
+  };
+  const renderResults = () => {
+    const selected = items.find((i) => String(i.id) === String(cache.selectedId)) || null;
+    const targetRecordId = notificationDestination(selected).recordId;
+    list.setAttribute('aria-busy','false');
+    list.innerHTML = `
       ${
         items.length === 0
-          ? `<div class="card"><div class="empty-state">Chưa có thông báo nào ở trang ${cache.page}.</div>${pageControls()}</div>`
+          ? `<div class="card"><div class="empty-state">${filtered() ? 'Không có thông báo phù hợp.' : `Chưa có thông báo nào ở trang ${cache.page}.`}</div>${pageControls()}</div>`
           : `
         <div class="split-grid">
           <div class="card">
@@ -985,7 +1140,7 @@ export async function renderNotificationsView(root, onUnreadChange) {
                         <strong>${escapeHtml(display.title)}</strong>
                         <span class="badge ${isRead ? 'badge-neutral' : 'badge-info'}">${isRead ? 'Đã đọc' : 'Chưa đọc'}</span>
                       </div>
-                      <div class="muted">${display.context ? escapeHtml(display.context)+' · ' : ''}${escapeHtml(formatTime(n.created_at))}</div>
+                      <div class="muted">${display.context ? escapeHtml(display.context)+' · ' : ''}${escapeHtml(formatInboxSentAt(n.created_at))}</div>
                     </div>
                   `;
                 })
@@ -1004,7 +1159,7 @@ export async function renderNotificationsView(root, onUnreadChange) {
                   !isUnreadNotification(selected) ? 'Đã đọc' : 'Chưa đọc'
                 }</span>
               </div>
-              <p class="muted">${escapeHtml(notificationDisplay(selected).context)} · ${escapeHtml(formatTime(selected.created_at))}</p>
+              <p class="muted">${escapeHtml(notificationDisplay(selected).context)} · ${escapeHtml(formatInboxSentAt(selected.created_at))}</p>
               <p><strong>Bản xem trước đẩy:</strong> Bạn có thông báo mới</p>
               <p>${escapeHtml(selected.body || 'Vui lòng mở hồ sơ để xem chi tiết được cấp quyền.')}</p>
               <div id="noti-target-alert" class="inline-notice notice-warn" role="alert" hidden></div>
@@ -1025,49 +1180,13 @@ export async function renderNotificationsView(root, onUnreadChange) {
       }
     `;
 
-    focusHeadingOrMain();
-    if (cache.scrollY) {
-      window.scrollTo(0, cache.scrollY);
-      cache.scrollY = 0;
-    }
-
-    root.querySelector('#btn-noti-reload')?.addEventListener('click', () => load());
-
-    root.querySelector('#btn-enable-push')?.addEventListener('click', async () => {
-      let perm = 'granted';
-      if (typeof window.Notification !== 'undefined' && typeof window.Notification.requestPermission === 'function') {
-        try {
-          perm = await window.Notification.requestPermission();
-        } catch {
-          perm = 'denied';
-        }
-      }
-      if (perm === 'denied') {
-        pushStatusNote = 'Trình duyệt đang từ chối quyền thông báo đẩy. Bạn vẫn có thể sử dụng hộp thư thông báo bình thường.';
-        render();
-        return;
-      }
-      const tokenStr = `web_token_${appState.user.id}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-      const regRes = await apiRequest('/api/notifications/register_token', {
-        method: 'POST',
-        body: { fcm_token: tokenStr, device_type: 'web' },
-      });
-      if (!regRes.ok) {
-        showToast(regRes.message, 'error');
-        return;
-      }
-      pushRegistered = true;
-      pushStatusNote = 'Đã đăng ký token thiết bị web vào phiên hiện tại (POST /api/notifications/register_token). Dịch vụ gửi push ngoài cần xác minh riêng.';
-      showToast('Đã đăng ký nhận thông báo cho phiên này', 'success');
-      render();
-    });
-
     const panel = root.querySelector('#noti-detail-panel');
     panel?.addEventListener('notice-read', (event) => {
       const item = items.find((n)=>String(n.id)===event.detail);
-      if (item && !panel.hidden) {item.is_read='1';render();}
+      if (!item) return;
+      item.is_read = '1';
+      if (cache.read === 'unread') void load(); else renderResults();
     });
-    let opening = false;
     async function openItem(item) {
       if (!item || opening) return;
       opening = true;
@@ -1082,9 +1201,10 @@ export async function renderNotificationsView(root, onUnreadChange) {
             else showToast(message,'warn');
           });
         } else {
-          render();
-          await markNotificationRead(item,onUnreadChange);
-          if (window.location.pathname === '/notifications' && cache.selectedId === String(item.id)) render();
+          renderResults();
+          const marked = await markNotificationRead(item,onUnreadChange);
+          if (!inView() || !items.includes(item)) return;
+          if (marked && cache.read === 'unread') void load(); else renderResults();
         }
       } finally {opening = false;}
     }
@@ -1111,22 +1231,24 @@ export async function renderNotificationsView(root, onUnreadChange) {
     root.querySelector('#btn-noti-delete')?.addEventListener('click', async (e) => {
       const ok = await confirmDialog({
         title: 'Xóa thông báo?',
-        message: `Xóa mục "${notificationDisplay(selected).title}" (${formatTime(selected.created_at)}) khỏi hộp thư?`,
+        message: `Xóa mục "${notificationDisplay(selected).title}" (${formatInboxSentAt(selected.created_at)}) khỏi hộp thư?`,
         confirmLabel: 'Xóa thông báo',
         danger: true,
         opener: e.currentTarget,
       });
-      if (!ok) return;
+      if (!ok || !inView()) return;
       const res = await apiRequest(`/api/notifications/${encodeURIComponent(selected.id)}`, { method: 'DELETE' });
       if (!res.ok) {
         showToast(res.message, 'error');
         return;
       }
+      if (!inView()) return;
       showToast('Đã xóa thông báo', 'success');
-      cache.selectedId = null;
-      await load();
+      if (cache.selectedId === String(selected.id)) cache.selectedId = null;
+      await load(true);
     });
   };
 
-  await load();
+  mount();
+  await load(true);
 }

@@ -302,7 +302,11 @@ export async function apiRequest(
     };
   }
 
-  const json = await res.json();
+  let json;
+  try { json=await res.json(); } catch { json=null; }
+  if(!json || typeof json!=='object'){
+    return {ok:false,code:9999,rawMessage:'Invalid JSON response',message:'Không đọc được phản hồi máy chủ. Vui lòng thử lại.',data:null,status:res.status};
+  }
   const code = Number(json.code);
 
   if ((code === 9998 || res.status === 401) && shouldAttemptRefresh(path, skipAuth, _retried, reqEpoch)) {

@@ -42,11 +42,30 @@ export async function templateDetail(code:string) {
 async function list(c:Context) {
   const page=id(c.query.page ?? 1), limit=id(c.query.limit ?? 100);
   check(limit<=100 && Number.isSafeInteger(page*limit));
-  const items=await templatesInstalled()?await sql('SELECT * FROM templates ORDER BY code_template'):
-    await sql(`${nativeTemplates} SELECT code_template,name,description,version,is_active,record_type,created_at,updated_at FROM available`,[c.actor.role==='admin',c.actor.person]);
-  items.sort((a,b)=>a.code_template.localeCompare(b.code_template));
-  c.extra.total=items.length;
-  return items.slice((page-1)*limit,page*limit);
+  const keyword=c.query.keyword ?? '';
+  check(typeof keyword==='string' && keyword.length<=100);
+  const norm=(v:any)=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[đĐ]/g,'d').toLowerCase();
+  const terms=norm(keyword).trim().split(/\s+/).filter(Boolean);
+  const legacy=await templatesInstalled();
+  const prefix=legacy?'WITH available AS (SELECT * FROM templates)':nativeTemplates;
+  const params:any[]=legacy?[]:[c.actor.role==='admin',c.actor.person];
+  const idx=params.length+1;
+  // A single scoped snapshot supplies the count and page. Match literal, accent-insensitive
+  // tokens across metadata. Never enumerate templates from a different visibility scope.
+  const source="concat_ws(' ',code_template,name,description,version,record_type,case when is_active::text='1' then 'Hoạt động' else 'Tạm ẩn' end)";
+  const folded=`lower(translate(normalize(${source},NFD),'đĐ\u0300\u0301\u0303\u0309\u0323\u0306\u0302\u031b','dd'))`;
+  const r=await one(`${prefix}, filtered AS (
+    SELECT * FROM available WHERE NOT EXISTS (
+      SELECT 1 FROM unnest($${idx}::text[]) AS tokens(term) WHERE strpos(${folded},term)=0
+    )
+  ), page_rows AS (
+    SELECT * FROM filtered ORDER BY code_template COLLATE "C" LIMIT $${idx+1} OFFSET $${idx+2}
+  )
+  SELECT (SELECT count(*) FROM filtered)::int AS total,
+    coalesce((SELECT json_agg(to_jsonb(page_rows)${legacy?'':" - 'ma_mau'"} ORDER BY code_template COLLATE "C") FROM page_rows),'[]'::json) AS items`,
+    [...params,terms,limit,(page-1)*limit]);
+  c.extra.total=r.total;
+  return r.items;
 }
 
 async function templatesInstalled() {

@@ -1,10 +1,11 @@
 import { publicContact } from './site-contact.js';
 import { escapeHtml } from './api.js';
+import {bindSearchInput,createLiveSearch,matchesSearch,searchSpinner} from './live-search.js';
 import { icon } from './ui-kit.js';
 
 const el = id => document.getElementById(id);
 let current = null, navItems = [], gotoPath, owner = '', photo = '', generation = 0;
-let compact = false, reduceMotion = false;
+let compact = false, reduceMotion = false, toolSearch;
 function initials(name) { return String(name || '').trim().split(/\s+/u).filter(Boolean).slice(-2).map(w=>[...w][0]).join('').toLocaleUpperCase('vi') || '•'; }
 export function avatar(user) {
   return photo && owner === user?.role + ':' + user?.id ?
@@ -12,7 +13,7 @@ export function avatar(user) {
     '<span class="md-avatar" aria-hidden="true">'+escapeHtml(initials(user?.name))+'</span>';
 }
 function dropPhoto() { if (photo) URL.revokeObjectURL(photo); photo=''; generation++; }
-function clearSearch(){ el('md-results').hidden=true; el('md-results').replaceChildren(); el('md-query').value=''; }
+function clearSearch(){ toolSearch?.cancel();el('md-results').removeAttribute('aria-busy'); el('md-results').hidden=true; el('md-results').replaceChildren(); el('md-query').value='';el('md-query').dispatchEvent(new Event('live-search-reset')); }
 function displayContact() {
   el('md-org').textContent = publicContact.organization;
   const box=el('md-contact-line'); box.replaceChildren();
@@ -26,19 +27,25 @@ export function setupShell(navigate) {
   gotoPath=navigate;
   displayContact();
   const field=el('md-query'), results=el('md-results'), dialog=el('md-dialog');
-  const norm=v=>v.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replaceAll('đ','d').trim();
   function resultsList() {
     if(!current) return;
-    const q=norm(field.value);
-    const hits=navItems.filter(it=>norm(it.label).includes(q));
+    const q=field.value.trim();
+    const hits=navItems.filter(it=>matchesSearch(q,it.label));
+    results.removeAttribute('aria-busy');
     results.replaceChildren();
     const title=document.createElement('strong'); title.textContent=q?'Kết quả tìm công cụ':'Công cụ trong không gian này'; results.append(title);
     for(const hit of hits){const b=document.createElement('button');b.type='button';b.textContent=hit.label;b.addEventListener('click',()=>{ clearSearch();gotoPath(hit.path); });results.append(b);}
     if(!hits.length){const p=document.createElement('p');p.textContent='Không tìm thấy công cụ phù hợp.';results.append(p);}
     results.hidden=false;
   }
-  field.addEventListener('focus',resultsList);field.addEventListener('input',resultsList);
-  field.addEventListener('keydown',e=>{ if(e.key==='ArrowDown'){e.preventDefault();results.querySelector('button')?.focus();} if(e.key==='Enter'){e.preventDefault();results.querySelector('button')?.click();} });
+  toolSearch=createLiveSearch({
+    delay:100,
+    pending(){if(current){results.innerHTML=searchSpinner();results.hidden=false;results.setAttribute('aria-busy','true');}},
+    run(_,{isCurrent}){if(isCurrent() && document.activeElement===field)resultsList();},
+  });
+  field.addEventListener('focus',resultsList);
+  bindSearchInput(field,value=>void toolSearch.schedule(value));
+  field.addEventListener('keydown',e=>{ if(e.isComposing||e.keyCode===229)return; if(e.key==='ArrowDown'){e.preventDefault();results.querySelector('button')?.focus();} if(e.key==='Enter'){e.preventDefault();results.querySelector('button')?.click();} });
   document.addEventListener('keydown',e=>{
     if(e.defaultPrevented || !current || dialog.open || document.querySelector('#dialog-root:not([hidden])') || el('app-header').inert) return;
     if(e.key==='/' && !e.ctrlKey&&!e.metaKey&&!e.altKey && !e.target.closest('input,textarea,select,[contenteditable]')){e.preventDefault();field.focus();}

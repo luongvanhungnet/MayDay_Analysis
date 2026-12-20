@@ -53,3 +53,7 @@ form[id^="studio-"] [data-suggest-code] {margin:.35rem 0 .15rem .4rem}
 .lab-catalog-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:10px 14px}
 .lab-catalog-fields .field{min-width:0}
 @media(max-width:740px){.lab-catalog-fields{grid-template-columns:minmax(0,1fr)}}
+
+/* Optional narrative values stay empty; the hint is not submitted. */
+[data-empty-note]::placeholder{color:var(--color-text-muted,#506778);opacity:1}
+[data-empty-note]:focus::placeholder{opacity:0}

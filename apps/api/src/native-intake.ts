@@ -1,6 +1,8 @@
-import {Actor, Context, check, configuredClinicBranch, id, one, required, sql, staffBranch, str, tx} from './core';
+import {Actor, Context, check, fail, configuredClinicBranch, id, one, required, sql, staffBranch, str, tx} from './core';
 import {nativeRecordFrom} from './native';
 import {nativeTemplateSections} from './native-template-studio';
+import {createInitialDoctorEncounter} from './doctor-intake-encounter';
+import {applyIntakeVisitType,hasIntakeVisitQuestion} from './native-intake-visit-type';
 
 async function branchFor(actor:Actor,person:number){
   if(actor.role!=='patient')return staffBranch(actor.person);
@@ -48,13 +50,17 @@ export async function nativeIntake(c:Context){
         and trang_thai='DANG_DUNG' and pham_vi_chia_se='CONG_KHAI' order by ten_mau,ma_code`),
       branchFor(actor,patient.person),
     ]);
-    return {templates,screening:screening.form,can_submit:branch!=null};
+    return {templates,screening:screening.form,can_submit:branch!=null,visit_type_configured:hasIntakeVisitQuestion(screening.form)};
   }
   check(method==='POST',9992);
+  check(body.accept_and_edit==null||typeof body.accept_and_edit==='boolean',1003);
+  const acceptAndEdit=body.accept_and_edit===true;
+  if(acceptAndEdit)check(actor.role==='doctor',1009);
   const kind=actor.role==='doctor'?(body.record_type??'TUY_CHINH'):'TUY_CHINH';
-  check(['CAP','MAN','TUY_CHINH'].includes(kind));
-  required(body,'screening_version','screening_answers',...(kind==='TUY_CHINH'?['template_id']:[]));
-  const code=kind==='TUY_CHINH'?str(body.template_id,50):null,version=id(body.screening_version);
+  check(kind==='CAP'||kind==='MAN'||kind==='TUY_CHINH');
+  const usesTemplate=kind==='TUY_CHINH'||acceptAndEdit;
+  required(body,'screening_version','screening_answers',...(usesTemplate?['template_id']:[]),...(acceptAndEdit?['template_version']:[]));
+  const code=usesTemplate?str(body.template_id,50):null,version=id(body.screening_version);
   const answers=body.screening_answers;
   check(answers&&typeof answers==='object'&&!Array.isArray(answers),1003);
   check(Object.keys(answers).length<=200,1004);
@@ -69,8 +75,22 @@ export async function nativeIntake(c:Context){
       and trang_thai='DANG_DUNG' and pham_vi_chia_se='CONG_KHAI' for share`,[code]);
     check(code==null||template,9992);
     if(body.template_version!=null)check(template&&String(template.ma_mau)===String(id(body.template_version)),1010);
+    if(acceptAndEdit){
+      check(await one('select 1 from cauhoi where ma_mau=$1 limit 1',[template.ma_mau]),1004);
+      // This fast path leaves no pending record, so the existing pending guard
+      // alone cannot catch a repeated request after an uncertain network result.
+      const existing=await one(`select h.ma_ho_so from hosobenhan h
+        join phienkham p on p.ma_ho_so=h.ma_ho_so
+        where h.ma_benh_nhan=$1 and h.trang_thai='in_progress' and h.loai_benh_an=$2
+          and p.ma_mau=$3 and p.ma_bac_si=$4
+          and not exists (select 1 from phienkham newer where newer.ma_ho_so=h.ma_ho_so and newer.lan_kham_thu>p.lan_kham_thu)
+        order by h.ma_ho_so desc limit 1`,[patient.person,kind,template.ma_mau,actor.person]);
+      if(existing)fail(1010,{intake_conflict:'active_match',existing_medical_record_id:existing.ma_ho_so});
+    }
     const form=(await one('select fn_bo_cau_hoi_phan_loai() as form')).form;
     check(form&&form.ma_mau===version,1010);
+    const intakeVisit=applyIntakeVisitType(form,answers,body.visit_type,acceptAndEdit);
+    check(Object.keys(intakeVisit.answers).length<=200,1004);
     const record=await one(`insert into hosobenhan(ma_benh_nhan,loai_benh_an,trang_thai,ma_mau_ban_dau)
       values($1,$2,'pending',$3) returning ma_ho_so`,[patient.person,kind,template?.ma_mau??null]);
     if(kind==='CAP')await sql('insert into benhanmaydaycap(ma_ho_so) values($1)',[record.ma_ho_so]);
@@ -79,9 +99,10 @@ export async function nativeIntake(c:Context){
       values($1,$2,$3,$4) returning ma_phieu`,[version,patient.person,record.ma_ho_so,actor.person]);
     // Intake captures responses for the clinician. Native classification results require an approved ruleset.
     try{
-      await sql('select fn_luu_cau_tra_loi($1,$2::jsonb)',[formRow.ma_phieu,JSON.stringify(answers)]);
+      await sql('select fn_luu_cau_tra_loi($1,$2::jsonb)',[formRow.ma_phieu,JSON.stringify(intakeVisit.answers)]);
       await sql('select fn_kiem_tra_cau_bat_buoc($1)',[formRow.ma_phieu]);
     }catch(e:any){if(e.code==='P0001')check(false,1004);throw e;}
-    return {medical_record_id:record.ma_ho_so,status:'pending'};
+    if(acceptAndEdit)await createInitialDoctorEncounter(actor,record.ma_ho_so,kind,template.ma_mau,intakeVisit.visitType);
+    return {medical_record_id:record.ma_ho_so,status:acceptAndEdit?'in_progress':'pending'};
   });
 }

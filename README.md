@@ -54,4 +54,6 @@ Mẫu **Phiếu khám mề đay – Chuyên môn** (`KHAM_MAY_DAY_CHUYEN_MON`) c
 
 Phiếu khám dùng schema PostgreSQL hiện có. Backend lưu phiếu và đáp án qua `phieutraloi`, `cautraloi` và `cautraloiluachon`.
 
+Xem [cấu hình lựa chọn Khám lần đầu / Đã từng khám](docs/NATIVE_INTAKE_VISIT_TYPE.md) cho luồng tiếp nhận trên schema gốc.
+
 Nhà cung cấp OTP nhận HTTPS POST với `phone`, `otp` và `expires_in` qua `OTP_DELIVERY_URL`. Nếu có, `OTP_DELIVERY_TOKEN` sẽ được gửi làm Bearer token. Chế độ kiểm thử dùng adapter cục bộ. Backend lưu và quản lý nội dung thông báo, thiết bị đăng ký FCM và tệp ảnh cục bộ. Việc kết nối dịch vụ gửi push cần được kiểm thử riêng. Quy tắc phân loại bệnh án cần được bác sĩ cung cấp trước khi dùng thực tế.

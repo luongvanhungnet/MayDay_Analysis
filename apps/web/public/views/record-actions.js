@@ -41,7 +41,7 @@ export function uploadRecordImages(recordId, userId, opener, reload) {
   editRecord({
     title: 'Tải ảnh vào hồ sơ', opener, reload,
     fields: input('rec-upload-files', 'Ảnh JPG, PNG hoặc WebP', '<input id="rec-upload-files" name="files" type="file" accept="image/jpeg,image/png,image/webp" multiple required>')
-      + input('rec-upload-desc', 'Mô tả', '<input id="rec-upload-desc" name="description" type="text" maxlength="255">'),
+      + input('rec-upload-desc', 'Mô tả', '<input id="rec-upload-desc" name="description" type="text" maxlength="255" data-empty-note placeholder="Không có">'),
     save(form) {
       const files = form.getAll('files');
       if (files.length > 10 || files.some(file => file.size === 0 || file.size > 10 * 1024 * 1024)) {
@@ -79,7 +79,7 @@ export function editRecordLesion({ recordId, episode, location, addLocation, ope
   editRecord({
     title: `${exists ? 'Sửa' : 'Thêm'} ${isLocation ? 'vị trí tổn thương' : 'đợt tổn thương'}`, opener, reload,
     fields: input('rec-lesion-title', isLocation ? 'Vị trí cơ thể' : 'Tên đợt', `<input id="rec-lesion-title" name="${key}" value="${escapeHtml(current)}" maxlength="100" required>`)
-      + (isLocation ? '' : input('rec-lesion-desc', 'Mô tả', `<textarea id="rec-lesion-desc" name="description" maxlength="1000">${escapeHtml(episode?.description || '')}</textarea>`)),
+      + (isLocation ? '' : input('rec-lesion-desc', 'Mô tả', `<textarea id="rec-lesion-desc" name="description" maxlength="1000" data-empty-note placeholder="Không có">${escapeHtml(episode?.description || '')}</textarea>`)),
     save: form => {
       if (!form.get(key).trim()) return { ok: false, message: 'Vui lòng nhập tên trước khi lưu.' };
       return apiRequest(rowId ? `${path}/${encodeURIComponent(rowId)}` : path, {

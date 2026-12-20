@@ -32,10 +32,11 @@ try {
     else if(p==='/api/answer-images/1')data=seq(8,i=>({id:i,attachment_id:i,option_value:'Ảnh '+i}));
     else if(p==='/api/image-attachments/record/211')data=seq(25,i=>({attachment_id:i,file_name:'Ảnh hồ sơ '+i}));
     else if(p==='/api/lab-results/211')data=seq(nLabs,i=>({id:i,test_name:'Xét nghiệm '+i,lab_request_id:100+i}));
+    else if(p.startsWith('/api/uas7-scores/week/'))data={items:[]};
     else if(p==='/api/lesion-episodes/record/211')data=seq(6,i=>({episode_id:i,name:'Đợt '+i}));
     else if(/^\/api\/lesion-episodes\/\d+$/.test(p)){
       const ep=Number(p.split('/').pop());
-      data={episode_id:ep,name:'Đợt '+ep,locations:ep===6?seq(5,i=>({lesion_location_id:i,body_part:'Vị trí '+i,photos:i===5?seq(7,j=>({attachment_id:j,milestone:'start'})):[]})):[]};
+      data={episode_id:ep,name:'Đợt '+ep,created_at:ep===6?'2026-12-18T17:00:00Z':'2026-12-18T16:59:59Z',locations:ep===6?seq(5,i=>({lesion_location_id:i,body_part:'Vị trí '+i,photos:i===5?seq(7,j=>({attachment_id:j,milestone:'start'})):[]})):[]};
     }
     else if(p==='/api/medical_records/all')data={items:[record],total:1,page:1};
     else if(p.startsWith('/api/image-attachments/')&&/view|content/.test(p))return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==','base64')});
@@ -79,6 +80,16 @@ try {
   await next('episodes');await panel.getByText('Đợt 6',{exact:true}).waitFor();
   await next('locations-6');assert.equal(await panel.locator('.image-tile').count(),6);
   await next('photos-5');assert.equal(await panel.locator('.image-tile').count(),1);await panel.locator('[data-view-img="7"]').waitFor();
+  await page.fill('#rec-lesion-from','2026-12-19');
+  assert.equal(await panel.locator('#rec-lesion-results .initial-orbit').count(),1);
+  await panel.getByText('Đợt 6',{exact:true}).waitFor();
+  assert.equal(await panel.locator('.list-card').count(),1);
+  await tab('uas7');
+  const weekRequest=page.waitForRequest(r=>r.url().includes('start_date=2026-12-11')&&r.url().includes('medical_record_id=211'));
+  await page.fill('#rec-uas-start','2026-12-11');
+  assert.equal(await panel.locator('#rec-uas-results .initial-orbit').count(),1);
+  await weekRequest;await panel.locator('#rec-uas-results .day-card').first().waitFor();
+  assert.equal(await panel.locator('.day-card strong').first().textContent(),'2026-12-11');
   assert.deepEqual(errors,[]);console.log('PASS record read lists',width,native?'native':'compatibility');
   await page.close();
  }

@@ -1,3 +1,5 @@
+import {directoryFilter} from './directory-search.js';
+import {bindSearchInput,createLiveSearch,searchSpinner} from '../live-search.js';
 import {previewVisible, previewField, savePreviewInput} from './template-preview.js';
 import {accountFormHtml,accountFormValues,validateAccountForm,wireAccountForm,accountServerError} from './admin-account-form.js';
 import {listPage, listPageControls, attachListPagination} from './patient.js';
@@ -280,6 +282,30 @@ export async function renderAdminFacilitiesView(root) {
 
     focusHeadingOrMain();
 
+    directoryFilter(root,{
+      label:'Tìm chi nhánh, khoa, phòng, địa chỉ hoặc điện thoại',
+      children:[...root.children].filter(el=>!el.classList.contains('page-header')),
+      read:async signal=>{
+        const [deps,rms]=await Promise.all(['/api/departments','/api/rooms'].map(url=>apiRequest(url,{signal})));
+        if(!deps.ok||!rms.ok||!Array.isArray(deps.data)||!Array.isArray(rms.data))throw Error();
+        const byId=rows=>new Map(rows.map(r=>[String(r.id),r]));
+        const bs=byId(branches),ds=byId(deps.data);
+        const depRows=deps.data.filter(d=>bs.has(String(d.branch_id)));
+        const roomRows=rms.data.filter(r=>bs.has(String(ds.get(String(r.department_id))?.branch_id)));
+        const info=(...xs)=>xs.filter(Boolean).join(' · ');
+        return [
+          ...branches.map(b=>({title:b.name,subtitle:info('Chi nhánh',b.address,b.phone),keys:[b.id],b:b.id})),
+          ...depRows.map(d=>({title:d.name,subtitle:info('Khoa',bs.get(String(d.branch_id))?.name,d.description),keys:[d.id],b:d.branch_id,d:d.id})),
+          ...roomRows.map(r=>{const d=ds.get(String(r.department_id));return {title:r.name,subtitle:info('Phòng',bs.get(String(d.branch_id))?.name,d.name,r.description),keys:[r.id],b:d.branch_id,d:d.id,r:r.id};})
+        ];
+      },
+      pick:async hit=>{
+        cache.branchId=String(hit.b);cache.departmentId=String(hit.d||'');cache.roomId=String(hit.r||'');
+        for(const key of ['fac-br','fac-dep','fac-room'])delete positions[key];
+        await load();
+      }
+    });
+
     for (const page of [branchPage,depPage,roomPage]) page.bind(render);
     root.querySelector('#btn-go-users').addEventListener('click', () => navigate('/admin/users'));
 
@@ -552,73 +578,42 @@ export async function renderAdminUsersView(root) {
     return found ? found.name : roleKeyFromId(rid);
   };
 
-  const load = async ({searching=false, previous=null} = {}) => {
-    const filter=root.querySelector('#u-filter');
-    if (searching && filter) {
-      root.querySelector('#u-search-error').hidden = true;
-      filter.setAttribute('aria-busy','true');
-      const submit=filter.querySelector('[type="submit"]');
-      submit.innerHTML='<span class="md-mini-spinner" aria-hidden="true"></span> Đang tìm…';
-      for(const field of filter.elements)field.disabled=true;
-      const results=root.querySelector('#u-results'); if(results)results.inert=true;
-    } else root.innerHTML = renderSkeleton('Đang tải danh sách tài khoản...');
-    const pendingView = root.firstElementChild;
-    const stillHere = () => root.firstElementChild === pendingView && location.pathname === '/admin/users';
-    const qs = new URLSearchParams({ page: String(cache.page), limit: String(PAGE_LIMIT) });
-    if (cache.roleId && cache.roleId !== 'all') qs.set('role_id', String(cache.roleId));
-
-    if (cache.keyword) qs.set('keyword',cache.keyword);
-
-    const requestOptions = { signal: AbortSignal.timeout(10000) };
-    const [uRes, rRes, brRes, depRes, rmRes] = await Promise.all([
-      apiRequest(`/api/admin/users?${qs.toString()}`, requestOptions),
-      apiRequest('/api/roles', requestOptions),
-      apiRequest('/api/branches', requestOptions),
-      apiRequest('/api/departments', requestOptions),
-      apiRequest('/api/rooms', requestOptions),
-    ]);
-
-    if (!stillHere()) return;
-    if (!uRes.ok) {
-      if (searching && filter && previous) {
-        Object.assign(cache, previous);
-        filter.removeAttribute('aria-busy');
-        const submit = filter.querySelector('[type="submit"]');
-        submit.textContent = 'Tìm tài khoản';
-        for (const field of filter.elements) field.disabled = false;
-        const results = root.querySelector('#u-results');
-        if (results) results.inert = false;
-        const alert = root.querySelector('#u-search-error');
-        alert.textContent = 'Chưa cập nhật được kết quả. Danh sách dưới đây vẫn là kết quả trước đó; hãy thử lại.';
-        alert.hidden = false;
-        filter.querySelector('#u-keyword').focus();
-      } else {
-        root.innerHTML = `<div class="card"><h1 class="page-title">Tài khoản &amp; Phân công nhân viên</h1>
-          <div class="inline-notice notice-danger" role="alert">${escapeHtml(uRes.message)}</div>
-          <button type="button" id="u-retry" class="btn btn-outline btn-sm">Thử lại</button></div>`;
-        root.querySelector('#u-retry').addEventListener('click', () => load());
-      }
+  function pendingUsers(){
+    const results=root.querySelector('#u-results');
+    if(results)results.innerHTML=searchSpinner();
+    const err=root.querySelector('#u-search-error');if(err)err.hidden=true;
+  }
+  const live=createLiveSearch({pending:pendingUsers,run:async(_,ticket)=>load({searching:true,ticket})});
+  const load = async ({searching=false,ticket=null} = {}) => {
+    if(!searching){live.cancel();root.innerHTML=renderSkeleton('Đang tải danh sách tài khoản...');}
+    const marker=root.firstElementChild;
+    const current=()=>root.firstElementChild===marker && (!ticket || ticket.isCurrent()) && location.pathname==='/admin/users';
+    const qs=new URLSearchParams({page:String(cache.page),limit:String(PAGE_LIMIT)});
+    if(cache.roleId && cache.roleId!=='all')qs.set('role_id',cache.roleId);
+    if(cache.active==='0'||cache.active==='1')qs.set('active',cache.active);
+    if(cache.keyword?.trim())qs.set('keyword',cache.keyword.trim());
+    const opts={signal:ticket ? AbortSignal.any([ticket.signal,AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000)};
+    const refs=searching?[]:['/api/roles','/api/branches','/api/departments','/api/rooms'];
+    const [uRes,...references]=await Promise.all([apiRequest(`/api/admin/users?${qs}`,opts),...refs.map(url=>apiRequest(url,opts))]);
+    if(!current())return;
+    if(!uRes.ok){
+      const results=searching?root.querySelector('#u-results'):root;
+      results.innerHTML=`<div class="card"><div class="inline-notice notice-danger" role="alert">${escapeHtml(uRes.message)}</div><button type="button" class="btn btn-outline btn-sm">Thử lại</button></div>`;
+      results.querySelector('button').onclick=()=>searching?live.schedule(null,{immediate:true}):load();
       return;
     }
-
-    users = Array.isArray(uRes.data) ? uRes.data : [];
-    totalUsers = Number(uRes.total ?? users.length);
-    roles = rRes.ok && Array.isArray(rRes.data) ? rRes.data : [];
-    branches = brRes.ok && Array.isArray(brRes.data) ? brRes.data : [];
-    allDepts = depRes.ok && Array.isArray(depRes.data) ? depRes.data : [];
-    allRooms = rmRes.ok && Array.isArray(rmRes.data) ? rmRes.data : [];
-
-    selectedDetail = null;
-    if (cache.selectedId && !users.some((u) => String(u.user_id) === String(cache.selectedId))) {
-      cache.selectedId = null;
+    users=Array.isArray(uRes.data)?uRes.data:[];totalUsers=Number(uRes.total??users.length);
+    if(!searching)[roles,branches,allDepts,allRooms]=references.map(r=>r.ok&&Array.isArray(r.data)?r.data:[]);
+    selectedDetail=null;
+    if(cache.selectedId&&!users.some(u=>String(u.user_id)===String(cache.selectedId)))cache.selectedId=null;
+    if(cache.selectedId){
+      const det=await apiRequest(`/api/admin/users/${encodeURIComponent(cache.selectedId)}`,opts);
+      if(!current())return;
+      selectedDetail=det.ok?det.data:null;
     }
-    if (cache.selectedId) {
-      const det = await apiRequest(`/api/admin/users/${encodeURIComponent(cache.selectedId)}`, requestOptions);
-      if (!stillHere()) return;
-      selectedDetail = det.ok ? det.data : null;
-    }
-    render();
-    if (searching) root.querySelector('#u-keyword')?.focus();
+    // Keep the actual control (and IME, caret, focus) mounted while updating results.
+    const keep=searching?root.querySelector('#u-filter'):null;
+    render(keep);
   };
 
   const renderCascadeSelectsHtml = (prefix, init = {}) => {
@@ -692,14 +687,14 @@ export async function renderAdminUsersView(root) {
     return [b, d, r].filter(Boolean).join(' → ');
   };
 
-  const render = () => {
+  const render = (keep=null) => {
     const totalPages = Math.max(1, Math.ceil(totalUsers / PAGE_LIMIT));
     const selRoleKey = selectedDetail ? roleKeyById(selectedDetail.role_id) : '';
     const isSelf = selectedDetail && Number(selectedDetail.user_id) === Number(appState.user.id);
     const staffRoles = roles.filter((r) => !['admin', 'patient'].includes(r.name));
     const nonAdminRoles = roles.filter((r) => r.name !== 'admin');
 
-    root.innerHTML = `
+    const html = `
       <div class="page-header">
         <div class="page-header-left">
           <h1 class="page-title">Tài khoản &amp; Phân công nhân viên</h1>
@@ -715,7 +710,7 @@ export async function renderAdminUsersView(root) {
       <div class="card">
         <form id="u-filter" class="filter-bar" role="search" aria-label="Tìm tài khoản">
           <div class="field">
-            <label for="u-keyword">Tên hoặc số điện thoại</label>
+            <label for="u-keyword">Tên, số điện thoại hoặc mã tài khoản</label>
             <input id="u-keyword" type="search" maxlength="100" autocomplete="off" placeholder="Ví dụ: Nguyễn An hoặc 4 số cuối" value="${escapeHtml(cache.keyword||'')}" />
           </div>
           <div class="field">
@@ -730,8 +725,10 @@ export async function renderAdminUsersView(root) {
                 .join('')}
             </select>
           </div>
-          <button type="submit" class="btn btn-primary btn-sm">Tìm tài khoản</button>
-          ${cache.keyword || cache.roleId !== 'all' ? '<button type="button" id="u-clear" class="btn btn-outline btn-sm">Xóa bộ lọc</button>' : ''}
+          <div class="field"><label for="u-active">Trạng thái</label><select id="u-active">
+            <option value="">Tất cả</option><option value="1" ${cache.active==='1'?'selected':''}>Hoạt động</option>
+            <option value="0" ${cache.active==='0'?'selected':''}>Ngừng hoạt động</option></select></div>
+          <button type="button" id="u-clear" class="btn btn-outline btn-sm">Xóa bộ lọc</button>
         </form>
         <div id="u-search-error" class="inline-notice notice-danger filter-context-help" role="alert" hidden></div>
       </div>
@@ -849,22 +846,25 @@ export async function renderAdminUsersView(root) {
       </div>
     `;
 
-    focusHeadingOrMain();
-
+    if(keep && keep.isConnected){
+      const dom=document.createElement('template');dom.innerHTML=html;
+      // Keep header/filter but replace the result nodes (and their listeners).
+      root.querySelector('#u-results').replaceWith(dom.content.querySelector('#u-results'));
+    } else {root.innerHTML=html;focusHeadingOrMain();}
+    if(!keep){
     root.querySelector('#btn-go-templates').addEventListener('click', () => navigate('/admin/templates'));
     const filter=root.querySelector('#u-filter');
-    const apply=async(clear=false)=>{
-      if(filter.getAttribute('aria-busy')==='true')return;
-      const previous = {...cache};
-      cache.keyword = clear ? '' : filter.querySelector('#u-keyword').value.trim();
-      cache.roleId = clear ? 'all' : filter.querySelector('#u-filter-role').value;
-      cache.page = 1;
-      cache.selectedId = null;
-      await load({searching:true,previous});
+    const apply=(clear=false)=>{
+      const kw=filter.querySelector('#u-keyword'), role=filter.querySelector('#u-filter-role'),active=filter.querySelector('#u-active');
+      if(clear){role.value='all';active.value='';if(kw.value){kw.value='';kw.dispatchEvent(new Event('input'));return;}}
+      cache.keyword=kw.value;cache.roleId=role.value;cache.active=active.value;cache.page=1;cache.selectedId=null;
+      live.schedule(null);
     };
     filter.addEventListener('submit',e=>{e.preventDefault();apply();});
-    filter.querySelector('#u-filter-role').addEventListener('change',()=>apply());
-    filter.querySelector('#u-clear')?.addEventListener('click',()=>apply(true));
+    bindSearchInput(filter.querySelector('#u-keyword'),()=>apply());
+    filter.addEventListener('change',e=>{if(e.target.matches('select'))apply();});
+    filter.querySelector('#u-clear').addEventListener('click',()=>apply(true));
+    }
 
     root.querySelectorAll('[data-select-user]').forEach((el) => {
       if (el.matches('[role=button]')) el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();el.click();}});
@@ -1023,7 +1023,7 @@ export async function renderAdminUsersView(root) {
     });
 
     // Create Staff (/api/auth/create-staff)
-    root.querySelector('#btn-add-staff').addEventListener('click', (e) => {
+    if(!keep)root.querySelector('#btn-add-staff').addEventListener('click', (e) => {
       const defBr = branches[0]?.id || '';
       const defDep = allDepts.find((d) => String(d.branch_id) === String(defBr))?.id || '';
       const defRm = allRooms.find((r) => String(r.department_id) === String(defDep))?.id || '';
@@ -1102,7 +1102,7 @@ export async function renderAdminUsersView(root) {
     });
 
     // General accounts do not receive a clinic assignment here.
-    root.querySelector('#btn-add-user').addEventListener('click', (e) => {
+    if(!keep)root.querySelector('#btn-add-user').addEventListener('click', (e) => {
       openDialog({
         title: 'Thêm tài khoản',
         opener: e.currentTarget,
@@ -1296,6 +1296,21 @@ export async function renderAdminRolesView(root) {
 
     focusHeadingOrMain();
 
+    directoryFilter(root,{
+      label:'Tìm vai trò hoặc quyền theo tên, mã, mô tả',
+      children:[...root.children].filter(el=>!el.classList.contains('page-header')),
+      read:async()=>[
+        ...roles.map(r=>({id:r.id,kind:'role',title:roleLabelFromKey(r.name),subtitle:['Vai trò',r.name,r.description].filter(Boolean).join(' · ')})),
+        ...permissions.map(p=>({id:p.id,kind:'permission',title:p.name,subtitle:['Quyền',p.description].filter(Boolean).join(' · ')}))
+      ],
+      pick:async hit=>{
+        if(hit.kind==='role'){selectedRoleId=hit.id;positions['ar-roles']=1+Math.floor(roles.findIndex(x=>x.id===hit.id)/8);await load();return;}
+        positions['ar-perms']=1+Math.floor(permissions.findIndex(x=>x.id===hit.id)/8);
+        render();
+        const dest=[...root.querySelectorAll('[data-edit-perm]')].find(b=>b.dataset.editPerm===String(hit.id));dest?.focus();
+      }
+    });
+
     for (const page of [rolePage,grantsPage,permPage]) page.bind(render);
     const grantChoice=root.querySelector('#grant-perm-sel');
     if(grantChoice){
@@ -1478,21 +1493,33 @@ export async function renderAdminTemplatesListView(root) {
   let items = [];
   let total = 0;
 
-  const load = async () => {
-    root.innerHTML = renderSkeleton('Đang tải danh sách mẫu phiếu...');
-    const res = await apiRequest(`/api/templates/all?page=${cache.page}&limit=${PAGE_LIMIT}`);
+  const live=createLiveSearch({
+    pending(){
+      const list=root.querySelector('#tpl-list-results');
+      if(list)list.innerHTML=searchSpinner();
+    },run:(_,ticket)=>load(ticket)
+  });
+  const load = async (ticket=null) => {
+    if(!ticket){live.cancel();root.innerHTML=renderSkeleton('Đang tải danh sách mẫu phiếu...');}
+    const marker=root.firstElementChild;
+    const query=new URLSearchParams({page:String(cache.page),limit:String(PAGE_LIMIT)});
+    if(cache.keyword?.trim())query.set('keyword',cache.keyword.trim());
+    const res=await apiRequest(`/api/templates/all?${query}`,{signal:ticket?AbortSignal.any([ticket.signal,AbortSignal.timeout(10000)]):AbortSignal.timeout(10000)});
+    if(!marker?.isConnected||!root.contains(marker)||ticket&&!ticket.isCurrent())return;
     if (!res.ok) {
-      root.innerHTML = `<div class="inline-notice notice-danger" role="alert">${escapeHtml(res.message)}</div>`;
+      const list=ticket?root.querySelector('#tpl-list-results'):root;
+      list.innerHTML=`<div class="inline-notice notice-danger" role="alert">${escapeHtml(res.message)}</div><button type="button" class="btn btn-outline">Thử lại</button>`;
+      list.querySelector('button').onclick=()=>ticket?live.schedule(null,{immediate:true}):load();
       return;
     }
     items = Array.isArray(res.data) ? res.data : [];
     total = Number(res.total ?? items.length);
-    render();
+    render(Boolean(ticket));
   };
 
-  const render = () => {
+  const render = (keep=false) => {
     const totalPages = Math.max(1, Math.ceil(total / PAGE_LIMIT));
-    root.innerHTML = `
+    const html = `
       <div class="page-header">
         <div class="page-header-left">
           <h1 class="page-title">Mẫu phiếu khám</h1>
@@ -1503,10 +1530,12 @@ export async function renderAdminTemplatesListView(root) {
         </div>
       </div>
 
-      <div class="card">
+      <div class="card"><label class="field">Tìm mẫu phiếu khám
+        <input id="tpl-search" type="search" maxlength="100" autocomplete="off" value="${escapeHtml(cache.keyword||'')}" placeholder="Tên, mã, mô tả, phiên bản hoặc trạng thái"></label></div>
+      <div class="card" id="tpl-list-results">
         ${
           items.length === 0
-            ? `<div class="empty-state">Chưa có mẫu phiếu nào.</div>`
+            ? `<div class="empty-state">${cache.keyword?.trim()?'Không tìm thấy mẫu phù hợp.':'Chưa có mẫu phiếu nào.'}</div>`
             : `<div class="card-list">
                 ${items
                   .map(
@@ -1539,7 +1568,15 @@ export async function renderAdminTemplatesListView(root) {
       </div>
     `;
 
-    focusHeadingOrMain();
+    if(keep){
+      const dom=document.createElement('template');dom.innerHTML=html;
+      root.querySelector('#tpl-list-results').replaceWith(dom.content.querySelector('#tpl-list-results'));
+    }else{
+      root.innerHTML=html;focusHeadingOrMain();
+      bindSearchInput(root.querySelector('#tpl-search'),value=>{
+        cache.keyword=value;cache.page=1;live.schedule(null);
+      });
+    }
 
     root.querySelectorAll('[data-open-tpl]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1558,7 +1595,7 @@ export async function renderAdminTemplatesListView(root) {
       await load();
     });
 
-    root.querySelector('#btn-create-tpl')?.addEventListener('click', (e) => {
+    if(!keep)root.querySelector('#btn-create-tpl')?.addEventListener('click', (e) => {
       openDialog({
         title: 'Tạo mẫu phiếu mới',
         opener: e.currentTarget,

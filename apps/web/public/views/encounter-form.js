@@ -4,6 +4,7 @@ function field(question, answer) {
   const id = `ea-${escapeHtml(question.question_id)}`;
   const value = escapeHtml(answer?.answer_text ?? '');
   const attributes = `id="${id}" data-encounter-input`;
+  const required = [true, 1, '1', 'true'].includes(question.is_required);
   let control;
 
   switch (question.type_question) {
@@ -34,9 +35,8 @@ function field(question, answer) {
       control = `<input ${attributes} type="date" value="${value}">`;
       break;
     default:
-      control = `<textarea ${attributes} rows="2" maxlength="2000">${value}</textarea>`;
+      control = `<textarea ${attributes} rows="2" maxlength="2000"${required ? '' : ' data-empty-note placeholder="Không có"'}>${value}</textarea>`;
   }
-  const required = [true, 1, '1', 'true'].includes(question.is_required);
   const label = escapeHtml(question.question_text)
     + (question.unit ? ` (${escapeHtml(question.unit)})` : '')
     + (required ? ' <span class="cw-required">Bắt buộc</span>' : '');

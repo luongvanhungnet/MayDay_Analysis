@@ -107,3 +107,19 @@
   #app-header .nav-item[aria-current] {outline:1px solid SelectedItem}
   .view-root > .page-header,#app-header,.auth-panel,.app-shell,.view-root .btn-primary {background:Canvas;color:CanvasText}
 }
+
+/* Search results never remain interactive beneath a loading state. */
+.live-search-progress {
+  min-height: 72px; display:flex; align-items:center; justify-content:center;
+  gap:.75rem; padding:.8rem; color:var(--color-text-secondary,#334e62);
+}
+.live-search-progress .initial-orbit { width:1.3rem; height:1.3rem; margin:0; flex:none; }
+.live-search-errors { padding:1rem; }
+.md-no-motion .live-search-progress .initial-orbit { animation:none; }
+@media (max-width:650px) {
+  form.live-search-filter {display:grid; grid-template-columns: minmax(0,1fr); align-items:stretch;}
+}
+.date-range{display:flex;flex-wrap:wrap;align-items:end;gap:.65rem;border:1px solid var(--color-border-subtle);border-radius:.65rem;padding:.6rem .85rem .8rem;margin:0 0 .85rem;min-width:0}
+.date-range legend{padding:0 .3rem;font-size:.86rem;font-weight:650;color:var(--color-text-secondary,#334e62)}
+.date-range .field{min-width:9rem;max-width:100%;flex:0 1 11rem}
+@media(max-width:480px){.date-range .field{flex:1 1 8rem}.date-range{padding:.5rem}}

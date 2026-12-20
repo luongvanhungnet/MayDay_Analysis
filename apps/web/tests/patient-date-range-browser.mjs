@@ -1,0 +1,83 @@
+// Real routed UI against isolated synthetic data; no requests to production.
+import assert from 'node:assert/strict';
+import {fileURLToPath} from 'node:url';
+import {createWebServer} from '../server.mjs';
+const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
+const server=createWebServer({apiUrl:'http://127.0.0.1:1',staticRoot:fileURLToPath(new URL('../dist',import.meta.url))});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));
+const base='http://127.0.0.1:'+server.address().port;
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||undefined});
+const date=(i,n)=>i===n?'2026-12-18T17:00:00Z':'2026-12-18T16:59:59Z';
+const seq=(n,fn)=>Array.from({length:n},(_,i)=>fn(i+1));
+const make=(kind)=>seq(16,i=>({score_date:i===16?'2026-12-19':'2026-12-18',daily_score:i,record_type:'MAN',status:'in_progress',
+  episode_id:i,name:'Đợt '+i,lesion_location_id:i,body_part:'Vùng cơ thể '+i,photo_id:i,attachment_id:i,milestone:'onset',
+  created_at:date(i,16),taken_at:date(i,16),medical_record_id:kind==='rec'?i:1,exam_date:i===16?'2026-12-19':'2026-12-18'}));
+const patient={user_id:4,role_id:8,full_name:'Bệnh nhân mô phỏng',phone:'0900000004',is_active:1};
+try{
+ for(const width of [1440,390]){
+   const page=await browser.newPage({viewport:{width,height:960},timezoneId:'America/Los_Angeles'});
+   page.setDefaultTimeout(8000);
+   const errs=[];page.on('pageerror',e=>errs.push(e.message));
+   const first='2026-12-10', latest='2026-12-11';
+   await page.route('**/api/**',async rt=>{
+     const u=new URL(rt.request().url()),p=u.pathname;
+     let data=[];
+     if(p==='/api/auth/login')data={token:'qa',refresh_token:'qa',user_info:patient};
+     else if(p==='/api/profile')data=patient;
+     else if(p==='/api/health')data={native_schema:true};
+     else if(p=== '/api/medical_records/patients/4')data=make('rec');
+     else if(p.startsWith('/api/uas7-scores/patient/'))data=make('score');
+     else if(p.startsWith('/api/uas7-scores/week/')){
+       const key=u.searchParams.get('start_date');
+       if(key===first)await new Promise(r=>setTimeout(r,720));
+       data={start_date:key,days:[]};
+     }else if(p==='/api/lesion-episodes/my')data=make('episode');
+     else if(p==='/api/lesion-episodes/16')data={...make('episode').at(-1),locations:make('location')};
+     else if(p==='/api/lesion-locations/episode/16')data=make('location');
+     else if(p==='/api/lesion-photos/location/16')data=make('photo');
+     else if(p==='/api/image-attachments/user/4')data=[{attachment_id:1,file_name:'QA'}];
+     else if(p.startsWith('/api/image-attachments/view/'))return rt.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+VilQAAAAASUVORK5CYII=','base64')}).catch(()=>{});
+     await rt.fulfill({json:{code:'1000',message:'OK',data}}).catch(()=>{});
+   });
+   await page.goto(base+'/login');
+   await page.fill('#login-phone',patient.phone);await page.fill('#login-password','FixtureOnly!1');await page.click('#btn-login-submit');
+   await page.locator('[data-rec-card="1"]').waitFor();
+   async function dateFilter(prefix,zone,old,newItem){
+     await page.fill('#'+prefix+'-from','2026-12-19');
+     assert.equal(await page.locator(zone+' .initial-orbit').count(),1);
+     assert.equal(await page.locator(zone+' '+old).count(),0);
+     await page.locator(zone+' '+newItem).waitFor();
+     assert.equal(await page.locator(zone+' '+old).count(),0);
+   }
+   await dateFilter('pr-date','#pr-matches','[data-rec-card="1"]','[data-rec-card="16"]');
+   await page.click('#btn-go-tracking');
+   await page.locator('#uas-week-start').waitFor();
+   const req=page.waitForRequest(r=>r.url().includes('start_date='+first));
+   await page.fill('#uas-week-start',first);await req;
+   await page.fill('#uas-week-start',latest);
+   await page.locator('#uas-week-results .initial-orbit').waitFor();
+   await page.locator('#uas-week-results .day-card').first().waitFor();
+   assert.equal(await page.locator('#uas-week-results .day-card strong').first().textContent(),latest);
+   await new Promise(r=>setTimeout(r,750));
+   assert.equal(await page.locator('#uas-week-results .day-card strong').first().textContent(),latest);
+   if(width===390)await page.selectOption('#mob-uas-tab','history');else await page.click('[data-uas-tab=history]');
+   await dateFilter('uas-history','#uas-history-results','.list-card:has-text("Tổng 1 điểm")','.list-card:has-text("Tổng 16 điểm")');
+   await page.fill('#uas-history-to','2026-12-18');await page.getByText('Ngày bắt đầu không được sau ngày kết thúc.').waitFor();
+   assert.equal(await page.locator('#uas-history-results .list-card').count(),0);
+   await page.click('#uas-history-clear');await page.locator('#uas-history-results .list-card').first().waitFor();
+   await page.click('#btn-uas-back-records');await page.click('#btn-go-lesions');
+   await page.fill('#ep-name','Nháp đợt');
+   await dateFilter('les-episode','#les-episode-results','[data-open-ep="1"]','[data-open-ep="16"]');
+   assert.equal(await page.inputValue('#ep-name'),'Nháp đợt');
+   await page.click('[data-open-ep="16"]');await page.fill('#loc-part','Nháp vị trí');
+   await dateFilter('les-location','#les-location-results','[data-open-loc="1"]','[data-open-loc="16"]');
+   assert.equal(await page.inputValue('#loc-part'),'Nháp vị trí');
+   await page.fill('#les-location-keyword','vung co the 16');await page.locator('[data-open-loc="16"]').waitFor();
+   await page.click('[data-open-loc="16"]');await page.fill('#lp-itch','4');
+   await dateFilter('les-photo','#les-photo-results','[data-lp-view="1"]','[data-lp-view="16"]');
+   assert.equal(await page.inputValue('#lp-itch'),'4');
+   assert.deepEqual(errs,[]);
+   await page.close();
+   console.log('PASS '+width+'px: exam dates, UAS7 auto-week + dates, lesion date ranges, preserve drafts.');
+ }
+} finally {await browser.close();await new Promise(r=>server.close(r));}

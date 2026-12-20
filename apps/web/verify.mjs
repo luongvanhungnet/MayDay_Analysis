@@ -580,7 +580,6 @@ async function main() {
     await dPage.locator('#nav-links .nav-item', { hasText: 'Tìm bệnh nhân' }).click();
     await dPage.waitForSelector('#ps-keyword');
     await dPage.fill('#ps-keyword', 'Nguyễn Mẫu An');
-    await dPage.click('#btn-ps-submit');
     await dPage.waitForSelector('[data-open-pat-history]');
     await checkPrivacyHygiene(dPage, 'desktop/patient-search');
 
@@ -625,6 +624,7 @@ async function main() {
     await dPage.waitForURL('**/profile');
     // Logout clears tokens & redirects to /login.
     await dPage.click('#btn-header-profile');
+    if (!await dPage.locator('#btn-logout').isVisible()) await dPage.click('#btn-header-profile');
     await dPage.click('#btn-logout');
     await dPage.waitForSelector('#login-form');
     await checkPrivacyHygiene(dPage, 'desktop/after-logout');

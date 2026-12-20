@@ -1,5 +1,6 @@
 import {Actor, Context, check, configuredClinicBranch, id, one, required, sql, staffBranch, str, tx} from './core';
 import {nativeRecordFrom} from './native';
+import {nativeTemplateSections} from './native-template-studio';
 
 async function branchFor(actor:Actor,person:number){
   if(actor.role!=='patient')return staffBranch(actor.person);
@@ -33,6 +34,14 @@ export async function nativeIntake(c:Context){
   const {method,body,query,actor}=c;
   const patient=await patientFor(c,method==='GET'?query:body);
   if(method==='GET'){
+    if(query.template_code!=null){
+      const template=await one(`select ma_mau as id,ma_code as code,ten_mau as name from maubieu
+        where ma_code=$1 and loai_mau='BENH_AN' and trang_thai='DANG_DUNG' and pham_vi_chia_se='CONG_KHAI'`,
+        [str(query.template_code,50)]);
+      check(template,9992);
+      c.res.set('Cache-Control','private, no-store');
+      return {...template,sections:await nativeTemplateSections(template.id)};
+    }
     const [screening,templates,branch]=await Promise.all([
       one('select fn_bo_cau_hoi_phan_loai() as form'),
       sql(`select ma_code as code,ten_mau as name from maubieu where loai_mau='BENH_AN'
@@ -59,6 +68,7 @@ export async function nativeIntake(c:Context){
     const template=code==null?null:await one(`select ma_mau from maubieu where ma_code=$1 and loai_mau='BENH_AN'
       and trang_thai='DANG_DUNG' and pham_vi_chia_se='CONG_KHAI' for share`,[code]);
     check(code==null||template,9992);
+    if(body.template_version!=null)check(template&&String(template.ma_mau)===String(id(body.template_version)),1010);
     const form=(await one('select fn_bo_cau_hoi_phan_loai() as form')).form;
     check(form&&form.ma_mau===version,1010);
     const record=await one(`insert into hosobenhan(ma_benh_nhan,loai_benh_an,trang_thai,ma_mau_ban_dau)

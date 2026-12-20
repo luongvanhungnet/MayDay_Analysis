@@ -21,3 +21,10 @@
 .compact-intake .care-intake-jump{display:flex;gap:6px;flex-wrap:wrap}
 .compact-intake .care-section{scroll-margin-top:100px;min-width:0}
 @media(max-width:660px){.compact-intake .care-intake-meta,.compact-intake .care-input-grid{grid-template-columns:minmax(0,1fr)}}
+
+/* The selected clinical form is a read-only preview, separate from intake. */
+#native-template-status:not(:empty){margin-block:10px;font-weight:700;overflow-wrap:anywhere}
+#native-template-preview details>summary{cursor:pointer;font-weight:650;overflow-wrap:anywhere}
+#native-template-preview ol{margin:10px 0 0;padding-inline-start:1.4em}
+#native-template-preview li{padding-block:3px;overflow-wrap:anywhere}
+.care-intake-screening-title{font-size:1.08rem;margin:0}

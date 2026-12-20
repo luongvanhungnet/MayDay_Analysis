@@ -627,7 +627,7 @@ export async function renderAdminUsersView(root) {
     const depId = deps.some((d) => String(d.id) === String(init.department_id)) ? String(init.department_id) : '';
     const rooms = allRooms.filter((r) => String(r.department_id) === depId);
     const roomId = rooms.some((r) => String(r.id) === String(init.room_id)) ? String(init.room_id) : '';
-    return `
+    return `<div class="two-col-grid">
       <div class="field">
         <label for="${prefix}-branch">Chi nhánh <span class="req-mark">*</span></label>
         <select id="${prefix}-branch">
@@ -641,6 +641,7 @@ export async function renderAdminUsersView(root) {
           <option value="">-- Chọn khoa --</option>
           ${deps.map((d) => `<option value="${escapeHtml(d.id)}" ${String(d.id) === depId ? 'selected' : ''}>${escapeHtml(d.name)}</option>`).join('')}
         </select>
+      </div>
       </div>
       <div class="field">
         <label for="${prefix}-room">Phòng (tùy chọn)</label>
@@ -665,6 +666,7 @@ export async function renderAdminUsersView(root) {
       rmSel.value = '';
       if (!bVal) return;
       const res = await apiRequest(`/api/departments?branch_id=${encodeURIComponent(bVal)}`);
+      if (!brSel.isConnected || brSel.value !== bVal) return;
       const deps = res.ok && Array.isArray(res.data) ? res.data : allDepts.filter((d) => String(d.branch_id) === bVal);
       depSel.innerHTML =
         '<option value="">-- Chọn khoa --</option>' +
@@ -677,6 +679,7 @@ export async function renderAdminUsersView(root) {
       rmSel.value = '';
       if (!dVal) return;
       const res = await apiRequest(`/api/rooms?department_id=${encodeURIComponent(dVal)}`);
+      if (!depSel.isConnected || depSel.value !== dVal) return;
       const rms = res.ok && Array.isArray(res.data) ? res.data : allRooms.filter((r) => String(r.department_id) === dVal);
       rmSel.innerHTML =
         '<option value="">-- Chọn phòng --</option>' +
@@ -952,7 +955,7 @@ export async function renderAdminUsersView(root) {
         footerButtons: [
           { label: 'Hủy', variant: 'btn-outline' },
           {
-            label: 'Lưu',
+            label: 'Lưu thay đổi',
             variant: 'btn-primary',
             onClick: async (dlg) => {
               const body = {
@@ -985,8 +988,13 @@ export async function renderAdminUsersView(root) {
       const nextActive = Number(selectedDetail.is_active) === 1 ? 0 : 1;
       const ok = await confirmDialog({
         title: nextActive ? 'Kích hoạt lại tài khoản?' : 'Ngừng hoạt động tài khoản?',
-        message: `${nextActive ? 'Kích hoạt' : 'Ngừng hoạt động'} tài khoản "${selectedDetail.full_name}" (vai trò: ${roleNameById(selectedDetail.role_id)})?`,
-        confirmLabel: 'Xác nhận',
+        message: nextActive ? 'Tài khoản này sẽ có thể đăng nhập lại.' : 'Tài khoản này sẽ không thể đăng nhập cho đến khi được kích hoạt lại.',
+        subject: {
+          name: selectedDetail.full_name,
+          detail: roleNameById(selectedDetail.role_id),
+          initials: selectedDetail.full_name.trim().split(/\s+/u).slice(-2).map((word) => [...word][0]).join('').toLocaleUpperCase('vi'),
+        },
+        confirmLabel: nextActive ? 'Kích hoạt lại' : 'Ngừng hoạt động',
         danger: !nextActive,
         opener: e.currentTarget,
       });
@@ -1028,7 +1036,7 @@ export async function renderAdminUsersView(root) {
       const defDep = allDepts.find((d) => String(d.branch_id) === String(defBr))?.id || '';
       const defRm = allRooms.find((r) => String(r.department_id) === String(defDep))?.id || '';
       openDialog({
-        title: 'Thêm nhân viên mới (kèm phân công)',
+        title: 'Thêm nhân viên mới',
         opener: e.currentTarget,
         bodyHtml: `
           <div id="stf-err" class="inline-notice notice-danger" role="alert" hidden></div>
@@ -1054,7 +1062,10 @@ export async function renderAdminUsersView(root) {
               </div>
               <div class="field"><label for="stf-pwd">Mật khẩu khởi tạo <span class="req-mark">*</span></label><input id="stf-pwd" type="password" placeholder="Tối thiểu 6 ký tự" /></div>
             </div>
-            ${renderCascadeSelectsHtml('stf', { branch_id: defBr, department_id: defDep, room_id: defRm })}
+            <section class="modal-subgroup form-stack" aria-labelledby="stf-assignment-heading">
+              <h3 id="stf-assignment-heading">Phân công cơ sở</h3>
+              ${renderCascadeSelectsHtml('stf', { branch_id: defBr, department_id: defDep, room_id: defRm })}
+            </section>
           </div>
         `,
         onMount: (dlg) => wireCascadeSelects(dlg, 'stf'),
@@ -1111,7 +1122,7 @@ export async function renderAdminUsersView(root) {
         footerButtons: [
           { label: 'Hủy', variant: 'btn-outline' },
           {
-            label: 'Lưu tài khoản',
+            label: 'Tạo tài khoản',
             variant: 'btn-primary',
             onClick: async (dlg) => {
               if (!validateAccountForm(dlg)) return true;

@@ -80,42 +80,42 @@ export async function renderLoginView(root, onAuthSuccess) {
       <div class="auth-card">
         <div class="card-header">
           <div>
-            <h1 class="page-title">Đăng nhập DrMayDay</h1>
-            <p class="page-subtitle">Nhập số điện thoại đã đăng ký để mở không gian của bạn.</p>
+            <p class="auth-kicker">Tài khoản DrMayDay</p>
+            <h1 class="page-title">Đăng nhập</h1>
+            <p class="page-subtitle">Dùng số điện thoại đã đăng ký để truy cập DrMayDay.</p>
           </div>
         </div>
 
-        ${banner ? `<div class="inline-notice ${escapeHtml(bannerCls)}" role="status" style="margin-bottom:12px;">${escapeHtml(banner)}</div>` : ''}
-        <div id="login-error" class="inline-notice notice-danger" role="alert" style="margin-bottom:12px;" hidden></div>
+        ${banner ? `<div class="inline-notice ${escapeHtml(bannerCls)}" role="status">${escapeHtml(banner)}</div>` : ''}
+        <div id="login-error" class="inline-notice notice-danger" role="alert" hidden></div>
 
         <form id="login-form" class="form-stack" novalidate>
           <div class="field">
             <label for="login-phone">Số điện thoại <span class="req-mark" aria-hidden="true">*</span></label>
-            <input id="login-phone" name="phone" type="tel" inputmode="tel" autocomplete="username" placeholder="10 chữ số, bắt đầu bằng 0" required />
-            <span class="field-help">Dùng số điện thoại gắn với tài khoản của bạn.</span>
+            <input id="login-phone" name="phone" type="tel" inputmode="tel" autocomplete="username" placeholder="Nhập số điện thoại" required />
           </div>
 
           <div class="field">
             <label for="login-password">Mật khẩu <span class="req-mark" aria-hidden="true">*</span></label>
-            <div class="password-row">
+            <div class="auth-password">
+              <img src="/figma-ui/lock.svg" width="16" height="16" alt="">
               <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu" required />
-              <button type="button" id="btn-toggle-pwd" class="btn btn-outline btn-sm" aria-pressed="false" aria-label="Hiện hoặc ẩn mật khẩu">Hiện</button>
+              <button type="button" id="btn-toggle-pwd" class="auth-password-toggle" aria-pressed="false" aria-label="Hiện mật khẩu"><img src="/figma-ui/eye.svg" width="17" height="17" alt=""></button>
             </div>
           </div>
 
+          <div class="auth-recover"><button type="button" id="btn-go-forgot" class="btn btn-ghost">Quên mật khẩu?</button></div>
           <div class="form-actions">
             <button type="submit" id="btn-login-submit" class="btn btn-primary btn-block">Đăng nhập</button>
           </div>
         </form>
 
-        <div style="display:flex; justify-content:space-between; gap:10px; margin-top:14px; flex-wrap:wrap;">
-          <button type="button" id="btn-go-signup" class="btn btn-ghost btn-sm">Đăng ký (Bệnh nhân)</button>
-          <button type="button" id="btn-go-forgot" class="btn btn-ghost btn-sm">Quên mật khẩu</button>
+        <div class="auth-switch">
+          <span>Lần đầu sử dụng DrMayDay?</span>
+          <button type="button" id="btn-go-signup" class="btn btn-ghost">Tạo tài khoản</button>
         </div>
 
-        <p class="muted" style="margin:14px 0 0; font-size:12px;">
-          Phiên đăng nhập chỉ có hiệu lực trong tab này.
-        </p>
+        <p class="auth-support-note">Cần hỗ trợ? Liên hệ cơ sở đang theo dõi hồ sơ của bạn.</p>
       </div>
     </div>
   `;
@@ -129,7 +129,7 @@ export async function renderLoginView(root, onAuthSuccess) {
   root.querySelector('#btn-toggle-pwd').addEventListener('click', (e) => {
     const isPwd = pwdInput.type === 'password';
     pwdInput.type = isPwd ? 'text' : 'password';
-    e.currentTarget.textContent = isPwd ? 'Ẩn' : 'Hiện';
+    e.currentTarget.setAttribute('aria-label', isPwd ? 'Ẩn mật khẩu' : 'Hiện mật khẩu');
     e.currentTarget.setAttribute('aria-pressed', String(isPwd));
   });
 
@@ -208,41 +208,44 @@ export async function renderSignupView(root) {
       <div class="auth-card">
         <div class="card-header">
           <div>
-            <h1 class="page-title">Đăng ký tài khoản Bệnh nhân</h1>
-            <p class="page-subtitle">Dùng số điện thoại của bạn để tạo tài khoản và quản lý hồ sơ khám.</p>
+            <p class="auth-kicker">Tài khoản bệnh nhân</p>
+            <h1 class="page-title">Tạo tài khoản</h1>
+            <p class="page-subtitle">Bắt đầu bằng thông tin liên hệ của bạn.</p>
           </div>
         </div>
-        <div id="signup-error" class="inline-notice notice-danger" role="alert" style="margin-bottom:12px;" hidden></div>
+        <div id="signup-error" class="inline-notice notice-danger" role="alert" hidden></div>
         <form id="signup-form" class="form-stack" novalidate>
           <div class="field">
             <label for="su-name">Họ và tên <span class="req-mark" aria-hidden="true">*</span></label>
-            <input id="su-name" type="text" placeholder="VD: Nguyễn Mẫu An" required />
+            <input id="su-name" type="text" autocomplete="name" placeholder="Nhập họ và tên" required />
           </div>
-          <div class="field">
-            <label for="su-phone">Số điện thoại <span class="req-mark" aria-hidden="true">*</span></label>
-            <input id="su-phone" type="tel" inputmode="tel" placeholder="10 chữ số, bắt đầu bằng 03/05/07/08/09" required />
-          </div>
-          <div class="field">
-            <label for="su-gender">Giới tính <span class="req-mark" aria-hidden="true">*</span></label>
-            <select id="su-gender">
-              <option value="female">Nữ</option>
-              <option value="male">Nam</option>
-              ${appState.nativeSchema ? '<option value="">Chưa cập nhật</option>' : '<option value="other">Khác</option>'}
-            </select>
+          <div class="two-col-grid auth-registration-row">
+            <div class="field">
+              <label for="su-phone">Số điện thoại <span class="req-mark" aria-hidden="true">*</span></label>
+              <input id="su-phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="Nhập số điện thoại" required />
+            </div>
+            <div class="field">
+              <label for="su-gender">Giới tính <span class="req-mark" aria-hidden="true">*</span></label>
+              <select id="su-gender">
+                <option value="female">Nữ</option>
+                <option value="male">Nam</option>
+                ${appState.nativeSchema ? '<option value="">Chưa cập nhật</option>' : '<option value="other">Khác</option>'}
+              </select>
+            </div>
           </div>
           <div class="field">
             <label for="su-pwd">Mật khẩu <span class="req-mark" aria-hidden="true">*</span></label>
-            <input id="su-pwd" type="password" autocomplete="new-password" placeholder="Tối thiểu 6 ký tự" required />
+            <div class="auth-password"><img src="/figma-ui/lock.svg" width="16" height="16" alt=""><input id="su-pwd" type="password" autocomplete="new-password" placeholder="Tạo mật khẩu (ít nhất 6 ký tự)" required /></div>
           </div>
           <div class="field">
             <label for="su-pwd-confirm">Xác nhận mật khẩu <span class="req-mark" aria-hidden="true">*</span></label>
-            <input id="su-pwd-confirm" type="password" autocomplete="new-password" placeholder="Nhập lại mật khẩu" required />
+            <div class="auth-password"><img src="/figma-ui/lock.svg" width="16" height="16" alt=""><input id="su-pwd-confirm" type="password" autocomplete="new-password" placeholder="Nhập lại mật khẩu" required /></div>
           </div>
           <div class="form-actions">
-            <button type="button" id="btn-back-login" class="btn btn-outline">Về đăng nhập</button>
-            <button type="submit" id="btn-signup-submit" class="btn btn-primary">Đăng ký</button>
+            <button type="submit" id="btn-signup-submit" class="btn btn-primary btn-block">Tạo tài khoản</button>
           </div>
         </form>
+        <div class="auth-switch"><span>Bạn đã có tài khoản?</span><button type="button" id="btn-back-login" class="btn btn-ghost">Đăng nhập</button></div>
       </div>
     </div>
   `;
@@ -310,7 +313,7 @@ export async function renderSignupView(root) {
       skipAuth: true,
     });
     btn.disabled = false;
-    btn.textContent = 'Đăng ký';
+    btn.textContent = 'Tạo tài khoản';
 
     if (!res.ok) {
       errBox.textContent = res.message;
@@ -332,9 +335,9 @@ export async function renderSignupView(root) {
 export async function renderForgotPasswordView(root) {
   if (!appState.otpAvailable) {
     clearDirtyGuard();
-    root.innerHTML = `<div class="auth-wrapper">${authPanel}<div class="auth-card form-stack"><h1 class="page-title">Quên mật khẩu</h1>
+    root.innerHTML = `<div class="auth-wrapper">${authPanel}<div class="auth-card form-stack"><div class="auth-heading"><p class="auth-kicker">Khôi phục tài khoản</p><h1 class="page-title">Quên mật khẩu?</h1></div>
       <div class="inline-notice notice-warn" role="alert">Hệ thống chưa có dịch vụ gửi mã OTP. Vui lòng liên hệ cơ sở y tế để được hỗ trợ khôi phục tài khoản.</div>
-      <button type="button" class="btn btn-outline" id="btn-otp-unavailable-back">Về đăng nhập</button></div></div>`;
+      <button type="button" class="btn btn-ghost" id="btn-otp-unavailable-back">Quay lại đăng nhập</button></div></div>`;
     root.querySelector('#btn-otp-unavailable-back').addEventListener('click', () => navigate('/login'));
     focusHeadingOrMain();
     return;
@@ -348,20 +351,21 @@ export async function renderForgotPasswordView(root) {
         <div class="auth-wrapper">
         ${authPanel}
           <div class="auth-card">
-            <h1 class="page-title">Khôi phục mật khẩu</h1>
-            <p class="page-subtitle">Nhập số điện thoại đã đăng ký để yêu cầu mã xác minh.</p>
-            <div id="fp-error" class="inline-notice notice-danger" role="alert" style="margin-top:10px;" hidden></div>
-            <form id="fp-step1-form" class="form-stack" novalidate style="margin-top:12px;">
+            <div class="auth-heading"><p class="auth-kicker">Khôi phục tài khoản</p>
+            <h1 class="page-title">Quên mật khẩu?</h1>
+            <p class="page-subtitle">Nhập số điện thoại liên kết với tài khoản để nhận mã xác minh.</p></div>
+            <div id="fp-error" class="inline-notice notice-danger" role="alert" hidden></div>
+            <form id="fp-step1-form" class="form-stack" novalidate>
               <div class="field">
                 <label for="fp-phone">Số điện thoại <span class="req-mark" aria-hidden="true">*</span></label>
-                <input id="fp-phone" type="tel" inputmode="tel" value="${escapeHtml(forgotFlowState.phone)}" placeholder="VD: 0900000123" required />
+                <input id="fp-phone" type="tel" inputmode="tel" autocomplete="tel" value="${escapeHtml(forgotFlowState.phone)}" placeholder="Nhập số điện thoại" required />
                 ${appState.fixtureConfig.fixtureMode ? '<span class="field-help">Đây là phiên thử nghiệm: hệ thống không gửi SMS thật.</span>' : ''}
               </div>
               <div class="form-actions">
-                <button type="button" id="btn-fp-login" class="btn btn-outline">Về đăng nhập</button>
-                <button type="submit" id="btn-fp-send" class="btn btn-primary">Gửi mã</button>
+                <button type="submit" id="btn-fp-send" class="btn btn-primary btn-block">Gửi mã xác minh</button>
               </div>
             </form>
+            <div class="auth-switch"><button type="button" id="btn-fp-login" class="btn btn-ghost">Quay lại đăng nhập</button></div>
           </div>
         </div>
       `;
@@ -391,7 +395,7 @@ export async function renderForgotPasswordView(root) {
           skipAuth: true,
         });
         btn.disabled = false;
-        btn.textContent = 'Gửi mã';
+        btn.textContent = 'Gửi mã xác minh';
         if (!res.ok) {
           err.textContent =
             res.code === 9999
@@ -402,7 +406,6 @@ export async function renderForgotPasswordView(root) {
         }
         forgotFlowState = { step: 2, phone };
         dirty = false;
-        showToast('Đã gửi yêu cầu mã OTP thành công', 'success');
         renderStep();
       });
       return;
@@ -412,32 +415,36 @@ export async function renderForgotPasswordView(root) {
       <div class="auth-wrapper">
         ${authPanel}
         <div class="auth-card">
-          <h1 class="page-title">Nhập OTP &amp; Mật khẩu mới</h1>
-          <p class="page-subtitle">Số điện thoại đang khôi phục: <strong class="mono">${escapeHtml(forgotFlowState.phone)}</strong></p>
+          <div class="auth-heading"><p class="auth-kicker">Khôi phục tài khoản</p>
+          <h1 class="page-title">Đặt mật khẩu mới</h1>
+          <p class="page-subtitle">Nhập mã xác minh đã gửi đến <strong class="mono">${escapeHtml(forgotFlowState.phone)}</strong>.</p></div>
           <div id="fp2-status" class="inline-notice notice-success" role="status" style="margin-top:10px;" hidden></div>
           <div id="fp2-error" class="inline-notice notice-danger" role="alert" style="margin-top:10px;" hidden></div>
           <form id="fp-step2-form" class="form-stack" novalidate style="margin-top:12px;">
             <div class="field">
-              <label for="fp-otp">Mã OTP (6 chữ số) <span class="req-mark" aria-hidden="true">*</span></label>
-              <input id="fp-otp" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="Nhập 6 chữ số OTP" required />
+              <label for="fp-otp">Mã xác minh (6 chữ số) <span class="req-mark" aria-hidden="true">*</span></label>
+              <div class="auth-otp">
+                <div class="auth-otp-cells" aria-hidden="true">${'<span></span>'.repeat(6)}</div>
+                <input id="fp-otp" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required />
+              </div>
             </div>
             <div class="field">
               <label for="fp-newpwd">Mật khẩu mới <span class="req-mark" aria-hidden="true">*</span></label>
-              <input id="fp-newpwd" type="password" autocomplete="new-password" placeholder="Tối thiểu 6 ký tự" required />
+              <div class="auth-password"><img src="/figma-ui/lock.svg" width="16" height="16" alt=""><input id="fp-newpwd" type="password" autocomplete="new-password" placeholder="Tối thiểu 6 ký tự" required /></div>
             </div>
             <div class="field">
               <label for="fp-confirm">Xác nhận mật khẩu mới <span class="req-mark" aria-hidden="true">*</span></label>
-              <input id="fp-confirm" type="password" autocomplete="new-password" placeholder="Nhập lại mật khẩu mới" required />
+              <div class="auth-password"><img src="/figma-ui/lock.svg" width="16" height="16" alt=""><input id="fp-confirm" type="password" autocomplete="new-password" placeholder="Nhập lại mật khẩu mới" required /></div>
             </div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <button type="button" id="btn-fp-resend" class="btn btn-outline btn-sm">Gửi lại mã</button>
-              <button type="button" id="btn-fp-change-phone" class="btn btn-ghost btn-sm">Đổi số điện thoại</button>
+            <div class="auth-switch auth-recovery-links">
+              <button type="button" id="btn-fp-resend" class="btn btn-ghost">Gửi lại mã</button>
+              <button type="button" id="btn-fp-change-phone" class="btn btn-ghost">Đổi số điện thoại</button>
             </div>
             <div class="form-actions">
-              <button type="button" id="btn-fp-login2" class="btn btn-outline">Về đăng nhập</button>
-              <button type="submit" id="btn-fp-reset" class="btn btn-primary">Đặt lại mật khẩu</button>
+              <button type="submit" id="btn-fp-reset" class="btn btn-primary btn-block">Lưu mật khẩu mới</button>
             </div>
           </form>
+          <div class="auth-switch"><button type="button" id="btn-fp-login2" class="btn btn-ghost">Quay lại đăng nhập</button></div>
         </div>
       </div>
     `;
@@ -463,6 +470,7 @@ export async function renderForgotPasswordView(root) {
       const btn = e.currentTarget;
       btn.disabled = true;
       otpEl.value = '';
+      otpEl.removeAttribute('aria-invalid');
       err.hidden = true;
       statusEl.hidden = true;
       const res = await apiRequest('/api/auth/forgot-password', {
@@ -487,6 +495,7 @@ export async function renderForgotPasswordView(root) {
       const submitBtn = root.querySelector('#btn-fp-reset');
       err.hidden = true;
       statusEl.hidden = true;
+      otpEl.removeAttribute('aria-invalid');
       const otp = otpEl.value.trim();
       const new_password = pwdEl.value;
       const confirm = confEl.value;
@@ -519,7 +528,7 @@ export async function renderForgotPasswordView(root) {
         skipAuth: true,
       });
       submitBtn.disabled = false;
-      submitBtn.textContent = 'Đặt lại mật khẩu';
+      submitBtn.textContent = 'Lưu mật khẩu mới';
 
       if (!res.ok) {
         err.textContent = res.message;

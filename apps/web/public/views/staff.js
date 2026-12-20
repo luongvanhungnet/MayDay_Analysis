@@ -8,6 +8,7 @@ import {
   statusLabel,
   showToast,
   openDialog,
+  dialogDetails,
   renderSkeleton,
 } from '../api.js';
 import {
@@ -173,7 +174,10 @@ export async function renderStaffQueueView(root) {
                     <td><div>${escapeHtml(examDetails(r))}</div><div>${followUpBadge(r)}</div></td>
                     <td><span class="badge badge-${escapeHtml(r.status)}">${escapeHtml(statusLabel(r.status))}</span></td>
                     <td>${escapeHtml(doctorDisplay(r))}</td>
-                    <td><button type="button" class="btn btn-outline btn-sm queue-row-open" data-open-record-btn="${escapeHtml(r.medical_record_id)}">Mở hồ sơ</button></td>
+                    <td><div class="queue-record-actions">
+                      <button type="button" class="btn btn-outline btn-sm" data-preview-visit="${escapeHtml(r.medical_record_id)}">Xem nhanh</button>
+                      <button type="button" class="btn btn-outline btn-sm queue-row-open" data-open-record-btn="${escapeHtml(r.medical_record_id)}">Mở hồ sơ</button>
+                    </div></td>
                   </tr>
                 `
                   )
@@ -197,6 +201,7 @@ export async function renderStaffQueueView(root) {
                 <div class="muted">${escapeHtml(doctorDisplay(r))} · ${escapeHtml(examDetails(r))}</div>
                 <div>${followUpBadge(r)}</div>
                 <div class="page-actions" style="margin-top:4px;">
+                  <button type="button" class="btn btn-outline btn-sm" data-preview-visit="${escapeHtml(r.medical_record_id)}">Xem nhanh lượt khám</button>
                   <button type="button" class="btn btn-primary btn-sm btn-block" data-open-record-btn="${escapeHtml(r.medical_record_id)}">Mở hồ sơ ${escapeHtml(formatRecordCode(r.medical_record_id))}</button>
                 </div>
               </div>
@@ -234,6 +239,39 @@ export async function renderStaffQueueView(root) {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         openRecord(btn.dataset.openRecordBtn);
+      });
+    });
+
+    root.querySelectorAll('[data-preview-visit]').forEach((btn) => {
+      btn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const visit = items.find((item) => String(item.medical_record_id) === btn.dataset.previewVisit);
+        if (!visit) return;
+        const actions = [{label: 'Mở lượt khám', variant: 'btn-primary', onClick: () => { openRecord(visit.medical_record_id); }}];
+        if (visit.patient_id != null) actions.unshift({
+          label: 'Hồ sơ bệnh nhân',
+          variant: 'btn-outline',
+          onClick: () => {
+            cache.scrollY = window.scrollY;
+            void navigate(`/staff/patients/${encodeURIComponent(visit.patient_id)}`, {
+              origin: {type: 'queue', label: 'Quay lại hàng đợi', path: '/staff/queue'},
+            });
+          },
+        });
+        openDialog({
+          title: visit.patient_name || 'Bệnh nhân',
+          kicker: 'Lượt khám',
+          description: formatRecordCode(visit.medical_record_id),
+          size: 'preview',
+          opener: btn,
+          dismissOnBackdrop: true,
+          bodyHtml: `<span class="badge badge-${escapeHtml(visit.status)}">${escapeHtml(statusLabel(visit.status))}</span>${dialogDetails([
+            ['Lần khám', examDetails(visit)],
+            ['Mẫu phiếu', visit.template_name || visit.template_id || '—'],
+            ['Bác sĩ phụ trách', doctorDisplay(visit)],
+          ])}`,
+          footerButtons: actions,
+        });
       });
     });
 

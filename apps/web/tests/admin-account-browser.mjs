@@ -63,7 +63,7 @@ try {
     assert.equal(details.at(-1),'/api/admin/users/19');
     await page.click('#u-clear');await page.waitForFunction(()=>document.querySelector('#u-results .pagination')?.textContent.includes('Tổng 19'));
     assert.equal(await page.inputValue('#u-keyword'),'');assert.equal(await page.inputValue('#u-filter-role'),'all');
-    await page.click('#btn-add-user');const dialog=page.getByRole('dialog'),save=dialog.getByRole('button',{name:'Lưu tài khoản',exact:true});
+    await page.click('#btn-add-user');const dialog=page.getByRole('dialog'),save=dialog.getByRole('button',{name:'Tạo tài khoản',exact:true});
     assert.equal(await dialog.getByRole('heading').innerText(),'Thêm tài khoản');
     await save.click();assert.equal(posts,0);
     assert.equal(await dialog.locator('[aria-invalid="true"]').count(),4);

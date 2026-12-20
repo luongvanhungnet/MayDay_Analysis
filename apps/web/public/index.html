@@ -24,6 +24,7 @@
   <link rel="stylesheet" href="/topbar.css" />
   <link rel="stylesheet" href="/order-tracking.css" />
   <link rel="stylesheet" href="/workspace-theme.css" />
+  <link rel="stylesheet" href="/interface.css" />
 </head>
 <body>
   <a href="#main-content" class="skip-link">Chuyển đến nội dung chính</a>
@@ -44,6 +45,7 @@
       </div>
       <nav id="nav-links" class="nav-links" aria-label="Danh mục chức năng"></nav>
       <div class="header-right">
+        <span id="patient-contact-call" hidden></span>
         <button id="btn-hard-sync" type="button" class="md-action" title="Đồng bộ" aria-label="Đồng bộ"><svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 10a8 8 0 1 0-1.3 7M20 4v6h-6"/></svg></button>
         <button id="md-settings" type="button" class="md-action" title="Cài đặt" aria-label="Cài đặt giao diện"><svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 7h8m6 0h4M3 17h3m6 0h9"/><circle cx="14" cy="7" r="3"/><circle cx="9" cy="17" r="3"/></svg></button>
         <button type="button" id="btn-header-notifications" class="md-action" title="Thông báo" aria-label="Hộp thư thông báo" aria-controls="md-notification-popup" aria-expanded="false">
@@ -57,8 +59,8 @@
         <button type="button" id="btn-header-profile" class="md-profile" title="Tài khoản" aria-label="Tài khoản" aria-controls="md-account-popup" aria-expanded="false"></button>
         <section class="md-popover md-account-popup" id="md-account-popup" aria-labelledby="md-account-name" hidden>
           <div class="md-account-identity" id="md-account-identity"></div>
-          <button type="button" id="btn-view-profile" class="md-popup-action">Xem trang cá nhân</button>
-          <button type="button" id="btn-logout" class="md-popup-action md-popup-logout">Đăng xuất</button>
+          <button type="button" id="btn-view-profile" class="md-popup-action"><img src="/figma-ui/account-profile.svg" width="17" height="17" alt="">Hồ sơ cá nhân</button>
+          <button type="button" id="btn-logout" class="md-popup-action md-popup-logout"><img src="/figma-ui/account-logout.svg" width="17" height="17" alt="">Đăng xuất</button>
         </section>
       </div>
     </header>

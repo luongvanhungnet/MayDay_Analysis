@@ -1,5 +1,5 @@
 import { setupShell, syncShell } from './shell-kit.js';
-import { icon } from './ui-kit.js';
+import { contactLink, icon } from './ui-kit.js';
 import { isUnreadNotification, markNotificationRead, notificationDestination, openRecordNotification, readUnreadCount } from './notification-links.js';
 import { createHeaderPopovers } from './header-popovers.js';
 import {
@@ -9,6 +9,7 @@ import {
   registerSessionExpiredHandler,
   escapeHtml,
   showToast,
+  closeDialog,
   confirmUnsavedLeave,
 } from './api.js';
 import {
@@ -59,6 +60,8 @@ const navLinksEl = document.getElementById('nav-links');
 const headerNotiBtn = document.getElementById('btn-header-notifications');
 const headerNotiBadge = document.getElementById('header-noti-badge');
 const headerProfileBtn = document.getElementById('btn-header-profile');
+const patientContact = document.getElementById('patient-contact-call');
+patientContact.innerHTML = contactLink();
 const envModePill = document.getElementById('env-mode-pill');
 
 const HEADER_TOOLS = [
@@ -129,6 +132,7 @@ function syncHeader(currentPath) {
   popovers.close(true);
   const user = appState.user;
   const context = document.getElementById('view-context');
+  patientContact.hidden = user?.role !== 'patient' || !patientContact.firstElementChild;
   const items = user ? getRoleNavItems(user.role) : [];
   syncShell(user, user ? [...items, ...HEADER_TOOLS] : []);
   context.hidden = !user;
@@ -217,6 +221,7 @@ function setPageBusy(delta) {
 }
 
 async function renderRoute(pathname, options) {
+  closeDialog();
   const cycle = ++renderCycle;
   setPageBusy(1);
   try {

@@ -25,9 +25,9 @@ try {
     });
     await page.goto('http://127.0.0.1:'+web.address().port+'/staff/templates');
     await page.fill('#login-phone',user.phone); await page.fill('#login-password','LocalExample!123'); await page.click('#btn-login-submit');
-    if(!await page.locator('#studio-new').isVisible())await page.click('[data-nav-path="/staff/templates"]');
-    await page.fill('#studio-search','MAU_41'); await page.waitForFunction(()=>document.querySelectorAll('.tws-catalog-row').length===1);
-    await page.click('[data-studio-open="41"]');
+    if(!await page.locator('#studio-open-create').isVisible())await page.click('[data-nav-path="/staff/templates"]');
+    await page.click('#studio-search-open');await page.fill('#studio-search','MAU_41'); await page.waitForFunction(()=>document.querySelectorAll('.tws-catalog-row').length===1);
+    await page.keyboard.press('Escape');await page.click('[data-studio-open="41"]');
     await page.getByRole('heading',{name:'Mẫu 41',exact:true}).waitFor();
     assert.equal(await page.locator('.tws-badge').innerText(),'Đang dùng');
     assert.equal(await page.locator('.tws-sections > section').count(),4);
@@ -37,7 +37,9 @@ try {
     await page.click('[data-studio-action="archive"]');
     let dialog=page.getByRole('dialog'); await dialog.getByText('Ngừng dùng mẫu khám?').waitFor();
     await dialog.getByText('Mẫu 41').waitFor(); await page.keyboard.press('Escape');
-    await page.click('#studio-back'); await page.click('[data-studio-open="42"]');
+    await page.click('#studio-back'); await page.click('#studio-search-open');
+    assert.equal(await page.inputValue('#studio-search'),'MAU_41');await page.fill('#studio-search','');
+    await page.locator('[data-studio-open="42"]').waitFor();await page.keyboard.press('Escape');await page.click('[data-studio-open="42"]');
     await page.getByRole('heading',{name:'Thông tin mẫu'}).waitFor();
     await page.click('[data-studio-action="publish"]'); await dialog.getByText('Phát hành mẫu khám?').waitFor();
     await dialog.getByRole('button',{name:'Hủy',exact:true}).click();

@@ -16,7 +16,7 @@ export const intakeVisitQuestionCode = 'LOAI_LUOT_KHAM';
 // or when a doctor is explicitly creating the actual encounter.
 export function intakeVisitMarkup(configured,doctor) {
   if (!configured && !doctor) {
-    return '<p class="muted">Chưa thể lưu loại lượt khám: cơ sở chưa cấu hình câu hỏi này trong phiếu tiếp nhận.</p>';
+    return '';
   }
   return `<div class="field" id="native-visit-type-field"${configured ? '' : ' hidden'}>
     <label for="native-visit-type">Loại lượt khám</label>

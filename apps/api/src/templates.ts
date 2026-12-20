@@ -75,15 +75,15 @@ async function templatesInstalled() {
 const nativeTemplates=`WITH available AS (
   SELECT DISTINCT ON (m.ma_code) m.ma_mau, m.ma_code AS code_template, m.ten_mau AS name,
     m.mo_ta AS description, m.phien_ban::text AS version, (m.trang_thai='DANG_DUNG')::int::text AS is_active,
-    NULL::text AS record_type, m.thoi_diem_tao AS created_at, m.thoi_diem_cap_nhat AS updated_at
-  FROM maubieu m WHERE ($1::boolean AND m.pham_vi_chia_se IS DISTINCT FROM 'RIENG_TU') OR m.ma_nguoi_tao=$2 OR
+    NULL::text AS record_type, case when m.loai_mau='BENH_AN' then m.ma_mau end as studio_id, m.thoi_diem_tao AS created_at, m.thoi_diem_cap_nhat AS updated_at
+  FROM maubieu m WHERE $1::boolean OR m.ma_nguoi_tao=$2 OR
     (m.trang_thai='DANG_DUNG' AND m.pham_vi_chia_se='CONG_KHAI')
   ORDER BY m.ma_code, m.phien_ban DESC
 )`;
 
 async function nativeTemplateDetail(c:Context,code:string) {
   const template=await one(`${nativeTemplates}
-    SELECT ma_mau,code_template,code_template AS template_id,name,description,version,is_active,record_type,created_at,updated_at
+    SELECT ma_mau,studio_id,code_template,code_template AS template_id,name,description,version,is_active,record_type,created_at,updated_at
     FROM available WHERE code_template=$3`,[c.actor.role==='admin',c.actor.person,code]);
   check(template,9992);
   const {ma_mau,...data}=template;

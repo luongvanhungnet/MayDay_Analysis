@@ -19,6 +19,8 @@ import {
   registerRenderCallback,
   initHistoryListener,
   getDefaultHomeForRole,
+  currentRouteUrl,
+  getCurrentOrigin,
   clearSessionMemory,
   isFormDirty,
 } from './router.js';
@@ -106,8 +108,8 @@ function getRoleNavItems(role) {
   if (role === 'doctor') {
     return [
       { path: '/staff/queue', label: 'Hàng đợi khám' },
-      { path: '/staff/patients', label: 'Tìm bệnh nhân' },
-      ...(appState.nativeSchema ? [{ path: '/staff/templates', label: 'Mẫu khám của tôi' }] : []),
+      { path: '/staff/patients', label: 'Danh sách bệnh nhân' },
+      ...(appState.nativeSchema ? [{ path: '/staff/templates', label: 'Mẫu khám' }] : []),
       ...ORDER_TRACKING_NAV,
     ];
   }
@@ -126,12 +128,6 @@ const patientCopyIcons = {
   '/patient/tracking/uas7': 'pulse',
   '/patient/tracking/lesions': 'photo',
 };
-const adminIcons = {
-  '/admin/users': 'users',
-  '/admin/facilities': 'facilities',
-  '/admin/roles': 'roles',
-  '/admin/templates': 'templates',
-};
 const headerDateFormat = new Intl.DateTimeFormat('vi-VN', {
   weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh',
 });
@@ -146,7 +142,7 @@ function sectionLabel(path) {
   return ({ '/patient/overview':'Tổng quan', '/patient/records':'Hồ sơ của tôi', '/staff/queue':'Tiếp nhận', '/library':'Hình ảnh',
     '/notifications':'Hộp thư', '/profile':'Tài khoản', '/admin/overview':'Tổng quan', '/admin/facilities':'Tổ chức',
     '/admin/users':'Tài khoản', '/admin/roles':'Phân quyền', '/admin/templates':'Biểu mẫu',
-    '/staff/templates':'Biểu mẫu', '/staff/patients':'Tra cứu' })[path] || 'Chi tiết';
+    '/staff/templates':'Biểu mẫu', '/staff/patients':'Danh sách bệnh nhân' })[path] || 'Chi tiết';
 }
 // Body styles are independent from the shared header and its role-based menu.
 const workspaceTitles = Object.freeze({
@@ -195,14 +191,19 @@ function syncHeader(currentPath) {
 
   const navFocus = navLinksEl.contains(document.activeElement) ? document.activeElement.dataset.navPath : null;
   const navScrollLeft = navLinksEl.scrollLeft;
+  const underRecord = /^\/records\/[^/]+(?:\/doctor)?$/.test(currentPath);
+  const recordOrigin = underRecord ? getCurrentOrigin() : null;
+  const inPatientHistory = recordOrigin?.type === 'patient-history' || recordOrigin?.path?.startsWith('/staff/patients/');
+  const fallbackActive = underRecord ? (user.role==='patient' ? '/patient/records' : inPatientHistory && items.some(it=>it.path==='/staff/patients') ? '/staff/patients' : '/staff/queue') : '';
   navLinksEl.innerHTML = items
     .map((it) => {
-      const isActive = currentPath === it.path || (it.path !== '/' && currentPath.startsWith(`${it.path}/`));
-      const adminIcon = user.role === 'admin' && adminIcons[it.path];
+      const parentActive = fallbackActive === it.path;
+      const directActive = currentPath === it.path || (it.path !== '/' && currentPath.startsWith(`${it.path}/`));
+      const isActive = directActive || parentActive;
       const patientIcon = user.role === 'patient' && patientCopyIcons[it.path];
-      const navImage = adminIcon ? `admin-nav-${adminIcon}` : patientIcon ? `copy-patient-${patientIcon}` : null;
+      const navImage = patientIcon ? `copy-patient-${patientIcon}` : null;
       return `
-        <button type="button" class="nav-item ${isActive ? 'active' : ''}" ${isActive ? 'aria-current="page"' : ''} data-nav-path="${escapeHtml(it.path)}">
+        <button type="button" class="nav-item ${isActive ? 'active' : ''}" ${isActive ? 'aria-current="'+(directActive?'page':'location')+'"' : ''} data-nav-path="${escapeHtml(it.path)}">
           ${navImage ? `<img class="admin-nav-icon" src="${new URL(`./figma-ui/${navImage}.svg`, import.meta.url).href}" width="18" height="18" alt="">` : icon(navGlyph[it.path])}<span>${escapeHtml(it.label)}</span>
         </button>
       `;
@@ -216,7 +217,7 @@ function syncHeader(currentPath) {
       await navigate(btn.dataset.navPath);
     });
   });
-  const activeTab = navLinksEl.querySelector('[aria-current="page"]');
+  const activeTab = navLinksEl.querySelector('[aria-current]');
   if (activeTab) {
     const viewport = navLinksEl.getBoundingClientRect();
     const item = activeTab.getBoundingClientRect();
@@ -265,7 +266,6 @@ function renderAccessDenied(path) {
 const routeProgress = document.getElementById('route-progress');
 let activeLoads = 0;
 let renderCycle = 0;
-let syncPending = false;
 
 function setPageBusy(delta) {
   activeLoads += delta;
@@ -300,7 +300,7 @@ async function renderPage(pathname, { forceReadback = false } = {}) {
 
   if (!appState.user && !publicRoutes.includes(path)) {
     if (path !== '/') {
-      appState.postLoginRedirect = path;
+      appState.postLoginRedirect = currentRouteUrl();
     }
     syncHeader('/login');
     window.history.replaceState(window.history.state, '', '/login');
@@ -489,52 +489,6 @@ function hasUnsavedViewInput() {
     return field.value !== field.defaultValue;
   });
 }
-
-document.addEventListener('click', async (event) => {
-  const button = event.target.closest?.('#btn-hard-sync');
-  if (!button || syncPending || !appState.user) return;
-  if (activeLoads > 0) {
-    showToast('Trang đang tải. Vui lòng đợi một lát.', 'warn');
-    return;
-  }
-  if (hasUnsavedViewInput()) {
-    showToast('Hãy lưu hoặc đóng phần đang chỉnh sửa trước khi đồng bộ.', 'warn');
-    return;
-  }
-  syncPending = true;
-  button.disabled = true;
-  button.setAttribute('aria-busy', 'true');
-  const cycle = renderCycle;
-  const user = appState.user;
-  const path = window.location.pathname;
-  setPageBusy(1);
-  try {
-    const signal = AbortSignal.timeout(10000);
-    const [profile, exactUnread] = await Promise.all([
-      apiRequest('/api/profile', { signal }),
-      readUnreadCount(signal),
-    ]);
-    if (appState.user !== user || cycle !== renderCycle || path !== window.location.pathname) return;
-    if (!profile.ok) {
-      showToast('Không kết nối được để đồng bộ. Nội dung hiện tại được giữ lại.', 'error');
-      return;
-    }
-    if (hasUnsavedViewInput()) {
-      showToast('Chưa đồng bộ vì có nội dung đang chỉnh sửa.', 'warn');
-      return;
-    }
-    appState.user = normalizeProfileUser(profile.data);
-    if (exactUnread !== null) appState.unreadCount = exactUnread;
-    await renderRoute(path, { forceReadback: true });
-  } catch {
-    showToast('Không hoàn tất đồng bộ. Vui lòng thử lại.', 'error');
-  } finally {
-    setPageBusy(-1);
-    button.removeAttribute('aria-busy');
-    button.disabled = false;
-    syncPending = false;
-  }
-});
 
 // ---- Bootstrap ----
 registerRenderCallback(renderRoute);

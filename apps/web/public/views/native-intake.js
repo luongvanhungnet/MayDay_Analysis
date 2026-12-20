@@ -1,3 +1,4 @@
+import {intakeTemplateChoices} from './intake-template-label.js';
 import {mountQuickInputs} from '../quick-inputs.js';
 import {bindIntakeVisit,intakeVisitMarkup,intakeVisitQuestionCode} from './visit-type.js';
 import {apiRequest, escapeHtml, renderSkeleton, showToast} from '../api.js';
@@ -50,6 +51,8 @@ export async function renderNativeIntake(root) {
   const screeningSections = (screening.phan || []).map(section => ({...section,
     cau_hoi: section.cau_hoi.filter(q=>!visitConfigured || q.ma_code!==intakeVisitQuestionCode),
   })).filter(section=>section.cau_hoi.length);
+  const choices = intakeTemplateChoices(templates,res.data.default_template_code);
+  const option = t => `<option value="${escapeHtml(t.code)}"${t.code===choices.defaultCode?' selected':''}>${escapeHtml(choices.labels.get(t.code))}</option>`;
   let dirty = false;
   setDirtyGuard(() => dirty);
   root.innerHTML = `${back}<div class="page-header"><h1 class="page-title">Phiếu tiếp nhận khám</h1></div>
@@ -59,28 +62,31 @@ export async function renderNativeIntake(root) {
       <div class="care-intake-meta">
       ${intakeVisitMarkup(visitConfigured,isDoctor)}
       ${patient ? '<div class="field"><label for="native-patient-phone">Số điện thoại bệnh nhân</label><input id="native-patient-phone" type="tel" autocomplete="off" required /></div>' : ''}
-      ${isDoctor ? '<div class="field"><label for="native-record-type">Loại bệnh án do bác sĩ chọn</label><select id="native-record-type"><option value="TUY_CHINH">Theo mẫu khám</option><option value="CAP">Cấp tính</option><option value="MAN">Mạn tính</option></select></div>' : ''}
+      ${isDoctor ? '<div class="field"><label for="native-record-type">Loại bệnh án do bác sĩ chọn</label><select id="native-record-type" aria-describedby="native-record-type-help"><option value="TUY_CHINH">Theo mẫu khám</option><option value="CAP">Cấp tính</option><option value="MAN">Mạn tính</option></select><small id="native-record-type-help">Bác sĩ chọn loại bệnh án; chỉ loại Mạn tính có nhật ký UAS7 và theo dõi tổn thương.</small></div>' : ''}
       ${isDoctor ? `<div class="field"><label for="native-intake-accept"><input type="checkbox" id="native-intake-accept" /> Tiếp nhận và điền phần chuyên môn</label></div>` : ''}
       <div id="native-template-field" class="field">
       <label for="native-intake-template">Mẫu khám</label>
-      <select id="native-intake-template" required>${templates.length ? templates.map((t) => `<option value="${escapeHtml(t.code)}">${escapeHtml(t.name)}</option>`).join('') : '<option value="">Chưa có mẫu</option>'}</select></div></div>
-      <section id="native-selected-template" class="care-panel" aria-labelledby="native-selected-title">
-        <h2 id="native-selected-title">Câu hỏi theo mẫu khám</h2>
-        <p id="native-template-status" role="status" aria-live="polite"></p>
-        <div id="native-template-preview"></div>
+      <select id="native-intake-template" required aria-describedby="native-template-status"><option value="">${templates.length?'Chọn mẫu khám':'Chưa có mẫu'}</option>
+        ${choices.preferred.map(option).join('')}${choices.other.length?`<optgroup label="Mẫu khác của cơ sở">${choices.other.map(option).join('')}</optgroup>`:''}</select>
+        <small id="native-template-status" role="status" aria-live="polite"></small>
         <button type="button" id="native-template-retry" class="btn btn-outline btn-sm" hidden>Thử tải lại câu hỏi</button>
-      </section>
+      </div></div>
       <h2 class="care-intake-screening-title">Câu hỏi tiếp nhận</h2>
       <nav class="care-intake-jump" aria-label="Phần trong phiếu tiếp nhận">${screeningSections.map((section, si) => `<button type="button" class="btn btn-outline btn-sm" data-intake-jump="${si}">${si+1}. ${escapeHtml(section.tieu_de)}</button>`).join('')}</nav>
       ${screeningSections.map((section, si) => `<fieldset class="care-section" id="intake-section-${si}" tabindex="-1"><legend><span class="care-kicker">Phần ${si + 1}</span>${escapeHtml(section.tieu_de)}</legend><div class="care-input-grid">${section.cau_hoi.map((q, qi) =>
         `<fieldset class="field" data-question-key="${si}:${qi}"><legend>${escapeHtml(q.noi_dung)}${q.bat_buoc && !q.dieu_kien_hien_thi ? ' *' : ''}</legend>${input(q)}</fieldset>`) .join('')}</div></fieldset>`).join('')}
       <div class="form-actions"><button id="btn-native-intake-send" class="btn btn-primary" type="submit">Gửi phiếu tiếp nhận</button></div>
+      <details id="native-selected-template" class="care-section" hidden>
+        <summary id="native-selected-title">Xem trước phiếu chuyên môn (chỉ xem)</summary>
+        <p>Đây là phần dành cho bác sĩ. Bạn không cần điền các câu hỏi bên dưới để gửi phiếu tiếp nhận.</p>
+        <div id="native-template-preview"></div>
+      </details>
     </form>`;
   focusHeadingOrMain();
   root.querySelector('#btn-native-intake-back').addEventListener('click', () => goBackToOrigin(origin));
   const form = root.querySelector('#native-intake-form');
   const visit = bindIntakeVisit(form,visitConfigured);
-  mountQuickInputs(form, '.care-input-grid select,.care-input-grid input[type=number],#native-intake-template,#native-record-type');
+  mountQuickInputs(form, '.care-input-grid select,.care-input-grid input[type=number],#native-record-type');
   form.querySelectorAll('[data-intake-jump]').forEach(button=>button.addEventListener('click',()=>{
     const section=form.querySelector(`#intake-section-${button.dataset.intakeJump}`);
     section?.scrollIntoView({block:'start'});
@@ -89,6 +95,7 @@ export async function renderNativeIntake(root) {
   const recordType = form.querySelector('#native-record-type');
   const template = form.querySelector('#native-intake-template');
   const selectedPanel = form.querySelector('#native-selected-template');
+  const summary = form.querySelector('#native-selected-title');
   const status = form.querySelector('#native-template-status');
   const preview = form.querySelector('#native-template-preview');
   const retry = form.querySelector('#native-template-retry');
@@ -100,7 +107,7 @@ export async function renderNativeIntake(root) {
   const openRecord = (id, editOnOpen) => navigate(`/records/${encodeURIComponent(id)}`,{
     replace:true,origin,extraState:editOnOpen ? {editEncounterOnOpen:String(id)} : null,
   });
-  let loadId = 0, loaded = null, submitting = false;
+  let loadId = 0, loaded = null, submitting = false, renderPreview = null;
   const syncSendButton = () => {
     button.disabled = submitting || (usesTemplate() && (!loaded || loaded.code !== template.value));
     button.textContent = quickAccept?.checked ? 'Tạo, tiếp nhận và điền phiếu' : 'Gửi phiếu tiếp nhận';
@@ -112,9 +119,11 @@ export async function renderNativeIntake(root) {
     template.required = uses;
     template.disabled = submitting || !uses;
     form.querySelector('#native-template-field').hidden = !uses;
-    selectedPanel.hidden = !uses;
+    selectedPanel.hidden = !uses || !code;
+    summary.textContent='Xem trước phiếu chuyên môn (chỉ xem)';
+    renderPreview=null;
     preview.replaceChildren();
-    status.textContent = uses && !code ? 'Chưa có mẫu khám đang sử dụng.' : '';
+    status.textContent = uses && !code ? (templates.length?'Hãy chọn mẫu khám trước khi gửi phiếu.':'Chưa có mẫu khám đang sử dụng.') : '';
     retry.hidden = true;
     preview.removeAttribute('aria-busy');
     syncSendButton();
@@ -137,8 +146,10 @@ export async function renderNativeIntake(root) {
     }
     loaded = data;
     const count = sections.reduce((sum,s)=>sum+s.questions.length,0);
-    status.textContent = `${data.name} · ${count} câu hỏi`;
-    preview.innerHTML = sections.map((section,i) => `<details class="care-section"${i===0?' open':''}>
+    status.textContent = 'Đã tải mẫu. Bạn chỉ cần điền phần tiếp nhận bên dưới.';
+    summary.textContent=`Xem trước: ${choices.labels.get(code)} · ${count} câu hỏi (chỉ xem)`;
+    renderPreview = () => {
+      preview.innerHTML = sections.map((section,i) => `<details class="care-section"${i===0?' open':''}>
       <summary>${escapeHtml(section.title)} · ${section.questions.length} câu</summary>
       <ol>${section.questions.map(q=>`<li><strong>${escapeHtml(q.question_text)}</strong>
         ${[true,1,'1','true'].includes(q.is_required)?'<small> · Bắt buộc</small>':''}
@@ -146,8 +157,12 @@ export async function renderNativeIntake(root) {
         ${q.unit?`<small> · ${escapeHtml(q.unit)}</small>`:''}
         ${q.options?.length?`<div class="muted">${q.options.map(o=>escapeHtml(o.option_text)).join(' · ')}</div>`:''}
       </li>`).join('')}</ol></details>`).join('');
+      renderPreview=null;
+    };
+    if (selectedPanel.open) renderPreview();
     syncSendButton();
   };
+  selectedPanel.addEventListener('toggle',()=>{if(selectedPanel.open) renderPreview?.();});
   const changeTemplate = () => {dirty = true; error.hidden = true; resume.hidden = true; void loadTemplate();};
   recordType?.addEventListener('change',changeTemplate);
   quickAccept?.addEventListener('change',changeTemplate);

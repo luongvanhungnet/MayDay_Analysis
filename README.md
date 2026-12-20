@@ -44,7 +44,7 @@ Với tài khoản PostgreSQL cloud chỉ có quyền đọc và ghi bản ghi, 
 
 Chạy `npm run start:cloud` để build, khởi động API bằng `CONNECTION_STRING` và mở web tại `http://127.0.0.1:4173/login`. Lệnh dùng `.env` ở thư mục gốc, nhận `PORT` và `WEB_PORT`, và chạy web với dữ liệu thật.
 
-Trong schema gốc, mẫu khám do bác sĩ quản lý tại `/staff/templates`. Quản trị xem danh mục tại `/admin/templates` và có thể khóa tài khoản. Phiếu bệnh nhân tự gửi lưu câu trả lời để bác sĩ xem khi tiếp nhận. Yêu cầu tự gửi được đưa về chi nhánh từ lần khám trước, hoặc `MAYDAY_CLINIC_BRANCH_ID` của bản triển khai nếu chưa có lần khám. Khi chưa xác định được chi nhánh, nhân viên có thể tiếp nhận bằng số điện thoại của bệnh nhân tại cơ sở mình.
+Trong schema gốc, bác sĩ xem mẫu đang chia sẻ hoặc của mình tại `/staff/templates`; chỉ được sửa bản nháp mình sở hữu. Quản trị xem toàn bộ danh mục tại `/admin/templates` và mở trình biên soạn cho mẫu bệnh án; các thao tác vẫn tuân ràng buộc tác giả của database. Mẫu phân loại chỉ được xem trước. Phiếu bệnh nhân tự gửi lưu câu trả lời để bác sĩ xem khi tiếp nhận. Yêu cầu tự gửi được đưa về chi nhánh từ lần khám trước, hoặc `MAYDAY_CLINIC_BRANCH_ID` của bản triển khai nếu chưa có lần khám. Khi chưa xác định được chi nhánh, nhân viên có thể tiếp nhận bằng số điện thoại của bệnh nhân tại cơ sở mình.
 
 Schema gốc gắn ảnh với hồ sơ và vị trí tổn thương. `UPLOAD_DIR` cần nằm trên kho tệp riêng có thể lưu bền vững giữa các lần khởi động để mở lại ảnh đã tải từ website. Nhật ký UAS7 và tổn thương dùng hồ sơ mạn tính. Xét nghiệm chỉ được chọn từ danh mục của database theo loại hồ sơ. OTP vẫn cần cấu hình nhà cung cấp SMS. Hộp thư hoạt động qua PostgreSQL, còn thông báo đẩy trên trình duyệt cần một nhà cung cấp push.
 

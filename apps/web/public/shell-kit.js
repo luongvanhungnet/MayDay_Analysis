@@ -1,11 +1,10 @@
 import { publicContact } from './site-contact.js';
 import { escapeHtml } from './api.js';
-import {bindSearchInput,createLiveSearch,matchesSearch,searchSpinner} from './live-search.js';
-import { icon } from './ui-kit.js';
+import {bindSearchInput,createLiveSearch,matchesSearch} from './live-search.js';
 
 const el = id => document.getElementById(id);
 let current = null, navItems = [], gotoPath, owner = '', photo = '', generation = 0;
-let compact = false, reduceMotion = false, toolSearch;
+let toolSearch, activeTool = -1;
 function initials(name) { return String(name || '').trim().split(/\s+/u).filter(Boolean).slice(-2).map(w=>[...w][0]).join('').toLocaleUpperCase('vi') || '•'; }
 export function avatar(user) {
   return photo && owner === user?.role + ':' + user?.id ?
@@ -13,7 +12,27 @@ export function avatar(user) {
     '<span class="md-avatar" aria-hidden="true">'+escapeHtml(initials(user?.name))+'</span>';
 }
 function dropPhoto() { if (photo) URL.revokeObjectURL(photo); photo=''; generation++; }
-function clearSearch(){ toolSearch?.cancel();el('md-results').removeAttribute('aria-busy'); el('md-results').hidden=true; el('md-results').replaceChildren(); el('md-query').value='';el('md-query').dispatchEvent(new Event('live-search-reset')); }
+function clearSearch(resetValue = true) {
+  toolSearch?.cancel();
+  activeTool=-1;
+  const popup=el('md-results'), field=el('md-query');
+  popup.removeAttribute('aria-busy');
+  popup.hidden=true;
+  el('md-tool-options').replaceChildren();
+  el('md-tool-feedback').hidden=true;
+  el('md-tool-status').textContent='';
+  field.setAttribute('aria-expanded','false');
+  field.removeAttribute('aria-activedescendant');
+  if(resetValue){field.value='';field.dispatchEvent(new Event('live-search-reset'));}
+}
+function closeToolSearch(restoreFocus = false) {
+  const panel=el('md-search-popup'), trigger=el('md-search-toggle');
+  const wasOpen=!panel.hidden;
+  panel.hidden=true;
+  trigger.setAttribute('aria-expanded','false');
+  clearSearch();
+  if(wasOpen&&restoreFocus)trigger.focus({preventScroll:true});
+}
 function displayContact() {
   el('md-org').textContent = publicContact.organization;
   const box=el('md-contact-line'); box.replaceChildren();
@@ -27,52 +46,100 @@ export function setupShell(navigate) {
   gotoPath=navigate;
   displayContact();
   const field=el('md-query'), results=el('md-results'), dialog=el('md-dialog');
+  const options=el('md-tool-options'), feedback=el('md-tool-feedback'), status=el('md-tool-status');
+  const panel=el('md-search-popup'), trigger=el('md-search-toggle');
+  const close=el('md-search-close');
+  function openToolSearch() {
+    if(!current)return;
+    panel.hidden=false;
+    trigger.setAttribute('aria-expanded','true');
+    field.focus({preventScroll:true});
+    if(results.hidden)resultsList();
+  }
+  trigger.addEventListener('click',()=>panel.hidden?openToolSearch():closeToolSearch(true));
+  close.addEventListener('click',()=>closeToolSearch(true));
+  panel.addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&!e.isComposing){
+      e.preventDefault();e.stopPropagation();closeToolSearch(true);
+    }
+  });
+  function showResults() {
+    results.hidden=false;
+    field.setAttribute('aria-expanded','true');
+  }
+  function setActiveTool(index, scroll=false) {
+    const entries=[...options.children];
+    activeTool=index>=0&&index<entries.length?index:-1;
+    entries.forEach((entry,i)=>entry.setAttribute('aria-selected',String(i===activeTool)));
+    const choice=entries[activeTool];
+    if (!choice) {field.removeAttribute('aria-activedescendant');return;}
+    field.setAttribute('aria-activedescendant',choice.id);
+    if(scroll)choice.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
   function resultsList() {
-    if(!current) return;
+    if(!current||panel.hidden)return;
     const q=field.value.trim();
     const hits=navItems.filter(it=>matchesSearch(q,it.label));
     results.removeAttribute('aria-busy');
-    results.replaceChildren();
-    const title=document.createElement('strong'); title.textContent=q?'Kết quả tìm công cụ':'Công cụ trong không gian này'; results.append(title);
-    for(const hit of hits){const b=document.createElement('button');b.type='button';b.textContent=hit.label;b.addEventListener('click',()=>{ clearSearch();gotoPath(hit.path); });results.append(b);}
-    if(!hits.length){const p=document.createElement('p');p.textContent='Không tìm thấy công cụ phù hợp.';results.append(p);}
-    results.hidden=false;
+    options.replaceChildren();
+    setActiveTool(-1);
+    el('md-tool-title').textContent=q?'Kết quả tìm công cụ':'Công cụ trong không gian này';
+    hits.forEach((hit,i)=>{
+      const b=document.createElement('button');
+      b.type='button';b.id='md-tool-choice-'+i;b.tabIndex=-1;b.textContent=hit.label;
+      b.setAttribute('role','option');b.setAttribute('aria-selected','false');
+      b.addEventListener('mousedown',e=>e.preventDefault());
+      b.addEventListener('click',()=>{closeToolSearch(true);void gotoPath(hit.path);});
+      options.append(b);
+    });
+    feedback.textContent='Không tìm thấy công cụ phù hợp.';
+    feedback.hidden=hits.length>0;
+    status.textContent=hits.length?`${hits.length} công cụ phù hợp.`:feedback.textContent;
+    showResults();
   }
   toolSearch=createLiveSearch({
     delay:100,
-    pending(){if(current){results.innerHTML=searchSpinner();results.hidden=false;results.setAttribute('aria-busy','true');}},
-    run(_,{isCurrent}){if(isCurrent() && document.activeElement===field)resultsList();},
+    pending(){
+      if(!current||panel.hidden)return;
+      options.replaceChildren();
+      setActiveTool(-1);
+      feedback.textContent='Đang tìm kiếm…';feedback.hidden=false;
+      status.textContent=feedback.textContent;
+      showResults();results.setAttribute('aria-busy','true');
+    },
+    run(_,{isCurrent}){if(isCurrent()&&document.activeElement===field)resultsList();},
   });
   field.addEventListener('focus',resultsList);
   bindSearchInput(field,value=>void toolSearch.schedule(value));
-  field.addEventListener('keydown',e=>{ if(e.isComposing||e.keyCode===229)return; if(e.key==='ArrowDown'){e.preventDefault();results.querySelector('button')?.focus();} if(e.key==='Enter'){e.preventDefault();results.querySelector('button')?.click();} });
+  field.addEventListener('keydown',e=>{
+    if(e.isComposing||e.keyCode===229)return;
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+      e.preventDefault();
+      if(results.hidden)resultsList();
+      const count=options.children.length;if(!count)return;
+      const next=e.key==='ArrowDown'?Math.min(count-1,activeTool+1):(activeTool<0?count-1:Math.max(0,activeTool-1));
+      setActiveTool(next,true);
+    }
+    if(e.key==='Enter'&&!results.hidden){e.preventDefault();options.children[Math.max(0,activeTool)]?.click();}
+  });
   document.addEventListener('keydown',e=>{
     if(e.defaultPrevented || !current || dialog.open || document.querySelector('#dialog-root:not([hidden])') || el('app-header').inert) return;
-    if(e.key==='/' && !e.ctrlKey&&!e.metaKey&&!e.altKey && !e.target.closest('input,textarea,select,[contenteditable]')){e.preventDefault();field.focus();}
-    if(e.key==='Escape'&&!results.hidden){field.focus();clearSearch();}
+    if(e.key==='/' && !e.ctrlKey&&!e.metaKey&&!e.altKey && !e.target.closest('input,textarea,select,[contenteditable]')){e.preventDefault();openToolSearch();}
   });
-  const tools=field.closest('.md-tools'); tools.addEventListener('focusout',e=>{if(!tools.contains(e.relatedTarget))clearSearch();});
-  document.addEventListener('pointerdown',e=>{if(!tools.contains(e.target)) clearSearch();});
+  panel.addEventListener('focusout',e=>{if(e.relatedTarget&&e.relatedTarget!==trigger&&!panel.contains(e.relatedTarget))closeToolSearch();});
+  document.addEventListener('pointerdown',e=>{if(!panel.hidden&&!panel.contains(e.target)&&!trigger.contains(e.target))closeToolSearch();});
   el('md-dialog-close').onclick=()=>dialog.close();
   el('md-support').onclick=()=>{
     el('md-dialog-title').textContent='Trung tâm trợ giúp';
-    el('md-dialog-body').innerHTML='<p>Hướng dẫn sử dụng cổng DrMayDay.</p><details open><summary>Làm sao tìm đúng công cụ?</summary><p>Sau khi đăng nhập, nhập tên chức năng vào thanh tìm kiếm đầu trang. Chỉ công cụ dành cho vai trò của bạn được hiển thị.</p></details><details><summary>Khi nào cần đồng bộ?</summary><p>Lưu nội dung đang nhập trước. Chọn Đồng bộ khi cần kiểm tra thay đổi mới từ cơ sở.</p></details><details><summary>Ai hỗ trợ tài khoản của tôi?</summary><p>Liên hệ bộ phận tiếp nhận tại cơ sở đăng ký khám. Không cung cấp mật khẩu hoặc mã xác thực.</p></details>';
+    el('md-dialog-body').innerHTML='<p>Hướng dẫn sử dụng cổng DrMayDay.</p><details open><summary>Làm sao tìm đúng công cụ?</summary><p>Sau khi đăng nhập, mở kính lúp ở đầu trang và nhập tên chức năng. Chỉ công cụ dành cho vai trò của bạn được hiển thị.</p></details><details><summary>Ai hỗ trợ tài khoản của tôi?</summary><p>Liên hệ bộ phận tiếp nhận tại cơ sở đăng ký khám. Không cung cấp mật khẩu hoặc mã xác thực.</p></details>';
     dialog.showModal();
   };
-  el('md-settings').onclick=()=>{
-    if(!current)return;
-    el('md-dialog-title').textContent='Cài đặt giao diện';
-    el('md-dialog-body').innerHTML='<p>Tùy chọn chỉ áp dụng trong phiên này.</p><label><input type="checkbox" id="md-compact"> Thu gọn khoảng cách trên danh sách</label><label><input type="checkbox" id="md-motion"> Giảm chuyển động giao diện</label>';
-    el('md-compact').checked=compact;el('md-motion').checked=reduceMotion;
-    el('md-compact').onchange=e=>{compact=e.target.checked;document.body.classList.toggle('md-compact',compact);};
-    el('md-motion').onchange=e=>{reduceMotion=e.target.checked;document.body.classList.toggle('md-no-motion',reduceMotion);};
-    dialog.showModal();
-  };
+
 }
 export function syncShell(user,items=[]) {
   const key=user?user.role+':'+user.id:'';
-  if(owner!==key){ dropPhoto();compact=false;reduceMotion=false; document.body.classList.remove('md-compact','md-no-motion');if(el('md-dialog').open)el('md-dialog').close(); }
-  owner=key;current=user;navItems=items;clearSearch();
+  if(owner!==key){ dropPhoto();if(el('md-dialog').open)el('md-dialog').close(); }
+  owner=key;current=user;navItems=items;closeToolSearch();
   const btn=el('btn-header-profile'), identity=el('md-account-identity');
   if(!user){btn.replaceChildren();identity.replaceChildren();return;}
   btn.innerHTML=avatar(user)+'<span class="md-avatar-caret" aria-hidden="true">⌄</span>';

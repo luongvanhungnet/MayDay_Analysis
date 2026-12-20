@@ -77,3 +77,21 @@
   .rp-profile,.rp-group,.rp-identifier { border:1px solid CanvasText; }
   .rp-lead::before,.rp-lead::after { display:none; }
 }
+
+.rp-disclosure > summary, .rec-admin-menu > summary {
+  cursor:pointer; list-style:none; display:flex; align-items:center; justify-content:space-between;
+  gap:.75rem; padding:.8rem 1rem; color:#173e4d; font-weight:650;
+}
+.rp-disclosure > summary::-webkit-details-marker, .rec-admin-menu > summary::-webkit-details-marker {display:none}
+.rp-reveal {display:inline-flex;align-items:center;gap:.45em;color:#365c69;font-size:.875rem}
+.rp-reveal i {font-style:normal}
+.rp-disclosure[open] > summary .rp-reveal i {transform:rotate(180deg)}
+.rp-disclosure:not([open]) .rp-expanded,.rp-disclosure[open] .rp-collapsed {display:none}
+.rp-disclosure > summary:focus-visible,.rec-admin-menu > summary:focus-visible {outline:3px solid #14687b;outline-offset:-3px}
+.rec-aftercare {border-inline-start:4px solid #278173}
+.rec-answer-caption {display:block;margin:.25rem 0;color:#35545f}
+.rec-tab-hint {display:block;font-size:.68rem;line-height:1.2;font-weight:500;color:#405b68}
+.rec-admin-menu {border:1px solid #adc6cd;border-radius:.5rem;background:white}
+.rec-admin-menu > summary {padding:.5rem .7rem;font-size:.87rem}
+.rec-admin-menu > summary::after {content:'▾'}
+.rec-admin-menu > div {padding:0 .7rem .5rem}

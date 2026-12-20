@@ -31,23 +31,36 @@ function code(value:any){
 
 export async function nativeTemplateStudio(c:Context){
   const {actor,method,parts:[,,key,action,target],body}=c;
-  check(actor.role==='doctor',1009);
+  const admin=actor.role==='admin';
+  check(admin||actor.role==='doctor',1009);
   check(c.parts.length<=5,9992);
   if(method==='GET'){
-    if(!key)return sql(`select ${columns} from maubieu where loai_mau='BENH_AN' and ma_nguoi_tao=$1 order by ma_code,phien_ban desc`,[actor.person]);
-    const t=await one(`select ${columns} from maubieu where ma_mau=$1 and loai_mau='BENH_AN' and ma_nguoi_tao=$2`,[id(key),actor.person]);
+    // Doctors can browse active shared clinical templates, but can mutate only their own.
+    const scope="($1::boolean OR ma_nguoi_tao=$2 OR (trang_thai='DANG_DUNG' AND pham_vi_chia_se='CONG_KHAI'))";
+    const readable=`select ${columns},($1::boolean OR coalesce(ma_nguoi_tao=$2,false)) as can_edit from maubieu where loai_mau='BENH_AN' and ${scope}`;
+    if(!key)return sql(readable+' order by ma_code,phien_ban desc',[admin,actor.person]);
+    const t=await one(readable+' and ma_mau=$3',[admin,actor.person,id(key)]);
     check(t,9992);
     return {...t,sections:await nativeTemplateSections(t.id)};
   }
   return tx(async()=>{
-    await setNativeClinician(actor);
+    // Supply the authenticated admin's own person for template audit triggers.
+    // Never assign drafts to another person or bypass DB ownership constraints.
+    if(admin)await sql("select set_config('mayday.ma_nguoi',$1,true)",[String(actor.person)]);
+    else await setNativeClinician(actor);
     if(method==='POST'&&!key){
       required(body,'code','name');
-      return one(`insert into maubieu(ma_code,loai_mau,ten_mau,mo_ta,ma_nguoi_tao,pham_vi_chia_se)
+      try {return await one(`insert into maubieu(ma_code,loai_mau,ten_mau,mo_ta,ma_nguoi_tao,pham_vi_chia_se)
         values($1,'BENH_AN',$2,$3,$4,$5) returning ${columns}`,
         [code(body.code),str(body.name,200),optional(body.description,1000),actor.person,body.shared===true?'CONG_KHAI':'RIENG_TU']);
+      } catch(e:any) {
+        // Older installations may enforce a doctor-only creator FK, trigger, or RLS policy.
+        // Roll the same transaction back. Never substitute another person's identifier.
+        if(admin && ['23503','42501','P0001'].includes(e?.code)) fail(1009,{reason:'admin_template_create_restricted'});
+        throw e;
+      }
     }
-    const t=await one(`select ${columns} from maubieu where ma_mau=$1 and ma_nguoi_tao=$2 and loai_mau='BENH_AN' for update`,[id(key),actor.person]);
+    const t=await one(`select ${columns} from maubieu where ma_mau=$1 and (ma_nguoi_tao=$2 or $3::boolean) and loai_mau='BENH_AN' for update`,[id(key),actor.person,admin]);
     check(t,9992);
     if(method==='POST'&&action==='version'){
       check(t.status!=='NHAP',1010);

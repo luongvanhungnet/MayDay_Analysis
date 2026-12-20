@@ -11,7 +11,7 @@
 .md-results{position:absolute;left:-1px;right:-1px;top:calc(100% + 6px);padding:8px;border:1px solid #d1dfdd;border-radius:14px;box-shadow:0 12px 34px #113b4623;background:white;max-height:min(55vh,360px);overflow:auto;z-index:2}
 .md-results strong{display:block;padding:5px 9px;color:#516c70;font-size:.75rem}
 .md-results button{width:100%;display:block;text-align:left;border:0;border-radius:8px;padding:9px;background:white;color:#163b41;font:inherit;cursor:pointer}
-.md-results button:hover,.md-results button:focus-visible{background:#e8f5f1}
+.md-results button:hover,.md-results button:focus-visible,.md-results button[aria-selected="true"]{background:#e8f5f1}
 .md-results p{padding:0 9px;color:#415d64;font-size:.85rem}
 #app-header .md-action,.md-dialog .md-action,.md-profile{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 10px;min-width:42px;min-height:42px;border:1px solid #d9e3e4;background:white;color:#284b53;border-radius:12px;position:relative;font:inherit;font-size:.86rem;font-weight:650;cursor:pointer}
 #app-header .md-action:hover,.md-profile:hover,.md-dialog .md-action:hover{border-color:#6da6a4;background:#edf8f5}

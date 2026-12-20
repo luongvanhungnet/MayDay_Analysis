@@ -1,3 +1,4 @@
+import {publicTemplateLabel} from './intake-template-label.js';
 import {bindPageJump} from '../page-jump.js';
 import {renderAdministrativeProfile} from './record-profile.js';
 import {openLabResultEntry} from './lab-result-entry.js';
@@ -29,6 +30,7 @@ import {
   getCurrentOrigin,
   getDefaultFallbackOrigin,
   patchCurrentHistoryState,
+  replaceCurrentRouteQuery,
   setDirtyGuard,
   clearDirtyGuard,
   focusHeadingOrMain,
@@ -66,12 +68,16 @@ export async function renderClinicalRecordView(root, recordId) {
   const origin = getCurrentOrigin() || getDefaultFallbackOrigin(appState.user.role);
   const recKey = String(recordId);
   const staffRecord = appState.user.role === 'doctor';
+  const showOriginBack = origin?.type !== 'patient-records' && origin?.label !== 'Quay lại hồ sơ của tôi';
   const editEncounterOnOpen=appState.nativeSchema && appState.user.role==='doctor' && window.history.state?.editEncounterOnOpen===recKey;
   if(editEncounterOnOpen)patchCurrentHistoryState({editEncounterOnOpen:null});
   const related = origin?.related?.recordId === recKey ? origin.related : null;
   let relatedFocused = false;
-  let activeTab = appState.viewCache.recordTabs[recKey] || 'overview';
-  if (activeTab === 'orders') activeTab = 'prescriptions';
+  const recordPath = '/records/'+encodeURIComponent(recKey);
+  const requestedTab = new URLSearchParams(window.location.search).get('tab');
+  let activeTab = requestedTab ?? appState.viewCache.recordTabs[recKey] ?? 'overview';
+  const linkForTab = tab => new URL(recordPath+'?tab='+encodeURIComponent(tab),window.location.origin).href;
+  if (!requestedTab && activeTab === 'orders') activeTab = 'prescriptions';
 
   let record = null;
   let summary = null;
@@ -79,12 +85,13 @@ export async function renderClinicalRecordView(root, recordId) {
   let answers = [];
   let answerImagesMap = new Map(); // answer_id -> array of links
   let recordImages = [];
+  let answerImageError = '';
   let answerError = '';
   let templateError = '';
   let imageError = '';
   let labResults = [];
   let labCatalog = [];
-  let orderErrors = [];
+  let rxError = '', labError = '', linkedRxError = '';
   let relatedPrescription = null;
   let prescriptionFixture = null;
   let prescriptionSubmittedLocal = null; // In-memory confirmation right after POST /api/prescriptions
@@ -99,6 +106,7 @@ export async function renderClinicalRecordView(root, recordId) {
   const pageNumbers = new Map();
   let subMode = null; // null | 'edit_answers' | 'rx_form' | 'rx_review' | 'lab_form' | 'lab_review'
   let dirty = false;
+  let profileExpanded = false;
   const mayLeave = async () => !dirty || await confirmDialog({
     title:'Rời phiếu chưa lưu?', message:'Các thay đổi chưa lưu trên trang sẽ bị bỏ.', confirmLabel:'Bỏ thay đổi', cancelLabel:'Tiếp tục điền', danger:true,
   });
@@ -114,7 +122,7 @@ export async function renderClinicalRecordView(root, recordId) {
     const owner = role === 'patient' && Number(r.patient_id) === Number(appState.user.id);
     const staff = ['doctor', 'nurse'].includes(role);
     return {
-      isAdminAuditOnly: role === 'admin',
+      isAdmin: role === 'admin',
       canAccept: role === 'doctor' && r.status === 'pending',
       canComplete: assigned && r.status === 'in_progress',
       canEditRecordKind: appState.nativeSchema && assigned && r.status === 'in_progress',
@@ -124,12 +132,13 @@ export async function renderClinicalRecordView(root, recordId) {
         (role === 'patient' && r.status === 'pending') ||
         (assigned && r.status === 'in_progress') ||
         (role === 'admin' && open),
-      canAdminDelete: role === 'admin',
+      canAdminDelete: role === 'admin' && (!appState.nativeSchema || open),
       canEditAnswers: appState.nativeSchema ? assigned && r.status === 'in_progress' && Boolean(r.template_id) :
         open &&
         ((role === 'patient' && Number(r.patient_id) === Number(appState.user.id)) ||
           (role === 'doctor' && (r.assigned_doctor_id == null || assigned))),
-      canAttachImage: open && (owner || staff),
+      canUploadImage: open && (owner || staff || role === 'admin'),
+      canLinkAnswerImage: open && (owner || staff),
       canScore: r.status === 'in_progress' && (appState.nativeSchema ? r.record_type === 'MAN' && (owner || assigned) : owner),
       canEditLesions: open && (owner || staff) && (!appState.nativeSchema || r.record_type === 'MAN'),
     };
@@ -145,9 +154,7 @@ export async function renderClinicalRecordView(root, recordId) {
 
     if (!recRes.ok) {
       root.innerHTML = `
-        <div class="back-bar">
-          <button type="button" id="btn-rec-back-err" class="btn btn-outline btn-sm">← ${escapeHtml(origin.label)}</button>
-        </div>
+        ${showOriginBack ? `<div class="back-bar"><button type="button" id="btn-rec-back-err" class="btn btn-outline btn-sm">← ${escapeHtml(origin.label)}</button></div>` : ''}
         <div class="card">
           <h1 class="page-title">Không thể mở hồ sơ ${escapeHtml(formatRecordCode(recordId))}</h1>
           <div class="inline-notice notice-danger" role="alert" style="margin-top:12px;">
@@ -157,46 +164,51 @@ export async function renderClinicalRecordView(root, recordId) {
         </div>
       `;
       focusHeadingOrMain();
-      root.querySelector('#btn-rec-back-err').addEventListener('click', () => goBackToOrigin(origin));
+      root.querySelector('#btn-rec-back-err')?.addEventListener('click', () => goBackToOrigin(origin));
       return false;
     }
 
     record = recRes.data;
+    if(appState.nativeSchema && record.record_type!=='MAN'){
+      // A doctor may have just changed the type. Do not retain a previous chronic week's data.
+      uas7WeekApi=null;lesionEpisodes=[];lesionError='';
+    }
     recordTabDataLoaded = false;
     summary = sumRes?.ok ? sumRes.data : record;
 
-    if (appState.user.role !== 'admin') {
-      const [ansRes, tplRes] = await Promise.all([
-        apiRequest(`/api/medical_records/${encodeURIComponent(recordId)}/answers`),
-        appState.nativeSchema ? apiRequest(`/api/medical_records/${encodeURIComponent(recordId)}/template`) :
-          record.template_id ? apiRequest(`/api/templates/${encodeURIComponent(record.template_id)}`) : Promise.resolve({ ok: false }),
-      ]);
-      answerError = ansRes.ok ? '' : ansRes.message;
-      answers = ansRes.ok && Array.isArray(ansRes.data) ? ansRes.data : [];
-      template = tplRes.ok ? tplRes.data : null;
-      templateError = !tplRes.ok && record.template_id ? tplRes.message || 'Không tải được mẫu phiếu.' : '';
+    // These scoped reads are also granted to administrators by the API.
+    const [ansRes, tplRes] = await Promise.all([
+      apiRequest(`/api/medical_records/${encodeURIComponent(recordId)}/answers`),
+      appState.nativeSchema ? apiRequest(`/api/medical_records/${encodeURIComponent(recordId)}/template`) :
+        record.template_id ? apiRequest(`/api/templates/${encodeURIComponent(record.template_id)}`) : Promise.resolve({ ok: false }),
+    ]);
+    answerError = ansRes.ok ? '' : ansRes.message;
+    answers = ansRes.ok && Array.isArray(ansRes.data) ? ansRes.data : [];
+    template = tplRes.ok ? tplRes.data : null;
+    templateError = !tplRes.ok && record.template_id ? tplRes.message || 'Không tải được mẫu phiếu.' : '';
 
-      // Load linked answer images via real GET /api/answer-images/:answer_id
-      answerImagesMap = new Map();
-      if (!appState.nativeSchema) await Promise.all(
-        answers.map(async (a) => {
-          const aid = a.answer_id || a.id;
-          const imgRes = await apiRequest(`/api/answer-images/${encodeURIComponent(aid)}`);
-          answerImagesMap.set(String(aid), imgRes.ok && Array.isArray(imgRes.data) ? imgRes.data : []);
-        })
-      );
-    }
+    // Load linked answer images via real GET /api/answer-images/:answer_id
+    answerImagesMap = new Map();
+    answerImageError = '';
+    if (!appState.nativeSchema) await Promise.all(
+      answers.map(async (a) => {
+        const aid = a.answer_id || a.id;
+        const imgRes = await apiRequest(`/api/answer-images/${encodeURIComponent(aid)}`);
+        if (!imgRes.ok) answerImageError = 'Không tải được một số ảnh gắn với câu trả lời.';
+        answerImagesMap.set(String(aid), imgRes.ok && Array.isArray(imgRes.data) ? imgRes.data : []);
+      })
+    );
     return true;
   };
 
   const loadTabData = async (onlyTab) => {
-    if (!record || appState.user.role === 'admin') return;
+    if (!record) return;
     const requested = onlyTab || (recordTabDataLoaded ? activeTab : 'all');
     const key = encodeURIComponent(record.medical_record_id);
     const loadImages = async () => {
       const res = await apiRequest(`/api/image-attachments/record/${encodeURIComponent(record.medical_record_id)}`);
       recordImages = res.ok && Array.isArray(res.data) ? res.data : [];
-      imageError = res.ok ? '' : res.message;
+      imageError = res.ok ? '' : res.message || 'Không tải được ảnh hồ sơ.';
     };
     const loadScores = async () => {
       const startDate = appState.viewCache.uas7.startDate || formatDateOffset(-3);
@@ -225,14 +237,20 @@ export async function renderClinicalRecordView(root, recordId) {
       const rxPath = '/api/prescriptions/'+key;
       const includeTarget = related?.tab === 'prescriptions' && related.itemId && (requested === 'prescriptions' || requested === 'all');
       const [labRes, rxRes, targetRx] = await Promise.all([
-        apiRequest(`/api/lab-results/${key}`),
-        apiRequest(appState.fixtureConfig.prescriptionReadbackFixture ? `/api/web-fixtures/prescriptions/${key}` : rxPath),
+        requested!=='prescriptions' ? apiRequest(`/api/lab-results/${key}`) : null,
+        requested!=='labs' ? apiRequest(appState.fixtureConfig.prescriptionReadbackFixture ? `/api/web-fixtures/prescriptions/${key}` : rxPath) : null,
         includeTarget ? apiRequest(rxPath+'?prescription_id='+encodeURIComponent(related.itemId)) : null,
       ]);
       if (includeTarget) relatedPrescription = targetRx?.ok && String(targetRx.data?.prescription_id) === related.itemId ? targetRx.data : null;
-      orderErrors = [labRes, rxRes].filter((r) => !r.ok && r.code !== 9992).map((r) => r.message);
-      labResults = labRes.ok && Array.isArray(labRes.data) ? labRes.data : [];
-      prescriptionFixture = rxRes.ok && rxRes.data?.prescription_id ? rxRes.data : null;
+      if (labRes) {
+        labError = labRes.ok ? '' : labRes.message || 'Không tải được chỉ định xét nghiệm.';
+        labResults = labRes.ok && Array.isArray(labRes.data) ? labRes.data : [];
+      }
+      if (rxRes) {
+        rxError = rxRes.ok ? '' : rxRes.message || 'Không tải được toa thuốc.';
+        prescriptionFixture = rxRes.ok && rxRes.data?.prescription_id ? rxRes.data : null;
+      }
+      if(includeTarget) linkedRxError = targetRx?.ok ? '' : targetRx?.message || 'Không tải được toa thuốc liên kết.';
     };
     await Promise.all([
       (requested === 'all' || requested === 'images') && loadImages(),
@@ -311,7 +329,7 @@ export async function renderClinicalRecordView(root, recordId) {
   const render = async (focusQuestionId, sectionControl) => {
     const perms = computePermissions(record);
     setDirtyGuard(() => Boolean(subMode && dirty));
-    appState.viewCache.recordTabs[recKey] = activeTab;
+
 
     // ---- SUBMODE: PRESCRIPTION FORM / REVIEW (POST /api/prescriptions) ----
     if (subMode === 'rx_form' || subMode === 'rx_review') {
@@ -817,21 +835,26 @@ export async function renderClinicalRecordView(root, recordId) {
     allLinkedImages.push(...recordImages.filter(file=>!linkedIds.has(String(file.attachment_id)))
       .map(file=>({...file,questionLabel:file.file_name})));
 
-    const tabs = perms.isAdminAuditOnly
-      ? [{ id: 'overview', label: 'Tổng quan (Dấu vết quản trị)' }]
-      : [
-          { id: 'overview', label: 'Tổng quan' },
-          { id: 'answers', label: 'Phiếu bệnh án' },
-          { id: 'images', label: appState.nativeSchema ? 'Ảnh' : `Ảnh (${allLinkedImages.length})` },
-          { id: 'uas7', label: 'UAS7' },
-          { id: 'lesions', label: 'Tổn thương' },
-          { id: 'prescriptions', label: 'Toa thuốc' },
-          { id: 'labs', label: 'Xét nghiệm' },
-        ];
+    const tabs = [
+      { id: 'overview', label: 'Tổng quan' },
+      { id: 'answers', label: 'Phiếu bệnh án' },
+      { id: 'images', label: 'Ảnh' },
+      { id: 'uas7', label: 'UAS7' },
+      { id: 'lesions', label: 'Tổn thương' },
+      { id: 'prescriptions', label: 'Toa thuốc' },
+      { id: 'labs', label: 'Xét nghiệm' },
+    ];
 
     if (!tabs.some((t) => t.id === activeTab)) activeTab = 'overview';
+    // Never copy patient labels, filters or notification item IDs to a shared URL.
+    // replaceState keeps the list/notification origin and does not add steps to Back.
+    if (window.location.pathname === recordPath) {
+      appState.viewCache.recordTabs[recKey] = activeTab;
+      const clean = activeTab==='overview' ? new URL(recordPath,window.location.origin).href : linkForTab(activeTab);
+      if (window.location.href !== clean) replaceCurrentRouteQuery(activeTab==='overview'?{}:{tab:activeTab});
+    }
 
-    const sections = !perms.isAdminAuditOnly && !answerError ? (template?.sections || []).filter(s=>s.questions?.length) : [];
+    const sections = !answerError ? (template?.sections || []).filter(s=>s.questions?.length) : [];
     const checklist = recordQuestionProgress(sections, answers, appState.nativeSchema);
     const {saved:savedClinical,hasSaved} = checklist;
     const editorAllowed = perms.canEditAnswers && !answerError && (appState.nativeSchema ? sections.length>0 : answers.length>0);
@@ -839,46 +862,60 @@ export async function renderClinicalRecordView(root, recordId) {
     const trackingNotice = (feature) => {
       const {heading,detail} = recordTrackingNotice(feature, record.record_type);
       return `<div class="inline-notice notice-info rec-tracking-notice"><strong>${escapeHtml(heading)}</strong>
-        <p>${escapeHtml(detail)}</p>${appState.user.role === 'doctor' ? '<p>Khi tạo phiếu cho bệnh nhân, xem trường <strong>Loại bệnh án do bác sĩ chọn</strong>. Hồ sơ đang mở không tự đổi loại.</p>' : ''}</div>`;
+        <p>${escapeHtml(detail)}</p>${perms.canEditRecordKind ? '<p>Bác sĩ phụ trách có thể dùng nút bút bên cạnh “Loại bệnh án” để xem các lựa chọn hợp lệ.</p>' : ''}
+        <button class="btn btn-outline btn-sm" type="button" data-rec-overview>Về tổng quan hồ sơ</button></div>`;
     };
     const trackingDays = uas7WeekApi ? buildUas7WeekModel(appState.viewCache.uas7.startDate, uas7WeekApi).days : [];
     const progressByTab = {
-      overview: [[notBlank(record.patient_name), notBlank(record.assigned_doctor_id)].filter(Boolean).length, 2],
+      overview: [0,0],
       answers: [checklist.total-checklist.missing, checklist.total],
-      images: [Number(allLinkedImages.length > 0), imageError ? 0 : 1],
+      images: [0,0],
       uas7: [trackingDays.filter(day=>day.recorded).length, eligibleTracking && uas7WeekApi ? 7 : 0],
-      lesions: [Number(lesionEpisodes.length > 0), eligibleTracking && !lesionError ? 1 : 0],
-      prescriptions: [Number(Boolean(prescriptionSubmittedLocal || prescriptionFixture)), orderErrors.length ? 0 : 1],
-      labs: [labResults.filter(readResult).length, orderErrors.length && !labResults.length ? 0 : Math.max(1,labResults.length)],
+      lesions: [0,0],
+      prescriptions: [0,0],
+      labs: [labResults.filter(readResult).length, labError ? 0 : labResults.length],
     };
-    const sectionChecklist = perms.isAdminAuditOnly ? '' : answerError || templateError
+    const notApplicable = tab => !eligibleTracking && (tab === 'uas7' || tab === 'lesions');
+    const tabHint = tab => notApplicable(tab) ? 'Không áp dụng' : tab === 'answers' && checklist.total ? 'chuyên môn' : '';
+    const intakeCount=answers.filter(a=>a.form_type==='PHAN_LOAI').length;
+    const clinicalCount=answers.filter(a=>a.form_type==='BENH_AN').length;
+    const hasSources=appState.nativeSchema && !answerError && intakeCount+clinicalCount>0;
+    const answerBreakdown=hasSources ? `${intakeCount} câu tiếp nhận · ${clinicalCount} câu chuyên môn đã lưu${answers.length>intakeCount+clinicalCount?' · '+(answers.length-intakeCount-clinicalCount)+' câu khác':''}` : '';
+    const sectionChecklist = answerError || templateError
       ? `<section class="care-panel" aria-label="Tiến độ bệnh án"><h2>Tiến độ bệnh án</h2><p role="alert">Chưa thể tính tiến độ: ${escapeHtml(answerError || templateError)}</p></section>`
       : renderRecordProgress(checklist, editorAllowed, id=>editorAllowed && (appState.nativeSchema || savedClinical.has(id)));
     let tabBodyHtml = '';
     const profile=record.patient_profile ?? summary.patient_profile;
-    const canSeeProfile=Boolean(profile)&&!perms.isAdminAuditOnly;
+    const canSeeProfile=Boolean(profile);
     const p=profile??{};
     const birth=record.patient_year_of_birth??(p.date_of_birth && String(p.date_of_birth).slice(0,4));
     const birthAge=[birth,notBlank(record.patient_age)?record.patient_age+' tuổi':''].filter(notBlank).join(' · ');
     const visitNumber=Number(record.visit_number);
     const visitLabel=explicitVisitTypeLabel(record.visit_type) || (Number.isInteger(visitNumber)&&visitNumber>0?(visitNumber>1?'Tái khám':'Khám lần đầu'):'');
     const detailProfile = canSeeProfile ? renderAdministrativeProfile({
-      record, profile:p, recordKey:recKey, birthAge, visitLabel,
+      record, profile:p, recordKey:recKey, birthAge, visitLabel, expanded:profileExpanded,
       birthDate:calendarDate(p.date_of_birth), gender:sexLabel(record.patient_gender),
       insuranceUntil:calendarDate(p.health_insurance_valid_until), examDate:calendarDate(record.exam_date),
       firstVisitAt:record.exam_started_at ? formatTime(record.exam_started_at) : '',
       followUp:calendarDate(record.follow_up_date),
     }) : '';
-    const openFormAction=editorAllowed||answers.length
-      ? `<button class="btn btn-primary btn-sm" type="button" data-open-clinical-form>${editorAllowed?'Mở phiếu khám':'Xem câu trả lời'}</button>`
+    const openFormAction=editorAllowed||answers.length||checklist.total||checklist.conditional||answerError||templateError
+      ? `<button class="btn btn-primary btn-sm" type="button" data-open-clinical-form>${editorAllowed?'Mở phiếu khám':'Xem phiếu bệnh án'}</button>`
       : '';
 
 
     if (activeTab === 'overview') {
       tabBodyHtml = `
-        ${!perms.isAdminAuditOnly?`<div class="cw-intro"><div><span class="care-kicker">Không gian khám</span><strong>Thông tin lần khám & phiếu chuyên môn</strong></div>${openFormAction}</div>`:''}
-        ${staffRecord ? '' : detailProfile}
-        ${staffRecord ? '' : sectionChecklist}
+        ${(record.status === 'completed' || record.instructions?.trim()) ? `
+          <section class="card rec-aftercare" aria-label="Hướng dẫn sau khám">
+            <div class="card-header"><h2 class="card-title">Hướng dẫn sau khám</h2>${record.status==='completed'?'<span class="badge badge-ok">Phiếu chuyên môn đã hoàn tất · Chỉ xem</span>':''}</div>
+            <p class="rec-instructions${record.instructions?.trim() ? '' : ' muted'}">${escapeHtml(record.instructions?.trim() || 'Không có')}</p>
+          </section>` : ''}
+        <div class="cw-intro"><div><span class="care-kicker">Phiếu chuyên môn</span>
+          <strong>${answerError || templateError ? 'Chưa tải được tiến độ phiếu khám' : checklist.total ? (checklist.total-checklist.missing)+'/'+checklist.total+' câu chuyên môn đã điền' : 'Thông tin lần khám'}</strong>
+          ${answerBreakdown?`<small class="rec-answer-caption">${escapeHtml(answerBreakdown)}</small>`:''}</div>${openFormAction}</div>
+        ${detailProfile}
+        ${record.status !== 'completed' ? sectionChecklist : ''}
         <div class="rec-overview ${staffRecord?'md-staff-visit-overview':''}">
           <section class="card md-staff-timeline">
             <div class="card-header"><h2 class="card-title">${staffRecord?'Dòng thời gian':'Mốc thời gian'}</h2><small class="muted">Giờ Việt Nam (UTC+7)</small></div>
@@ -902,15 +939,8 @@ export async function renderClinicalRecordView(root, recordId) {
                 <button type="button" class="btn btn-outline btn-sm" data-md-open-uas7>Xem nhật ký UAS7</button>`;
             })()}
           </section>` : ''}
-          ${record.status === 'completed' || record.instructions?.trim() ? `
-            <section class="card">
-              <div class="card-header"><h2 class="card-title">Hướng dẫn sau khám</h2></div>
-              <p class="rec-instructions${record.instructions?.trim() ? '' : ' muted'}">${escapeHtml(record.instructions?.trim() || 'Không có')}</p>
-            </section>
-          ` : ''}
-          ${perms.isAdminAuditOnly ? `<div class="inline-notice notice-info">Tài khoản Quản trị chỉ xem tổng quan và thực hiện các thao tác quản trị được cấp quyền.</div>` : ''}
         </div>
-        ${staffRecord ? detailProfile + sectionChecklist : ''}
+
       `;
     } else if (activeTab === 'answers') {
       if (subMode === 'edit_answers') {
@@ -973,7 +1003,7 @@ export async function renderClinicalRecordView(root, recordId) {
                 ? `<button type="button" id="btn-start-edit-answers" class="btn btn-outline btn-sm">Mở phiếu để điền hoặc sửa</button>`
                 : '<span class="muted">Chỉ xem</span>'}
             </div>
-            ${appState.nativeSchema && !answerError && answers.length ? '<p class="muted">Danh sách này chỉ gồm câu đã trả lời, tách riêng phiếu phân loại và bệnh án.</p>' : ''}
+            ${answerBreakdown ? `<p class="rec-answer-caption">Tổng ${answers.length} câu đã lưu: ${escapeHtml(answerBreakdown)}. Tiến độ của phiếu chỉ tính các câu chuyên môn áp dụng.</p>` : ''}
             ${answerError ? `<div class="inline-notice notice-danger" role="alert">${escapeHtml(answerError)}</div>` : answers.length === 0
               ? '<div class="empty-state">Chưa có câu trả lời nào.</div>'
               : `<div class="rec-answer-groups">${[...groups.values()].map(({ title, source, entries }) => `
@@ -1021,15 +1051,15 @@ export async function renderClinicalRecordView(root, recordId) {
           <div class="card-header">
             <h2 class="card-title">Ảnh gắn trong hồ sơ ${escapeHtml(formatRecordCode(record.medical_record_id))}</h2>
             ${
-              perms.canAttachImage
+              perms.canUploadImage
                 ? '<button type="button" id="btn-record-image-upload" class="btn btn-primary btn-sm">Tải ảnh lên</button>'
                 : ''
             }
-            ${perms.canAttachImage && !appState.nativeSchema && answers.length
+            ${perms.canLinkAnswerImage && !appState.nativeSchema && answers.length
               ? '<button type="button" id="btn-quick-attach-img" class="btn btn-outline btn-sm">Tải &amp; gắn vào câu trả lời</button>' : ''}
           </div>
           ${
-            imageError ? `<div class="inline-notice notice-danger" role="alert">${escapeHtml(imageError)}</div>` : allLinkedImages.length === 0
+            (imageError || answerImageError) && allLinkedImages.length === 0 ? `<div class="inline-notice notice-danger" role="alert">${escapeHtml(imageError || answerImageError)}</div>` : allLinkedImages.length === 0
               ? `<div class="empty-state">${appState.nativeSchema ? 'Chưa có ảnh cho hồ sơ này.' : 'Chưa có ảnh nào gắn vào câu trả lời của hồ sơ này.'}</div>`
               : `<div class="image-grid">
                   ${imagePage.rows
@@ -1044,7 +1074,7 @@ export async function renderClinicalRecordView(root, recordId) {
                         <span class="muted">${im.answerId ? 'Câu: ' : ''}${escapeHtml(im.questionLabel)}</span>
                         <span class="badge badge-ok">${im.answerId ? 'Đã gắn vào câu trả lời' : 'Ảnh hồ sơ'}</span>
                         ${
-                          perms.canAttachImage && im.answerId
+                          perms.canLinkAnswerImage && im.answerId
                             ? `<button type="button" class="btn btn-danger-soft btn-sm" data-unlink-img="${escapeHtml(im.id)}" data-img-label="Tệp #${escapeHtml(im.attachment_id)}">Gỡ ảnh khỏi câu trả lời</button>`
                             : ''
                         }
@@ -1055,7 +1085,8 @@ export async function renderClinicalRecordView(root, recordId) {
                     .join('')}
                 </div>`
           }
-          ${imageError ? '' : imagePage.controls}
+          ${(imageError || answerImageError) && allLinkedImages.length ? `<p role="alert">${escapeHtml(imageError || answerImageError)}</p>` : ''}
+          ${imagePage.controls}
         </div>
       `;
     } else if (activeTab === 'uas7') {
@@ -1063,7 +1094,7 @@ export async function renderClinicalRecordView(root, recordId) {
       const addScore = perms.canScore ? '<button type="button" id="btn-rec-uas-add" class="btn btn-primary btn-sm">Ghi điểm UAS7</button>' : '';
       if (!eligibleTracking) {
         tabBodyHtml = `<div class="card"><div class="card-header"><h2 class="card-title">UAS7</h2>${addScore}</div>
-          ${eligibleTracking ? '<div class="empty-state">Chưa tải được dữ liệu UAS7.</div>' : trackingNotice('Nhật ký UAS7')}</div>`;
+          ${trackingNotice('Nhật ký UAS7')}</div>`;
       } else {
         const w = buildUas7WeekModel(startDate, uas7WeekApi);
         tabBodyHtml = `
@@ -1088,7 +1119,7 @@ export async function renderClinicalRecordView(root, recordId) {
       tabBodyHtml = `
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Đợt tổn thương gắn với ${escapeHtml(formatRecordCode(record.medical_record_id))} (${lesionEpisodes.length})</h2>
+            <h2 class="card-title">Đợt tổn thương gắn với ${escapeHtml(formatRecordCode(record.medical_record_id))}${eligibleTracking && !lesionError ? ' ('+lesionEpisodes.length+')':''}</h2>
             ${perms.canEditLesions ? '<button type="button" id="btn-rec-lesion-add" class="btn btn-primary btn-sm">Thêm đợt tổn thương</button>' : ''}
           </div>
           ${!lesionError&&eligibleTracking?dateRangeMarkup('rec-lesion',lesionRange,'Ngày tạo đợt'):''}
@@ -1172,19 +1203,20 @@ export async function renderClinicalRecordView(root, recordId) {
       const targetRx = related?.tab === 'prescriptions' && related.itemId;
       const targetLab = related?.tab === 'labs' && related.itemId;
       const rxView = targetRx ? relatedPrescription || (String(latestRx?.prescription_id) === targetRx ? latestRx : null) : latestRx;
-      const targetNotice = activeTab === 'prescriptions' && targetRx && !rxView
+      const orderError = activeTab === 'prescriptions' ? linkedRxError || rxError : labError;
+      const targetNotice = orderError ? '' : activeTab === 'prescriptions' && targetRx && !rxView
         ? '<div class="inline-notice notice-warn">Không tìm thấy toa liên kết trong hồ sơ này.</div>'
         : activeTab === 'labs' && targetLab && !labResults.some((lab) => String(lab.lab_request_id) === targetLab)
           ? '<div class="inline-notice notice-warn">Không tìm thấy chỉ định liên kết trong hồ sơ này.</div>' : '';
       tabBodyHtml = `
         ${targetNotice}
-        ${orderErrors.length ? `<div class="inline-notice notice-danger" role="alert">${escapeHtml([...new Set(orderErrors)].join(' '))}</div>` : ''}
+        ${orderError ? `<div class="inline-notice notice-danger" role="alert">Không thể tải ${activeTab==='prescriptions'?'toa thuốc':'xét nghiệm'}: ${escapeHtml(orderError)}</div>` : ''}
         ${activeTab === 'prescriptions' ? `<div class="card">
           <div class="card-header">
             <h2 class="card-title">Toa thuốc</h2>
             <div class="page-actions">
               ${
-                perms.canOrder && !latestRx && !targetRx
+                perms.canOrder && !latestRx && !targetRx && !rxError
                   ? `<button type="button" id="btn-open-rx-form" class="btn btn-primary btn-sm">Tạo toa</button>`
                   : ''
               }
@@ -1216,13 +1248,13 @@ export async function renderClinicalRecordView(root, recordId) {
             </div>
             ${rxView.note ? `<p style="margin-top:8px;"><strong>Ghi chú:</strong> ${escapeHtml(rxView.note)}</p>` : ''}
           `
-              : orderErrors.length || targetRx ? '' : '<div class="empty-state">Chưa có toa thuốc cho hồ sơ này.</div>'
+              : orderError || targetRx ? '' : '<div class="empty-state">Chưa có toa thuốc cho hồ sơ này.</div>'
           }
         </div>` : `<div class="card">
           <div class="card-header">
-            <h2 class="card-title">Chỉ định &amp; Kết quả xét nghiệm (${labResults.length})</h2>
+            <h2 class="card-title">Chỉ định &amp; Kết quả xét nghiệm${labError ? '' : ' ('+labResults.length+')'}</h2>
             <div class="page-actions">
-              <button type="button" id="btn-orders-reload" class="btn btn-outline btn-sm">Tải lại</button>
+              <button type="button" id="btn-orders-reload" class="btn btn-outline btn-sm">Tải lại xét nghiệm</button>
               ${
                 perms.canOrder
                   ? `<button type="button" id="btn-open-lab-form" class="btn btn-primary btn-sm">Chỉ định xét nghiệm</button>`
@@ -1231,7 +1263,7 @@ export async function renderClinicalRecordView(root, recordId) {
             </div>
           </div>
           ${
-            labResults.length === 0 && orderErrors.length ? '' : labResults.length === 0
+            labResults.length === 0 && labError ? '' : labResults.length === 0
               ? `<div class="empty-state">Chưa có chỉ định xét nghiệm nào.</div>`
               : `<div class="card-list">
                   ${labsPage.rows
@@ -1278,9 +1310,10 @@ export async function renderClinicalRecordView(root, recordId) {
     root.innerHTML = `
       ${staffRecord ? '<section class="md-staff-view md-staff-record">' : ''}
       <div class="back-bar">
-        <button type="button" id="btn-record-back" class="btn btn-outline btn-sm">← ${escapeHtml(origin.label)}</button>
+        ${showOriginBack ? `<button type="button" id="btn-record-back" class="btn btn-outline btn-sm">← ${escapeHtml(origin.label)}</button>` : ''}
         <div class="page-actions">
-          <button type="button" id="btn-record-reload" class="btn btn-outline btn-sm">Tải lại hồ sơ</button>
+          <button type="button" id="btn-record-reload" class="btn btn-outline btn-sm">Tải lại toàn bộ hồ sơ</button>
+          <button type="button" id="btn-rec-copy" class="btn btn-outline btn-sm" title="Sao chép liên kết đến mục hiện tại; người mở vẫn cần quyền xem hồ sơ.">Sao chép liên kết mục</button>
         </div>
       </div>
 
@@ -1296,9 +1329,9 @@ export async function renderClinicalRecordView(root, recordId) {
               <h1 class="page-title" id="rec-title"><span class="sr-only">Hồ sơ bệnh nhân: </span>${escapeHtml(patientName)}</h1>
               <div class="rec-key-facts">
                 <span>Bác sĩ phụ trách <strong id="rec-header-doctor">${doctorLink}</strong></span>
-                ${!perms.isAdminAuditOnly&&(birthAge||record.patient_gender) ? `<span>Tuổi · Giới tính <strong>${escapeHtml([birthAge,sexLabel(record.patient_gender)].filter(notBlank).join(' · '))}</strong></span>` : ''}
-                ${!perms.isAdminAuditOnly && notBlank(visitLabel) ? `<span>Lượt khám <strong>${escapeHtml(visitLabel)}</strong></span>` : ''}
-                ${!perms.isAdminAuditOnly && record.exam_date ? `<span>Ngày khám <strong>${escapeHtml(calendarDate(record.exam_date))}</strong></span>` : ''}
+                ${(birthAge||record.patient_gender) ? `<span>Tuổi · Giới tính <strong>${escapeHtml([birthAge,sexLabel(record.patient_gender)].filter(notBlank).join(' · '))}</strong></span>` : ''}
+                ${notBlank(visitLabel) ? `<span>Lượt khám <strong>${escapeHtml(visitLabel)}</strong></span>` : ''}
+                ${record.exam_date ? `<span>Ngày khám <strong>${escapeHtml(calendarDate(record.exam_date))}</strong></span>` : ''}
               </div>
             </div>
           </div>
@@ -1306,13 +1339,16 @@ export async function renderClinicalRecordView(root, recordId) {
             ${perms.canAccept ? `<button type="button" id="btn-rec-accept" class="btn btn-primary">Tiếp nhận</button>` : ''}
             ${perms.canComplete ? `<button type="button" id="btn-rec-complete" class="btn btn-primary">Hoàn tất</button>` : ''}
             ${perms.canCancel ? `<button type="button" id="btn-rec-cancel" class="btn btn-outline">Hủy hồ sơ</button>` : ''}
-            ${perms.canAdminDelete ? `<button type="button" id="btn-rec-admin-del" class="btn btn-danger-soft btn-sm">Xóa quản trị</button>` : ''}
+            ${perms.isAdmin ? `<details class="rec-admin-menu"><summary>Thao tác quản trị</summary><div>
+              <button type="button" id="btn-rec-admin-del" class="btn btn-danger-soft btn-sm" ${perms.canAdminDelete?'':'disabled aria-describedby="record-delete-locked"'}>Xóa hồ sơ</button>
+              ${perms.canAdminDelete?'':'<p class="muted" id="record-delete-locked">Không thể xóa hồ sơ đã hoàn tất hoặc đã hủy.</p>'}
+            </div></details>` : ''}
           </div>
         </div>
 
         <dl class="rec-facts">
           <div><dt>Mã bệnh nhân</dt><dd class="mono">${record.patient_id != null ? `#${escapeHtml(record.patient_id)}` : '—'}</dd></div>
-          <div><dt>Mẫu phiếu</dt><dd class="mono">${escapeHtml(record.template_id || '—')}</dd></div>
+          <div><dt>Mẫu phiếu</dt><dd>${escapeHtml(publicTemplateLabel({code:record.template_id,name:template?.name||record.template_name},record.template_id?'Mẫu khám chưa có tên hiển thị':'Chưa ghi nhận'))}</dd></div>
           ${appState.nativeSchema ? `<div><dt>Loại bệnh án</dt><dd class="rec-kind-value"><span id="rec-record-kind">${escapeHtml(recordKindLabel(record.record_type))}</span>${perms.canEditRecordKind ? recordKindEditButton() : ''}</dd></div>` : ''}
         </dl>
 
@@ -1320,7 +1356,7 @@ export async function renderClinicalRecordView(root, recordId) {
           <div class="tabs-bar rec-tabs" role="tablist" aria-label="Mục hồ sơ">
             ${tabs.map((t) => `
               <button type="button" role="tab" id="rec-tab-${t.id}" aria-controls="record-tab-content" aria-selected="${t.id === activeTab}" tabindex="${t.id === activeTab ? 0 : -1}" class="tab-btn ${t.id === activeTab ? 'active' : ''}" data-rec-tab="${t.id}">
-                ${escapeHtml(t.label)} ${progress(progressByTab[t.id])}
+                ${escapeHtml(t.label)} ${progress(progressByTab[t.id])}${tabHint(t.id)?`<small class="rec-tab-hint">${escapeHtml(tabHint(t.id))}</small>`:''}
               </button>`).join('')}
           </div>
           <div class="mobile-tab-select rec-tab-select">
@@ -1328,7 +1364,7 @@ export async function renderClinicalRecordView(root, recordId) {
             <select id="mob-rec-tab">
               ${tabs.map((t) => {
                 const [done,total]=progressByTab[t.id];
-                return `<option value="${t.id}" ${t.id === activeTab ? 'selected' : ''}>${escapeHtml(t.label)}${total ? ` · ${done}/${total}` : ''}</option>`;
+                return `<option value="${t.id}" ${t.id === activeTab ? 'selected' : ''}>${escapeHtml(t.label)}${total ? ` · ${done}/${total}` : ''}${tabHint(t.id) ? ' · '+tabHint(t.id) : ''}</option>`;
               }).join('')}
             </select>
             ${progress(progressByTab[activeTab])}
@@ -1379,6 +1415,8 @@ export async function renderClinicalRecordView(root, recordId) {
     }
 
     hydrateAuthImages(root);
+    const profileDisclosure=root.querySelector('.rp-disclosure');
+    if(profileDisclosure) profileDisclosure.addEventListener('toggle',()=>{if(profileDisclosure.isConnected)profileExpanded=profileDisclosure.open;});
     const preview = root.querySelector('[data-record-portrait]');
     if (preview) {
       const fallback = () => { preview.hidden = true; };
@@ -1428,7 +1466,19 @@ export async function renderClinicalRecordView(root, recordId) {
     });
 
 
-    root.querySelector('#btn-record-back').addEventListener('click', () => goBackToOrigin(origin));
+    root.querySelector('#btn-rec-copy').addEventListener('click', async e => {
+      const link=linkForTab(activeTab), opener=e.currentTarget;
+      try {
+        await navigator.clipboard.writeText(link);
+        showToast('Đã sao chép liên kết đến mục đang xem.', 'success');
+      } catch {
+        openDialog({title:'Liên kết đến mục đang xem',opener,
+          bodyHtml:`<label class="field-label" for="rec-share-link">Chọn và sao chép liên kết</label><input id="rec-share-link" type="text" readonly value="${escapeHtml(link)}"><p>Người nhận vẫn cần đăng nhập và có quyền xem hồ sơ này.</p>`,
+          footerButtons:[{label:'Đóng'}]});
+        const input=document.getElementById('rec-share-link');input?.focus();input?.select();
+      }
+    });
+    root.querySelector('#btn-record-back')?.addEventListener('click', () => goBackToOrigin(origin));
     root.querySelector('#btn-record-reload').addEventListener('click', async () => {
       if (!await mayLeave()) return;
       dirty=false;conflictBanner = '';
@@ -1440,6 +1490,8 @@ export async function renderClinicalRecordView(root, recordId) {
     });
 
     const switchTab = async (newTab, source) => {
+      const previousPanel=root.querySelector('#record-tab-content');
+      if (!tabs.some(t=>t.id===newTab)) return;
       if (!await mayLeave()) {const select=root.querySelector('#mob-rec-tab');if(select)select.value=activeTab;return;}
       const returningToOverview = newTab === 'overview' && activeTab !== newTab;
       activeTab = newTab;
@@ -1452,8 +1504,10 @@ export async function renderClinicalRecordView(root, recordId) {
         if (result.ok) record.updated_at = result.data.updated_at;
       }
       await loadTabData();
+      if (activeTab !== newTab || !previousPanel?.isConnected) return;
       await render(undefined, source);
     };
+    root.querySelector('[data-rec-overview]')?.addEventListener('click',()=>switchTab('overview','tab'));
     const tabButtons = [...root.querySelectorAll('[data-rec-tab]')];
     tabButtons.forEach((btn, index) => {
       btn.addEventListener('click', () => switchTab(btn.dataset.recTab, 'tab'));
@@ -1557,7 +1611,6 @@ export async function renderClinicalRecordView(root, recordId) {
                 return true;
               }
               completionGuidance = '';
-              window.history.replaceState(window.history.state, '', `/records/${encodeURIComponent(record.medical_record_id)}`);
               showToast('Đã hoàn tất hồ sơ khám', 'success');
               if (await loadRecordCore()) await render();
             },
@@ -1607,9 +1660,9 @@ export async function renderClinicalRecordView(root, recordId) {
     // Admin Soft Delete (DELETE /api/medical_records/:id)
     root.querySelector('#btn-rec-admin-del')?.addEventListener('click', async (e) => {
       const ok = await confirmDialog({
-        title: `Xóa mềm hồ sơ ${formatRecordCode(record.medical_record_id)}?`,
-        message: `Hồ sơ ${formatRecordCode(record.medical_record_id)} sẽ bị ẩn khỏi hàng đợi và danh sách bệnh nhân (tệp ảnh giữ lại trong thư viện).`,
-        confirmLabel: 'Xóa quản trị',
+        title: `Xóa hồ sơ ${formatRecordCode(record.medical_record_id)}?`,
+        message: `Hồ sơ ${formatRecordCode(record.medical_record_id)} sẽ bị ẩn khỏi danh sách hồ sơ đang hoạt động. Thao tác này không xóa tài khoản bệnh nhân.`,
+        confirmLabel: 'Xóa hồ sơ',
         danger: true,
         opener: e.currentTarget,
       });
@@ -1621,7 +1674,7 @@ export async function renderClinicalRecordView(root, recordId) {
         showToast(res.message, 'error');
         return;
       }
-      showToast('Đã xóa mềm hồ sơ (quản trị)', 'success');
+      showToast('Đã xóa hồ sơ khỏi danh sách đang hoạt động', 'success');
       await goBackToOrigin(origin, { skipDirtyCheck: true });
     });
 
@@ -1882,10 +1935,14 @@ export async function renderClinicalRecordView(root, recordId) {
         root.querySelector('#btn-orders-reload')?.focus();
       }));
     });
-    root.querySelector('#btn-orders-reload')?.addEventListener('click', async () => {
-      await loadTabData();
+    root.querySelector('#btn-orders-reload')?.addEventListener('click', async event => {
+      const button=event.currentTarget;
+      button.disabled=true;button.setAttribute('aria-busy','true');button.textContent='Đang tải xét nghiệm…';
+      await loadTabData('labs');
+      if(!button.isConnected) return;
       await render();
-      showToast('Đã tải lại kết quả xét nghiệm', 'success');
+      root.querySelector('#btn-orders-reload')?.focus();
+      showToast(labError ? 'Chưa tải được kết quả xét nghiệm.' : 'Đã tải lại kết quả xét nghiệm',labError?'error':'success');
     });
   };
 

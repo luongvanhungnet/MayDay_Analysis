@@ -9,17 +9,18 @@
   }
   .admin-account-directory { grid-template-columns: minmax(310px, 37fr) minmax(0, 63fr); align-items: start; gap: 20px; }
   .admin-account-directory .card-header { margin-bottom: 6px; }
-  .admin-account-filter.filter-bar { display: grid; grid-template-columns: minmax(0,1fr) auto; padding: 0; margin: 0 0 12px; gap: 8px 10px; align-items: end; }
+  .admin-account-filter.filter-bar { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); padding: 0; margin: 0 0 12px; gap: 8px 10px; align-items: end; }
   .admin-account-filter .field { min-width: 0; }
   .admin-account-filter .field label { font-size: 12px; }
   .admin-account-filter > .admin-account-query { grid-column: 1 / -1; }
   .admin-account-query-wrap { position: relative; }
-  .admin-account-query-wrap picture { position: absolute; pointer-events: none; inset-inline-start: 12px; inset-block-start: 50%; translate: 0 -50%; }
+  .admin-account-query-wrap .admin-query-glyph { position: absolute; pointer-events: none; inset-inline-start: 12px; inset-block-start: 50%; translate: 0 -50%; }
   .admin-account-query-wrap img { display: block; }
   .admin-account-mobile-arrow { display: none; }
   .admin-account-query-wrap input { width: 100%; padding-inline-start: 36px; }
   .admin-account-filter :is(input, select, button) { min-height: 42px; }
-  .admin-account-filter #u-clear { white-space: normal; }
+  .admin-account-filter #u-clear { white-space: normal; justify-self: end; }
+  .admin-account-filter #u-search-help { margin: 0; align-self: center; }
   .admin-account-rows.card-list { gap: 6px; }
   .admin-account-rows .admin-account-row {
     display: grid;
@@ -72,7 +73,24 @@
   .admin-role-matrix .data-table tbody th small { display: block; margin-top: 3px; font-weight: 400; color: var(--form-muted); }
   .admin-role-matrix .data-table :is(td,thead th:not(:first-child)) { text-align: center; }
   .admin-matrix-tick { display: inline-grid; place-items: center; width: 27px; height: 27px; border-radius: 8px; background: var(--form-mint); }
-  .admin-role-management { align-items: start; }
+  .admin-roles-workspace [role=tabpanel][hidden] { display:none !important; }
+  .admin-role-tabs { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 12px; }
+  .admin-role-tabs button { min-height:44px; border:1px solid var(--form-line); border-radius:10px;
+    background:var(--form-surface); color:var(--form-ink); padding:8px 14px; cursor:pointer; font:inherit; font-weight:600; }
+  .admin-role-tabs button[aria-selected=true] { border-color:var(--form-accent); background:var(--form-mint); color:var(--form-accent); }
+  .admin-role-management { align-items:start; }
+  .admin-role-management button.ar-role-choice { width:100%; text-align:start; font:inherit; color:inherit; cursor:pointer; }
+  .admin-preview-workspace { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
+  .admin-preview-jump { min-width:0; padding:12px 14px; border:1px solid var(--form-line); border-radius:12px; background:var(--form-surface); display:grid; gap:5px; }
+  .admin-preview-jump label { font-weight:650; }
+  .admin-preview-jump select { width:100%; min-width:0; min-height:44px; }
+  .admin-preview-jump small { color:var(--form-muted); }
+  .admin-preview-workspace h2[id^="pv-section-"] { scroll-margin-top:132px; }
+  @media(min-width:1101px) {
+    .admin-preview-workspace { grid-template-columns:minmax(0,1fr) minmax(180px,225px); align-items:start; }
+    .admin-preview-workspace .tws-preview { grid-column:1; grid-row:1; }
+    .admin-preview-jump { grid-column:2; grid-row:1; position:sticky; top:max(80px,calc(var(--header-h,64px) + 12px)); }
+  }
   .admin-template-search { margin: 11px 0 15px; max-width: 520px; }
   .admin-template-catalog .admin-template-card {
     display: flex; align-items: center; justify-content: space-between; gap: 14px;
@@ -100,3 +118,13 @@
     #app-shell.is-admin ~ #dialog-root .modal-card:has(#eu-name) .modal-footer .btn { flex: 1; }
   }
 }
+
+/* Catalogs favor scanning names first; persistent controls stay reachable. */
+.admin-template-grid,.tws-catalog .tws-catalog-items {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,225px),1fr));gap:12px}
+.admin-template-catalog .admin-template-card {align-items:flex-start;flex-direction:column;border:1px solid var(--form-line);height:100%}
+.admin-template-catalog .admin-template-card .btn {margin-top:auto}
+.tws-catalog .tws-catalog-row {display:flex;align-items:flex-start;flex-direction:column;gap:8px;position:relative;padding-right:27px}
+.tws-catalog .tws-catalog-row .tws-next {position:absolute;right:7px;top:11px}
+.admin-catalog-search {display:inline-grid;place-items:center;width:42px;height:42px;border-radius:50%;color:var(--form-accent)}
+.admin-role-management .ar-role-choice {display:block}
+.admin-vector {display:inline-block;vertical-align:middle;flex:none}

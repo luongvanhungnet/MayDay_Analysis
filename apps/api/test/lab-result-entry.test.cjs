@@ -87,6 +87,8 @@ for(const native of [true,false])test((native?'native':'compatibility')+' lab re
   const [row]=await call(patient,'GET',101,'');
   assert.match(row.result_value,native?/wbc: 0.*nlr: 2\.125/:/^0$/);
   assert.equal(row.id,8);
+  const adminRows=await call({id:91,person:901,role:'admin'},'GET',101,'');
+  assert.deepEqual(adminRows.find(item=>item.id===8),row,'Admin reads the same complete lab result without becoming its author');
   assert.equal(row.ordered_on,'2026-12-20');
   await assert.rejects(call(doctor,'PUT',101,8,{}),{code:1010});
   if(native){

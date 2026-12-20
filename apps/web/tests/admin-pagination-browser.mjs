@@ -58,7 +58,8 @@ try{
       await page.getByRole('heading',{name:'Danh sách cơ sở',exact:true}).waitFor();
       assert.equal(await page.locator('#nav-links').evaluate((nav)=>
         nav.parentElement?.id==='app-header' && getComputedStyle(nav).flexDirection==='row'),true);
-      await page.waitForFunction(()=>[...document.querySelectorAll('img.admin-nav-icon, .facility-stat-icon img')]
+      assert.equal(await page.locator('.facility-stat-icon svg').count(),3);
+      await page.waitForFunction(()=>[...document.querySelectorAll('img.admin-nav-icon')]
         .every((img)=>img.complete&&img.naturalWidth>0&&img.src.includes('/mayday-assets/')));
       if(process.env.MAYDAY_FACILITY_SCREENSHOT)await page.screenshot({path:`${process.env.MAYDAY_FACILITY_SCREENSHOT}-${width}.png`,animations:'disabled'});
       const directory=page.getByRole('searchbox',{name:/Tìm chi nhánh/});await directory.fill('phong 17');
@@ -84,30 +85,92 @@ try{
       const matrix=page.locator('.admin-role-matrix');
       await matrix.waitFor();
       assert.equal(await matrix.locator('tbody tr').count(),6);
-      assert.equal(await matrix.locator('tbody tr:first-child img[alt="Đã cấp"]').count(),1);
+      assert.equal(await matrix.locator('tbody tr:first-child .admin-matrix-tick svg').count(),1);
       await matrix.locator('#ar-matrix-next').click();
       assert.match(await matrix.locator('tbody tr:first-child').innerText(),/Quyền 7/);
       await matrix.locator('#ar-matrix-prev').click();
       const roleSearch=page.getByRole('searchbox',{name:/Tìm vai trò/});await roleSearch.fill('quyen 25');
       await page.locator('[data-result]').filter({hasText:'Quyền 25'}).waitFor();
-      await roleSearch.fill('');
-      await page.locator('#grant-perm-sel').selectOption('24');
-      await page.click('#ar-grants-next');await page.click('#ar-roles-next');await page.click('#ar-perms-next');
-      assert.equal(await page.locator('#grant-perm-sel').inputValue(),'24');
+      await page.locator('[data-result]').filter({hasText:'Quyền 25'}).click();
+      assert.equal(await page.locator('#ar-tab-catalog').getAttribute('aria-selected'),'true');
+      assert.equal(await page.locator('[data-edit-perm="25"]').evaluate(b=>b===document.activeElement),true);
+      await page.fill('#ar-perms-page-number','1');await page.press('#ar-perms-page-number','Enter');
+      await page.press('#ar-tab-catalog','Home');
+      assert.equal(await page.locator('#ar-tab-matrix').evaluate(b=>b===document.activeElement),true);
+      await page.press('#ar-tab-matrix','ArrowRight');
+      assert.equal(await page.locator('[role=tabpanel]:visible').count(),1);
+      assert.equal(await page.locator('#ar-tab-assignment').getAttribute('aria-selected'),'true');
+      assert.equal(await page.locator('#grant-perm-sel').count(),0);
+      await page.click('[data-pick-role="1"]');
+      const grantDialog=page.getByRole('dialog');
+      await grantDialog.locator('#grant-perm-sel').selectOption('24');
+      await grantDialog.locator('#ar-grants-next').click();assert.equal(await grantDialog.locator('#grant-perm-sel').inputValue(),'24');
+      await page.keyboard.press('Escape');await page.click('#ar-roles-next');
+      await page.press('#ar-tab-assignment','End');await page.click('#ar-perms-next');
+      await page.press('#ar-tab-catalog','ArrowLeft');
       assert.equal(await page.locator('[data-pick-role]').first().getAttribute('data-pick-role'),'9');
       assert.equal(await page.locator('[data-edit-perm]').first().getAttribute('data-edit-perm'),'9');
-      await page.click('[data-pick-role="12"]');await page.locator('.selected[data-pick-role="12"]').waitFor();assert(queries.includes('/api/role_permissions/role/12'));
+      await page.press('[data-pick-role="12"]','Enter');await grantDialog.locator('#grant-perm-sel').waitFor();assert(queries.includes('/api/role_permissions/role/12'));await page.keyboard.press('Escape');
       await go('/admin/templates');await page.locator('[data-open-tpl="QA_TEMPLATE"]').waitFor();
-      await page.fill('#tpl-search','missing');await page.locator('#tpl-list-results .live-search-progress').waitFor();
+      assert.equal(await page.locator('#tpl-search').count(),0);await page.click('#tpl-search-open');await page.fill('#tpl-search','missing');await page.locator('#tpl-list-results .live-search-progress').waitFor();
       assert.equal(await page.locator('[data-open-tpl]').count(),0);
       await page.locator('#tpl-list-results').getByText('Không tìm thấy mẫu phù hợp.').waitFor();
       await page.fill('#tpl-search','QA_TEMPLATE');await page.locator('[data-open-tpl="QA_TEMPLATE"]').waitFor();
       assert.equal(await page.evaluate(()=>document.activeElement.id),'tpl-search');
-      await go('/admin/templates/QA_TEMPLATE');await page.fill('[data-pv-q="Q_1_1"]','Réponse de test');await page.click('#pv-qs-0-next');await page.click('#pv-qs-0-next');
+      await page.getByRole('dialog').getByRole('button',{name:'Đóng hộp thoại'}).click();
+      await go('/admin/templates/QA_TEMPLATE');await page.fill('[data-pv-q="Q_1_1"]','Réponse de test');
+      const geometry=await page.evaluate(()=>{
+        const heading=document.querySelector('#pv-section-1');
+        heading.scrollIntoView({block:'start'});
+        const box=document.querySelector('.admin-preview-jump').getBoundingClientRect(),
+          cards=document.querySelector('.tws-preview').getBoundingClientRect(),
+          header=document.querySelector('#app-header').getBoundingClientRect();
+        return {adjacent:cards.right<=box.left+1, belowHeader:box.top>=header.bottom-1,
+          visible:box.top>=0&&box.bottom<innerHeight, inline:box.bottom<=cards.top+1};
+      });
+      if(width===1440)assert(geometry.adjacent&&geometry.belowHeader&&geometry.visible,JSON.stringify(geometry));
+      else assert(geometry.inline);
+      await page.selectOption('#pv-jump-section','8');
+      assert.equal(await page.evaluate(()=>document.activeElement.id),'pv-section-8');
+      assert.match(await page.locator('.admin-preview-jump small').innerText(),/Trang 3\/3/);
+      assert.equal(await page.locator('.admin-preview-jump').evaluate(el=>getComputedStyle(el).position),width===1440?'sticky':'static');
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+      await page.selectOption('#pv-jump-section','0');assert.equal(await page.locator('[data-pv-q="Q_1_1"]').inputValue(),'Réponse de test');
+      await page.click('#pv-qs-0-next');await page.click('#pv-qs-0-next');
       await page.locator('[data-pv-q="Q_1_17"]').waitFor();assert(await page.locator('#pv-qs-0-next').isDisabled());
       await page.click('#pv-sections-next');await page.click('#pv-sections-prev');await page.locator('[data-pv-q="Q_1_17"]').waitFor();
       await page.click('#pv-qs-0-prev');await page.click('#pv-qs-0-prev');assert.equal(await page.locator('[data-pv-q="Q_1_1"]').inputValue(),'Réponse de test');
       await end();
+    }
+    {
+      const {page,go,end}=await session(width,1,true);
+      let allowAdminDraft=false, saved=null; const ids=new Set([1]), audit=[];
+      await page.route('**/api/role_permissions**',async route=>{
+        const r=route.request(), path=new URL(r.url()).pathname;
+        if(path==='/api/role_permissions'&&r.method()==='POST'){ids.add(r.postDataJSON().permissions[0]);audit.push('grant');}
+        if(path==='/api/role_permissions/role/1/permission/24'&&r.method()==='DELETE'){ids.delete(24);audit.push('revoke');}
+        await route.fulfill({json:{code:'1000',data:[...ids].map(n=>({permission_id:n,name:'Quyền '+n}))}});
+      });
+      await go('/admin/roles');await page.click('#ar-tab-assignment');await page.click('[data-pick-role="1"]');
+      let dlg=page.getByRole('dialog');await dlg.locator('#grant-perm-sel').selectOption('24');await dlg.locator('#btn-grant-perm').click();
+      await dlg.locator('[data-revoke="24"]').click();await dlg.getByRole('button',{name:'Xác nhận thu hồi'}).click();
+      await dlg.getByRole('heading',{name:'Đã cấp (1)'}).waitFor();await page.keyboard.press('Escape');
+      assert.deepEqual(audit,['grant','revoke']);assert.equal(await page.locator('[data-pick-role="1"]').evaluate(b=>b===document.activeElement),true);
+      await page.route('**/api/templates/studio**',async route=>{
+        const r=route.request(), path=new URL(r.url()).pathname;
+        if(r.method()==='POST'){
+          if(!allowAdminDraft)return route.fulfill({json:{code:'1009',data:{reason:'admin_template_create_restricted'}}});
+          saved={id:54,version:1,status:'NHAP',sections:[],...r.postDataJSON()};
+        }
+        await route.fulfill({json:{code:'1000',data:path==='/api/templates/studio'&&r.method()==='GET'?[saved]:saved}});
+      });
+      await go('/admin/templates');await page.click('#btn-create-tpl');dlg=page.getByRole('dialog');
+      await dlg.locator('[name=name]').fill('Mẫu quản trị');await dlg.locator('[name=code]').fill('ADMIN_NEW');
+      await dlg.getByRole('button',{name:'Tạo mẫu',exact:true}).click();await dlg.getByRole('alert').getByText(/từ chối tạo mẫu/).waitFor();
+      assert.equal(await dlg.locator('[name=name]').inputValue(),'Mẫu quản trị');await page.keyboard.press('Escape');
+      await page.click('#btn-create-tpl');assert.equal(await dlg.locator('[name=code]').inputValue(),'ADMIN_NEW');allowAdminDraft=true;
+      await dlg.getByRole('button',{name:'Tạo mẫu',exact:true}).click();await page.getByRole('heading',{name:'Mẫu quản trị'}).waitFor();
+      assert.equal(saved.code,'ADMIN_NEW');await page.click('#studio-back');await page.locator('#btn-create-tpl').waitFor();await end();
     }
     {
       const {page,go,end}=await session(width,1,false);
@@ -120,12 +183,12 @@ try{
     }
     {
       const {page,go,end}=await session(width,2,true);
-      await go('/staff/templates');await page.fill('#studio-new [name=name]','Mẫu chưa lưu');
+      await go('/staff/templates');await page.click('#studio-open-create');await page.fill('#studio-new [name=name]','Mẫu chưa lưu');await page.keyboard.press('Escape');await page.click('#studio-search-open');
       await page.fill('#studio-search','no-such-template');
       await page.locator('#studio-list').getByText('Không tìm thấy mẫu phù hợp.').waitFor();
       await page.fill('#studio-search','kiem thu');await page.locator('[data-studio-open="42"]').waitFor();
-      assert.equal(await page.inputValue('#studio-new [name=name]'),'Mẫu chưa lưu');
-      await page.click('[data-studio-open="42"]');await page.getByRole('button',{name:'Bỏ thay đổi',exact:true}).click();
+      await page.keyboard.press('Escape');await page.click('#studio-open-create');assert.equal(await page.inputValue('#studio-new [name=name]'),'Mẫu chưa lưu');await page.keyboard.press('Escape');
+      await page.click('[data-studio-open="42"]');
       await page.click('details:has(#studio-question-101) > summary');
       await page.fill('#studio-question-101 [name=text]','Câu sửa chưa lưu');
       await page.fill('#studio-metadata [name=name]','Tên mới');

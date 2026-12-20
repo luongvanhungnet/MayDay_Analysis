@@ -577,7 +577,7 @@ async function main() {
     assert(focusedImg === '1', 'Closing Image Viewer must restore focus to thumbnail button');
 
     // Test Doctor Patient Search (isolated fixture) keeps PII out of URL
-    await dPage.locator('#nav-links .nav-item', { hasText: 'Tìm bệnh nhân' }).click();
+    await dPage.locator('#nav-links .nav-item', { hasText: 'Danh sách bệnh nhân' }).click();
     await dPage.waitForSelector('#ps-keyword');
     await dPage.fill('#ps-keyword', 'Nguyễn Mẫu An');
     await dPage.waitForSelector('[data-open-pat-history]');
@@ -593,11 +593,15 @@ async function main() {
     await dPage.getByText('Thuốc mẫu A',{ exact:true }).waitFor();
     await dPage.locator('[data-nav-path="/care/labs"]').click();
     await dPage.getByText('XN Đã trả',{ exact:true }).waitFor();
+    assert(await dPage.locator('#ot-order-dialog').isHidden(), 'Order filters start closed');
+    await dPage.click('#ot-order-open');
     await dPage.selectOption('#ot-lab-filter','pending');
     assert(await dPage.getByText('XN Đã trả',{ exact:true }).isHidden(), 'Filter must hide returned results');
     await dPage.getByText('XN Mẫu',{ exact:true }).waitFor();
     await dPage.selectOption('#ot-lab-filter','ready');
-    assert(await dPage.getByText('0 đv',{ exact:true }).isVisible(), 'Zero is a valid returned result');
+    await dPage.keyboard.press('Escape');
+    await dPage.locator('#ot-order-dialog').waitFor({state:'hidden'});
+    await dPage.getByText('0 đv',{ exact:true }).waitFor();
     await dPage.click('#ot-open-record');
     await dPage.waitForSelector('#record-tab-content[data-active-tab="labs"]');
     await dPage.click('[data-rec-tab="overview"]');

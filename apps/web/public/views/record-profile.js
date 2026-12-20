@@ -17,14 +17,16 @@ function group(key, title, glyph, rows) {
   </section>`;
 }
 
-export function renderAdministrativeProfile({record,profile,recordKey,birthAge,visitLabel,birthDate,gender,insuranceUntil,examDate,firstVisitAt,followUp}) {
+export function renderAdministrativeProfile({record,profile,recordKey,birthAge,visitLabel,birthDate,gender,insuranceUntil,examDate,firstVisitAt,followUp,expanded=false}) {
   const realHis = hasValue(profile.his_code);
   const isLocal = !realHis && String(recordKey) === '217' && String(record.medical_record_id) === '217';
   const code = realHis ? profile.his_code : isLocal ? 'MAYDAY-LOCAL-217-7F4D' : '';
   return `<section class="rp-profile" aria-labelledby="cw-profile-title">
+    <details class="rp-disclosure" ${expanded?'open':''}>
+    <summary><strong id="cw-profile-title">Hồ sơ hành chính</strong><span class="rp-reveal"><span class="rp-collapsed">Xem chi tiết</span><span class="rp-expanded">Thu gọn</span><i aria-hidden="true">⌄</i></span></summary>
     <header class="rp-lead"><div class="rp-lead-title">
       <div class="rp-eyebrow"><i aria-hidden="true"></i>Thông tin người bệnh</div>
-      <h2 id="cw-profile-title">Hồ sơ hành chính</h2>
+      <h2>Thông tin hành chính chi tiết</h2>
       <p>Nhân thân, liên hệ và thông tin của lần khám này.</p>
     </div>
     <div class="rp-identifier">
@@ -43,5 +45,5 @@ export function renderAdministrativeProfile({record,profile,recordKey,birthAge,v
     ${group('visit','Thông tin lần khám','chart',[
       ['Loại lượt khám',visitLabel],['Lần khám thứ',record.visit_number],['Ngày khám',examDate],['Thời điểm khám lần đầu',firstVisitAt],
       ['Ngày hẹn tái khám',followUp || 'Chưa ghi nhận']])}
-    </div></section>`;
+    </div></details></section>`;
 }

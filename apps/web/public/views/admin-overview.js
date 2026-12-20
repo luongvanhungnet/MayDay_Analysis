@@ -1,3 +1,4 @@
+import {adminIcon} from './admin-controls.js';
 import { apiRequest } from '../api.js';
 import { clearDirtyGuard, navigate } from '../router.js';
 
@@ -26,7 +27,7 @@ export async function renderAdminOverviewView(root) {
       <div class="copy-admin-metrics" aria-label="Số liệu quản trị" aria-busy="true">
         ${metrics.map(m=>`<article class="care-panel copy-admin-metric">
           <div><h2>${m.label}</h2><p data-overview-count="${m.key}" role="status">Đang tải…</p><small>${m.description}</small></div>
-          <span class="copy-admin-metric-icon"><img src="${new URL('../figma-ui/copy-admin-'+m.key+'.svg',import.meta.url).href}" width="20" height="20" alt=""></span>
+          <span class="copy-admin-metric-icon">${adminIcon(m.key,20)}</span>
         </article>`).join('')}
       </div>
       <section class="care-panel copy-admin-shortcuts"><h2>Truy cập nhanh</h2>

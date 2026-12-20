@@ -40,3 +40,17 @@
 .ot-date-fields input{width:100%;max-width:100%}
 .ot-date-range .muted{display:block;margin-top:5px}
 .ot-date-range button{margin-top:6px}
+.ot-filter .date-range{margin:.75rem 0 .2rem}
+.ot-filter .date-range input{width:100%;max-width:100%}
+.ot-record-date-hint{font-size:.78rem;margin:.35rem 0}
+.ot-record-submitted{display:block;margin-top:.15rem}
+
+.ot-panel-actions{display:flex;gap:.45rem;align-items:center;flex-wrap:wrap}
+.ot-filter-button{position:relative;min-width:40px;min-height:40px;display:inline-flex;align-items:center;justify-content:center}
+.ot-filter-button .ui-icon{width:18px;height:18px}
+.ot-filter-count:not([hidden]){border-radius:999px;background:#14665d;color:white;padding:.05em .4em;font-size:.75em}
+.ot-filter-dialog{width:min(28rem,calc(100% - 2rem));max-height:calc(100dvh - 2rem);overflow:auto}
+.ot-filter-dialog:not([open]){display:none}
+.ot-filter-dialog .md-dialog-head{margin-bottom:1rem}
+.ot-filter-dialog [data-feedback]{font-size:.86rem;margin-block:.8rem}
+.ot-filter-dialog [data-close]:last-child{min-height:40px}

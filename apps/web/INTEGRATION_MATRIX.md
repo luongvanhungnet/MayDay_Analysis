@@ -88,7 +88,7 @@ Nguồn bằng chứng thực chạy: [EVIDENCE_SUMMARY.json](EVIDENCE_SUMMARY.j
 | 51 | `PUT /api/medical_records/:id` | A5 | `/records/:id` "Hoàn tất" (BS) (`views/record.js`) | Tích hợp thật | **UI E2E thật** · Desktop & Mobile hoàn tất kèm hướng dẫn sau khám `1000` |
 | 52 | `GET /api/medical_records/:id/answers` | A5 | `/records/:id` tab Câu trả lời & sau gửi phiếu | Tích hợp thật (phạm vi chi nhánh test) | **UI E2E thật** · Bao gồm retry `#btn-retry-load-answers` khi đọc lỗi sau submit + chặn `1009` ngoài phạm vi |
 | 53 | `PUT /api/medical_records/:id/answers` | A5 | `/records/:id` "Sửa câu trả lời" (`views/record.js`) | Tích hợp thật | **API hợp đồng thật** · Upsert câu trả lời hồ sơ mở trả `1000` |
-| 54 | `DELETE /api/medical_records/:id` | A5 | `/records/:id` "Xóa quản trị" (QT) (`views/record.js`) | Tích hợp thật | **API hợp đồng thật** · QT xóa mềm hồ sơ nháp trả `1000` |
+| 54 | `DELETE /api/medical_records/:id` | A5 | `/records/:id` "Xóa hồ sơ" (QT) (`views/record.js`) | Tích hợp thật | **API hợp đồng thật** · QT xóa mềm hồ sơ nháp trả `1000` |
 | 55 | `PATCH /api/medical_records/:id/status` | A5 | `/records/:id` "Hủy hồ sơ" (`views/record.js`) | Tích hợp thật | **API hợp đồng thật** · BN hủy hồ sơ `pending` trả `1000` |
 
 ## 5. UAS7 (4 thao tác · A7)

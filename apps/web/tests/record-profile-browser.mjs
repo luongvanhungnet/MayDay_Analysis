@@ -41,7 +41,10 @@ try{
   if(role==='admin'){
     await page.locator('#rec-title').waitFor();assert.equal(await pane.count(),0);assert(!(await page.locator('main').innerText()).includes(example));
   }else{
-    await pane.waitFor();const id=pane.locator('.rp-identifier');
+    await pane.waitFor();const toggle=pane.locator('.rp-disclosure > summary');
+    assert.equal(await pane.locator('.rp-grid').isVisible(),false);
+    await toggle.focus();await page.keyboard.press('Enter');
+    assert.equal(await pane.locator('.rp-grid').isVisible(),true);const id=pane.locator('.rp-identifier');
     assert.match(await id.innerText(),/Mã HIS nội bộ/);assert.match(await id.innerText(),new RegExp(example));
     assert.doesNotMatch(await pane.innerText(),/Mã mẫu/i);
     for (const title of ['Nhân thân & nghề nghiệp','Liên hệ & địa chỉ thường trú','Bảo hiểm y tế & người nhà','Thông tin lần khám'])
@@ -63,10 +66,10 @@ try{
       await pane.evaluate(el=>window.scrollTo({top:el.getBoundingClientRect().top+window.scrollY-75,behavior:'instant'}));
       await page.screenshot({path:process.env.PROFILE_PAGE_SCREENSHOT});
     }
-    projected={...testProfile,his_code:primary};await go('/records/217');
+    projected={...testProfile,his_code:primary};await go('/records/217');await toggle.click();
     assert.equal(await id.locator('strong').innerText(),primary);assert(!((await id.innerText()).includes('nội bộ')));
     projected={...testProfile,hamlet_address:'<Ví dụ> "mẫu" '+('dài '.repeat(60))};
-    await go('/records/218');assert.equal(await id.locator('strong').innerText(),'Chưa ghi nhận');
+    await go('/records/218');await toggle.click();assert.equal(await id.locator('strong').innerText(),'Chưa ghi nhận');
     assert.equal(await pane.getByText(/<Ví dụ> "mẫu"/).count(),1);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     projected=null;await go('/records/217');await page.locator('#rec-title').waitFor();assert.equal(await pane.count(),0);

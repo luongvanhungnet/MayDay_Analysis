@@ -11,10 +11,10 @@ const browser = await chromium.launch({headless:true,
 const router = '/'+JSON.parse(await readFile(new URL('../dist/build-manifest.json',import.meta.url),'utf8')).files.find(f=>f.endsWith('/router.js'));
 const doctor = {user_id:3,role_id:2,full_name:'Bác sĩ Mẫu',phone:'0900000003',is_active:1};
 const patient = {user_id:8,role_key:'patient',role_id:4,full_name:'Bệnh nhân Mẫu',phone:'0900000008',is_active:1};
-const templates = [{code:'MOT',name:'Mẫu Một'},{code:'HAI',name:'Mẫu Hai'}];
+const templates = [{code:'456',name:'456'},{code:'KHAM_MAY_DAY_DEMO',name:'KHAM_MAY_DAY_DEMO'},{code:'MOT',name:'Mẫu Một'},{code:'HAI',name:'Mẫu Hai'}];
 const payloads = [];
 try {
-  for (const [width, actor] of [[1440,doctor],[390,doctor],[390,patient]]) {
+  for (const [width, actor] of [[1440,doctor],[390,doctor],[1440,patient],[390,patient]]) {
     const page = await browser.newPage({viewport:{width,height:950}});
     const errors=[]; page.on('pageerror',e=>errors.push(e.message));
     let lagNext=false, release, failNext=false, nextId=102, conflict=true;
@@ -34,8 +34,9 @@ try {
           if(delayed){lagNext=false;await new Promise(r=>{release=r;});}
           if(failNext){failNext=false;result='9992';}
           else data={code,id:code==='MOT'?101:nextId,name:templates.find(t=>t.code===code).name,
-            sections:[{section_id:1,title:'Phần '+code,questions:[{question_id:'TRUNG_MA',question_text:'Câu '+code,is_required:true}]}]};
-        }else data={templates,can_submit:true,screening:{ma_mau:9,phan:[{tieu_de:'Tiếp nhận mẫu',cau_hoi:[
+            sections:[{section_id:1,title:'Nội dung khám',questions:[{question_id:'TRUNG_MA',question_text:'Câu '+code,is_required:true},
+              ...(code==='MOT'?Array.from({length:337},(_,i)=>({question_id:'Q'+i,question_text:'Nội dung '+(i+2)})):[])]}]};
+        }else data={templates,default_template_code:"MOT",can_submit:true,screening:{ma_mau:9,phan:[{tieu_de:'Tiếp nhận mẫu',cau_hoi:[
           {ma_code:'TRUNG_MA',noi_dung:'Câu tiếp nhận',loai:'CHU',bat_buoc:true}
         ]}]}};
       }
@@ -56,6 +57,19 @@ try {
     const select=page.locator('#native-intake-template');
     const preview=page.locator('#native-template-preview');
     const send=page.locator('#btn-native-intake-send');
+    assert.equal(await select.inputValue(),'MOT','published explicit default, not first option');
+    assert(!/456|KHAM_MAY_DAY_DEMO/.test((await select.locator('option').allTextContents()).join(' ')));
+    const detail=page.locator('#native-selected-template'), summary=detail.locator(':scope > summary');
+    await page.getByText(/338 câu hỏi \(chỉ xem\)/).waitFor();
+    assert.equal(await detail.evaluate(el=>el.open),false);
+    assert.equal(await preview.locator('li').count(),0,'render only on demand');
+    assert(await send.evaluate(el=>Boolean(el.compareDocumentPosition(document.querySelector('#native-selected-template')) & Node.DOCUMENT_POSITION_FOLLOWING)),
+      'submit precedes the 338-question clinical appendix');
+    assert.equal(await page.evaluate(p=>import(p).then(m=>m.isFormDirty()),router),false);
+    await summary.click();
+    await preview.locator('li').first().waitFor();
+    assert.equal(await preview.locator('li').count(),338);
+    assert.equal(await page.evaluate(p=>import(p).then(m=>m.isFormDirty()),router),false,'expanding preview must not mark the form dirty');
     await preview.getByText('Câu MOT',{exact:true}).waitFor();
     if (actor === doctor) await page.fill('#native-patient-phone','0900000008');
     await page.getByLabel('Câu tiếp nhận',{exact:true}).fill('Đáp án tiếp nhận');
@@ -103,6 +117,11 @@ try {
       assert(!Object.hasOwn(payloads.at(-1),'patient_phone'));
     }
     assert.equal(await page.getByLabel('Câu tiếp nhận',{exact:true}).inputValue(),'Đáp án tiếp nhận');
+    if(actor===patient) {
+      await select.selectOption('456');
+      await page.getByText('Câu 456',{exact:true}).waitFor();
+      assert(await send.isEnabled(),'a published legacy template stays explicitly selectable');
+    }
     assert.deepEqual(errors,[]);
     await page.close();
     console.log('PASS '+actor.full_name+' '+width+'px: đổi mẫu, phản hồi cũ, lỗi/tải lại, phiên bản và lưu riêng phiếu tiếp nhận.');

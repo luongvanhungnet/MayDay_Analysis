@@ -62,3 +62,16 @@
 .ot-grid .ot-record-list button[aria-pressed=true]{background:#e2f1ec;color:#0f544b;border-color:#97c8b9}.ot-grid .ot-order{border-color:#d6e4e7}
 }
 @media(prefers-reduced-motion:reduce){.ps-shortcut{transition:none}}
+
+/* Readable weekly scores; explicitly recorded zero is distinct from a missing day. */
+.ps-chart-score{display:block;color:#18574e;font-size:.82rem;font-variant-numeric:tabular-nums;margin-top:4px}
+.ps-chart .ps-week-day[data-recorded=false] .ps-chart-score{color:#65757c}
+.ps-lesion-workbench .lesion-workspace{align-items:start;grid-template-columns:minmax(220px,.85fr) minmax(0,1.65fr)}
+.ps-lesion-workbench .les-section:not(:empty){border-top:1px solid #d5e3e8;margin-top:16px;padding-top:16px}
+.ps-lesion-workbench .lesion-regions{margin-top:12px}
+.ps-lesion-workbench .lesion-photo-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.ps-lesion-workbench .image-tile-body small{display:block;color:#455f6a}
+.ps-lesion-workbench .card-header,.ps-lesion-workbench .page-actions{flex-wrap:wrap;gap:8px}
+@media(max-width:760px){.ps-lesion-workbench .lesion-workspace{grid-template-columns:minmax(0,1fr)}.ps-lesion-workbench .lesion-photo-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.patient-records-pager .page-jump{padding:4px 8px;border:1px solid #c7ded8;border-radius:8px;background:#f3f8f6}
+.patient-records-pager .page-jump input{inline-size:4.5rem;text-align:center;color:#183139;background:#fff}

@@ -1,5 +1,5 @@
 import {bindPageJump, pageJumpMarkup} from '../page-jump.js';
-import {clinicDay,dateInRange,dateRangeError} from '../date-range.js';
+import {bindDateRange,clinicDay,dateInRange,dateRangeError,dateRangeMarkup} from '../date-range.js';
 import {bindSearchInput,createLiveSearch,searchSpinner} from '../live-search.js';
 import {matchesCareRecord,matchesCareSearch} from './care-search.js';
 import {apiRequest, escapeHtml, formatRecordCode, statusLabel} from '../api.js';
@@ -20,6 +20,43 @@ export const ORDER_TRACKING_NAV = Object.values(byKind).map(({path,label}) => ({
 const rxState = {DANG_DIEU_TRI:'Đang điều trị',HOAN_THANH:'Đã hoàn thành'};
 const resultReady = (item) => item.result_status === 'CO_KET_QUA' || present(item.result_value);
 const labState = (item) => resultReady(item) ? 'Đã có kết quả' : 'Chờ kết quả';
+
+// A real modal keeps keyboard focus in its own search options. The results
+// and input nodes otherwise stay mounted across searches and pagination.
+function filterButton(scope,label) {
+  return `<button type="button" class="btn btn-outline btn-sm ot-filter-button" id="ot-${scope}-open" aria-label="${e(label)}" title="${e(label)}" aria-haspopup="dialog" aria-expanded="false" aria-controls="ot-${scope}-dialog">${icon('search')}<span class="ot-filter-count" hidden></span></button>`;
+}
+function filterDialog(scope,label,fields) {
+  return `<dialog class="md-dialog ot-filter-dialog" id="ot-${scope}-dialog" aria-labelledby="ot-${scope}-title">
+    <div class="md-dialog-head"><h2 id="ot-${scope}-title">${e(label)}</h2>
+    <button class="btn btn-outline btn-sm" type="button" data-close aria-label="Đóng bộ lọc">×</button></div>
+    ${fields}
+    <p class="muted" data-feedback aria-live="polite"></p>
+    <button class="btn btn-primary btn-sm" type="button" data-close>Xem danh sách</button>
+  </dialog>`;
+}
+function bindFilterPanel(scope,label,root) {
+  const btn=root.querySelector('#ot-'+scope+'-open'),dialog=root.querySelector('#ot-'+scope+'-dialog');
+  const count=btn.querySelector('.ot-filter-count'),feedback=dialog.querySelector('[data-feedback]');
+  const update=()=>{
+    const fields=[...dialog.querySelectorAll('input,select')];
+    const used=fields.filter(f=>f.value.trim() && f.value!=='all').length;
+    count.hidden=!used;
+    count.textContent=String(used);
+    btn.setAttribute('aria-label',used?label+' ('+used+' bộ lọc đang dùng)':label);
+    const dates=fields.filter(f=>f.type==='date');
+    const invalid=dates.length===2 ? dateRangeError({from:dates[0].value,to:dates[1].value,invalid:dates.some(d=>!d.validity.valid)}) : '';
+    const idField=fields.find(f=>f.id==='ot-patient-id'),id=idField?.value.trim();
+    feedback.textContent=invalid || (id && (!/^\d+$/.test(id)||!Number.isSafeInteger(Number(id))||Number(id)<=0)
+      ? 'Mã bệnh nhân phải là số nguyên dương.' : 'Kết quả tự cập nhật theo bộ lọc.');
+  };
+  btn.onclick=()=>{if(!dialog.open){dialog.showModal();btn.setAttribute('aria-expanded','true');dialog.querySelector('input')?.focus();}};
+  for(const close of dialog.querySelectorAll('[data-close]'))close.onclick=()=>dialog.close();
+  dialog.addEventListener('close',()=>{btn.setAttribute('aria-expanded','false');if(btn.isConnected)btn.focus({preventScroll:true});});
+  dialog.addEventListener('input',update);dialog.addEventListener('change',update);
+  dialog.addEventListener('click',e=>{if(e.target.closest('button') && !e.target.closest('[data-close]'))queueMicrotask(update);});
+  update();
+}
 
 function prescriptionCards(items) {
   if (!items.length) return '<p class="empty-state">Hồ sơ này chưa có toa thuốc.</p>';
@@ -57,7 +94,8 @@ export async function renderOrderTracking(root, kind) {
   const rx = kind === 'prescriptions';
   const attached = (el) => el.isConnected && appState.user === user && window.location.pathname === cfg.path;
   let recordPage = 1, recordTotal = 0, records = [], selected = null, patientFilter = '';
-  let detailAbort, recordAbort, detailSearch, recordKeyword = '', ownRecords;
+  let detailAbort, recordAbort, detailSearch, recordKeyword = '', ownRecords, selectedId;
+  let submittedRange = {};
 
   root.innerHTML = `<div class="page-header ot-header">
     <div class="page-header-left"><div class="ot-kicker">${icon(cfg.glyph)} Chăm sóc &amp; theo dõi</div>
@@ -66,16 +104,19 @@ export async function renderOrderTracking(root, kind) {
     </div>
     <div class="ot-grid">
       <section class="card ot-records" aria-labelledby="ot-records-title">
-        <div class="ot-panel-heading"><h2 class="card-title" id="ot-records-title">${patient ? 'Hồ sơ của tôi' : 'Hồ sơ được phân quyền'}</h2></div>
-        <div class="ot-filter" id="${patient?'ot-own-filter':'ot-filter'}" role="search" aria-label="Tìm hồ sơ">
+        <div class="ot-panel-heading"><h2 class="card-title" id="ot-records-title">${patient ? 'Hồ sơ của tôi' : 'Hồ sơ được phân quyền'}</h2>${filterButton('list','Tìm và lọc hồ sơ')}</div>
+        ${filterDialog('list','Tìm và lọc hồ sơ', `<div class="ot-filter" id="${patient?'ot-own-filter':'ot-filter'}" role="search" aria-label="Tìm hồ sơ">
           <label for="ot-record-query">Tìm hồ sơ</label><div><input type="search" id="ot-record-query" maxlength="100" aria-controls="ot-record-list"
             placeholder="${patient ? 'Mã hồ sơ, bác sĩ, ngày khám…' : 'Mã hồ sơ, tên bệnh nhân, mẫu khám…'}"></div>
           ${patient ? '' : '<label for="ot-patient-id">Mã bệnh nhân (chính xác)</label><div><input type="search" id="ot-patient-id" inputmode="numeric" maxlength="16" aria-controls="ot-record-list" placeholder="Ví dụ: 102"></div>'}
-        </div>
-        <div id="ot-record-list"></div>
+          ${dateRangeMarkup('ot-submitted',{},'Ngày gửi phiếu tiếp nhận')}
+          <p class="ot-record-date-hint muted">Lọc hồ sơ theo ngày gửi phiếu, không phải ngày ${rx ? 'kê toa' : 'chỉ định xét nghiệm'}. Nếu lọc theo ngày, hồ sơ chưa có ngày gửi sẽ không xuất hiện.</p>
+        </div>`)}
+        <div id="ot-record-list" aria-live="polite"></div>
       </section>
       <section class="card ot-detail" id="ot-detail" aria-label="${cfg.section} theo hồ sơ"></section>
     </div>`;
+  bindFilterPanel('list','Tìm và lọc hồ sơ',root);
   focusHeadingOrMain();
   const recordsBox = root.querySelector('#ot-record-list');
   const detail = root.querySelector('#ot-detail');
@@ -87,8 +128,9 @@ export async function renderOrderTracking(root, kind) {
     const controller = detailAbort, key = String(record.medical_record_id);
     detail.innerHTML = `<div class="ot-panel-heading"><div><span class="ot-kicker">${e(formatRecordCode(key))}</span><h2 class="card-title">${cfg.section}</h2>
         <p class="muted">${e(record.patient_name || (patient ? user.name : 'Bệnh nhân'))}</p></div>
-        <button type="button" id="ot-open-record" class="btn btn-outline btn-sm">Mở hồ sơ</button></div>
-      <div class="ot-filter" role="search" aria-label="Tìm trong hồ sơ đang chọn">
+        <div class="ot-panel-actions">${filterButton('order','Tìm và lọc '+cfg.section.toLocaleLowerCase('vi'))}
+        <button type="button" id="ot-open-record" class="btn btn-outline btn-sm">Mở hồ sơ</button></div></div>
+      ${filterDialog('order','Tìm và lọc '+cfg.section.toLocaleLowerCase('vi'), `<div class="ot-filter" role="search" aria-label="Tìm trong hồ sơ đang chọn">
         <label for="ot-detail-query">${rx?'Tìm toa thuốc trong hồ sơ':'Tìm xét nghiệm trong hồ sơ'}</label>
         <div><input type="search" id="ot-detail-query" maxlength="100" aria-controls="ot-payload" placeholder="${rx?'Tên thuốc, mã toa, bác sĩ, ngày kê…':'Tên xét nghiệm, mã chỉ định, kết quả…'}"></div>
         <fieldset class="ot-date-range" aria-describedby="ot-date-hint">
@@ -101,10 +143,11 @@ export async function renderOrderTracking(root, kind) {
           <button type="button" id="ot-date-clear" class="btn btn-outline btn-sm" hidden>Xóa khoảng ngày</button>
         </fieldset>
         ${rx?'':'<label for="ot-lab-filter">Trạng thái</label><select id="ot-lab-filter"><option value="all">Tất cả</option><option value="pending">Chờ kết quả</option><option value="ready">Đã có kết quả</option></select>'}
-      </div><div id="ot-payload" aria-live="polite"></div>`;
+      </div>`)}<div id="ot-payload" aria-live="polite"></div>`;
+    bindFilterPanel('order','Tìm và lọc '+cfg.section.toLocaleLowerCase('vi'),detail);
     detail.querySelector('#ot-open-record').onclick = () => {
       appState.viewCache.recordTabs[key] = cfg.tab;
-      return navigate('/records/' + encodeURIComponent(key), {origin: {type:'caller',label: 'Quay lại '+cfg.label.toLocaleLowerCase('vi'),path:cfg.path}});
+      return navigate('/records/' + encodeURIComponent(key) + '?tab=' + cfg.tab, {origin: {type:'caller',label: 'Quay lại '+cfg.label.toLocaleLowerCase('vi'),path:cfg.path}});
     };
     const box = detail.querySelector('#ot-payload');
     const input = detail.querySelector('#ot-detail-query'), state=detail.querySelector('#ot-lab-filter');
@@ -198,11 +241,12 @@ export async function renderOrderTracking(root, kind) {
   function paintRecords() {
     recordsBox.innerHTML = (records.length ? `<ul class="ot-record-list">${records.map((r) => `<li><button type="button" data-ot-record="${e(r.medical_record_id)}" aria-pressed="${String(String(r.medical_record_id)===String(selected?.medical_record_id))}">
       <span><strong>${e(formatRecordCode(r.medical_record_id))}</strong><small>${e(statusLabel(r.status))}</small></span>
-      <span>${e(r.patient_name || (patient ? user.name : 'Bệnh nhân'))}</span></button></li>`).join('')}</ul>` : '<p class="empty-state">Không có hồ sơ phù hợp.</p>')
+      <span>${e(r.patient_name || (patient ? user.name : 'Bệnh nhân'))}</span><small class="ot-record-submitted">Gửi phiếu: ${readableDay(clinicDay(r.intake_submitted_at))}</small></button></li>`).join('')}</ul>` : '<p class="empty-state">Không có hồ sơ phù hợp.</p>')
       + pager('records',recordPage,recordTotal > recordPage * size,Math.max(1,Math.ceil(recordTotal/size)));
     for (const button of recordsBox.querySelectorAll('[data-ot-record]')) {
       button.onclick = () => {
         selected = records.find((r) => String(r.medical_record_id) === button.dataset.otRecord);
+        selectedId = button.dataset.otRecord;
         for (const b of recordsBox.querySelectorAll('[data-ot-record]')) b.setAttribute('aria-pressed',String(b===button));
         void loadDetail(selected);
       };
@@ -223,6 +267,8 @@ export async function renderOrderTracking(root, kind) {
     const query = new URLSearchParams({page:String(page),limit:String(size)});
     if (patientFilter) query.set('patient_id',patientFilter);
     if (recordKeyword) query.set('keyword',recordKeyword);
+    if (submittedRange.from) query.set('submitted_from', submittedRange.from);
+    if (submittedRange.to) query.set('submitted_to', submittedRange.to);
     const path = patient ? '/api/medical_records/patients/'+encodeURIComponent(user.id) : '/api/medical_records/all?'+query;
     const res = patient && ownRecords ? {ok:true,data:ownRecords} : await apiRequest(path, {signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10000)])})
       .catch(()=>({ok:false,message:'Máy chủ không trả dữ liệu đúng định dạng.'}));
@@ -235,12 +281,22 @@ export async function renderOrderTracking(root, kind) {
     }
     const data = res.data;
     const items = Array.isArray(patient ? data : data?.items) ? (patient ? data : data.items) : [];
+    // An older backend ignores unrecognized query keys. Never present its
+    // unfiltered, already-paged result as the requested date range.
+    const supportsRange = patient
+      ? items.every(row=>Object.hasOwn(row,'intake_submitted_at'))
+      : data?.submitted_range_applied === true;
+    if ((submittedRange.from || submittedRange.to) && !supportsRange) {
+      recordsBox.innerHTML = '<p role="alert" class="inline-notice notice-warn">Máy chủ chưa hỗ trợ lọc hồ sơ theo ngày gửi. Xóa khoảng ngày để xem danh sách.</p>';
+      return;
+    }
     if (patient) ownRecords=items;
-    const matches=patient ? items.filter(r=>matchesCareRecord(r,recordKeyword)) : items;
+    const matches=patient ? items.filter(r=>dateInRange(r.intake_submitted_at,submittedRange)&&matchesCareRecord(r,recordKeyword)) : items;
     recordPage = page;
     recordTotal = patient ? matches.length : (Number(data?.total) || items.length);
     records = patient ? matches.slice((page-1)*size,page*size) : items;
-    selected = records[0] || null;
+    selected = records.find(r=>String(r.medical_record_id)===selectedId) || records[0] || null;
+    selectedId = selected ? String(selected.medical_record_id) : undefined;
     paintRecords();
     if (selected) await loadDetail(selected);
   }
@@ -252,8 +308,14 @@ export async function renderOrderTracking(root, kind) {
       selected=null; records=[]; recordsBox.setAttribute('aria-busy','true'); recordsBox.innerHTML=searchSpinner();
       detail.innerHTML='<p class="empty-state">Chọn một hồ sơ để xem chi tiết.</p>';
     },
-    run({p,id,word},{isCurrent}) {
+    run({p,id,word,range},{isCurrent}) {
       if(!isCurrent() || !attached(recordsBox)) return;
+      const error=dateRangeError(range);
+      if(error) {
+        recordsBox.setAttribute('aria-busy','false');
+        recordsBox.innerHTML=`<p role="alert" class="inline-notice notice-danger">${e(error)}</p>`;
+        return;
+      }
       if(id && (!/^\d+$/.test(id) || !Number.isSafeInteger(Number(id)) || Number(id)<=0)) {
         recordsBox.setAttribute('aria-busy','false');
         recordsBox.innerHTML='<p role="status" class="inline-notice">Nhập mã bệnh nhân là số nguyên dương.</p>';
@@ -262,7 +324,8 @@ export async function renderOrderTracking(root, kind) {
       patientFilter=id; recordKeyword=word; return loadRecords(p);
     }
   });
-  function scheduleRecords(p=1,immediate=false) {recordSearch.schedule({p,id:idInput?.value.trim()||'',word:textInput.value.trim()},{immediate});}
+  function scheduleRecords(p=1,immediate=false) {recordSearch.schedule({p,id:idInput?.value.trim()||'',word:textInput.value.trim(),range:submittedRange},{immediate});}
+  bindDateRange(root,'ot-submitted',range=>{submittedRange=range;scheduleRecords();});
   bindSearchInput(textInput,()=>scheduleRecords());
   if(idInput) bindSearchInput(idInput,()=>scheduleRecords());
   await loadRecords();

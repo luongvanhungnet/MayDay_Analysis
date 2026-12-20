@@ -43,13 +43,16 @@ try {
     await page.click('#btn-go-users');
     await page.locator('#u-filter').waitFor();
     assert.equal(await page.locator('#u-list-title').textContent(),'Danh sách tài khoản');
-    await page.waitForFunction(()=>[...document.querySelectorAll('img.admin-account-mobile-arrow,.admin-account-query picture img')]
-      .every(img=>img.complete&&img.naturalWidth>0&&img.currentSrc.includes('/mayday-assets/')));
+    assert.equal(await page.locator('.admin-account-query svg').count(),1);
+    assert.equal(await page.locator('.admin-account-mobile-arrow svg').count(),8);
     assert.equal(await page.locator('#u-results').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),width===1440?2:1);
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
     const resultText=()=>page.locator('#u-results .pagination').innerText();
     assert.match(await resultText(),/Trang 1\/3/);
+    assert.equal(await page.getByRole('button',{name:'Tìm tài khoản',exact:true}).count(),0);
+    assert.equal(await page.locator('#u-total').getAttribute('role'),'status');
     await page.fill('#u-keyword','fixture-error');
+    await page.press('#u-keyword','Enter');
     await page.locator('#u-results [role=alert]').waitFor();
     assert.equal(await page.locator('#u-results .pagination').count(),0);
     assert.equal(await page.inputValue('#u-keyword'),'fixture-error');
@@ -65,8 +68,13 @@ try {
     await page.waitForFunction(()=>document.querySelector('#u-results .pagination')?.textContent.includes('Tổng 1)'));
     assert.equal(details.length,0);assert(!((await page.locator('#u-results').innerText()).includes('0900000019')));
     assert.match(await page.locator('#u-results').innerText(),/••••0019/);
+    await page.evaluate(()=>{window.originalList=document.getElementById('u-list-body');window.originalFilter=document.getElementById('u-filter');});
+    const listRequests=searches.length;
     await page.locator('[data-select-user="19"]:visible').click();await page.locator('#btn-edit-user').waitFor();
     assert.equal(details.at(-1),'/api/admin/users/19');
+    assert.equal(searches.length,listRequests);
+    assert(await page.evaluate(()=>window.originalList===document.getElementById('u-list-body')&&window.originalFilter===document.getElementById('u-filter')));
+
     assert.equal(await page.locator('[data-select-user="19"]').getAttribute('aria-pressed'),'true');
     assert.match(await page.locator('#user-detail-panel').innerText(),/0900000019/);
     await page.click('#btn-edit-user');

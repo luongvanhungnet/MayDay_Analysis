@@ -38,6 +38,9 @@
 .md-staff-view .md-staff-filter #q-filter-form {
   display: grid; gap: 14px; grid-template-columns: minmax(180px,2fr) minmax(145px,1fr) auto; align-items: end;
 }
+.md-staff-queue #q-filter-form .date-range {
+  grid-column:1/-1; margin:0; min-width:0;
+}
 .md-staff-view .md-staff-filter .md-staff-keyword { min-width: 0; }
 .md-staff-search-control { display:block; position:relative; min-width:0; }
 .md-staff-search-control img { position:absolute; inset-inline-start:13px; top:50%; transform:translateY(-50%); pointer-events:none; }

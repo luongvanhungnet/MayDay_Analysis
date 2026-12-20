@@ -78,6 +78,11 @@ try {
   await next('images');await next('images');assert.equal(await panel.locator('.image-tile').count(),1);await panel.locator('[data-view-img="25"]').waitFor();
   await tab('lesions');assert.equal(await panel.locator('.list-card').count(),5);
   await next('episodes');await panel.getByText('Đợt 6',{exact:true}).waitFor();
+  await panel.locator('[data-rec-location-add="6"]').click();
+  const locationDialog=page.getByRole('dialog');
+  await locationDialog.locator('select[name="body_part"]').selectOption({label:'Bàn chân trái'});
+  assert.equal(await locationDialog.locator('select[name="body_part"]').inputValue(),'Bàn chân trái');
+  await page.keyboard.press('Escape');await locationDialog.waitFor({state:'hidden'});
   await next('locations-6');assert.equal(await panel.locator('.image-tile').count(),6);
   await next('photos-5');assert.equal(await panel.locator('.image-tile').count(),1);await panel.locator('[data-view-img="7"]').waitFor();
   await page.fill('#rec-lesion-from','2026-12-19');

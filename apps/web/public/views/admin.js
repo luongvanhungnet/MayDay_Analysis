@@ -1,4 +1,6 @@
 import {bindPageJump, pageJumpMarkup} from '../page-jump.js';
+import {adminIcon, catalogSearchButton, openCatalogSearch} from './admin-controls.js';
+import {openStudioCreate, renderTemplateStudio} from './template-studio.js';
 import {directoryFilter} from './directory-search.js';
 import {bindSearchInput,createLiveSearch,searchSpinner} from '../live-search.js';
 import {previewVisible, previewField, savePreviewInput, layoutTemplatePreview} from './template-preview.js';
@@ -74,14 +76,16 @@ export async function renderAdminFacilitiesView(root) {
   let branchDetail = null;
   let deptDetail = null;
   let roomDetail = null;
+  let facilitySequence = 0;
   let departmentError = '';
   let roomError = '';
 
   const load = async () => {
-    root.innerHTML = renderSkeleton('Đang tải cơ sở y tế...');
-    const loading = root.firstElementChild;
+    const area=root.querySelector('#facility-branch-details');
+    if(area)area.innerHTML=searchSpinner('Đang tải thông tin cơ sở…');else root.innerHTML=renderSkeleton('Đang tải cơ sở y tế...');
+    const loading = root.firstElementChild, seq=++facilitySequence;
     const brRes = await apiRequest('/api/branches');
-    if (root.firstElementChild !== loading) return;
+    if (root.firstElementChild !== loading || seq!==facilitySequence) return;
     if (!brRes.ok) {
       root.innerHTML = `
         <div class="card">
@@ -106,7 +110,7 @@ export async function renderAdminFacilitiesView(root) {
         apiRequest(`/api/branches/${encodeURIComponent(cache.branchId)}`),
         apiRequest(`/api/departments?branch_id=${encodeURIComponent(cache.branchId)}`),
       ]);
-      if (root.firstElementChild !== loading) return;
+      if (root.firstElementChild !== loading || seq!==facilitySequence) return;
       branchDetail = bDet.ok ? bDet.data : null;
       departments = depRes.ok && Array.isArray(depRes.data) ? depRes.data : [];
       if (!depRes.ok) departmentError = depRes.message || 'Chưa tải được danh sách khoa.';
@@ -124,7 +128,7 @@ export async function renderAdminFacilitiesView(root) {
         apiRequest(`/api/departments/${encodeURIComponent(cache.departmentId)}`),
         apiRequest(`/api/rooms?department_id=${encodeURIComponent(cache.departmentId)}`),
       ]);
-      if (root.firstElementChild !== loading) return;
+      if (root.firstElementChild !== loading || seq!==facilitySequence) return;
       deptDetail = dDet.ok ? dDet.data : null;
       rooms = rmRes.ok && Array.isArray(rmRes.data) ? rmRes.data : [];
       if (!rmRes.ok) roomError = rmRes.message || 'Chưa tải được danh sách phòng.';
@@ -136,7 +140,7 @@ export async function renderAdminFacilitiesView(root) {
     roomDetail = null;
     if (cache.roomId) {
       const rDet = await apiRequest(`/api/rooms/${encodeURIComponent(cache.roomId)}`);
-      if (root.firstElementChild !== loading) return;
+      if (root.firstElementChild !== loading || seq!==facilitySequence) return;
       roomDetail = rDet.ok ? rDet.data : null;
     }
 
@@ -201,7 +205,7 @@ export async function renderAdminFacilitiesView(root) {
           <p>${label}</p>
           <strong>${value}</strong>
           <small>${escapeHtml(note)}</small>
-          <span class="facility-stat-icon facility-stat-${icon}"><img src="${new URL(`../figma-ui/admin-stat-${icon}.svg`, import.meta.url).href}" width="20" height="20" alt=""></span>
+          <span class="facility-stat-icon facility-stat-${icon}">${adminIcon(icon,20)}</span>
         </div>`).join('')}
       </section>
 
@@ -531,6 +535,7 @@ export async function renderAdminUsersView(root) {
   let allDepts = [];
   let allRooms = [];
   let selectedDetail = null;
+  let detailSequence = 0, pagingSequence = 0;
 
   const roleNameById = (rid) => {
     const found = roles.find((r) => Number(r.id) === Number(rid));
@@ -544,6 +549,7 @@ export async function renderAdminUsersView(root) {
   };
 
   function pendingUsers(){
+    detailSequence++;
     const list=root.querySelector('#u-list-body');
     const detail=root.querySelector('#user-detail-panel');
     const total=root.querySelector('#u-total');
@@ -553,19 +559,21 @@ export async function renderAdminUsersView(root) {
   }
   const live=createLiveSearch({pending:pendingUsers,run:async(_,ticket)=>load({searching:true,ticket})});
   const load = async ({searching=false,ticket=null} = {}) => {
-    if(!searching){live.cancel();root.innerHTML=renderSkeleton('Đang tải danh sách tài khoản...');}
+    const seq=++pagingSequence;
+    const mounted=Boolean(root.querySelector('#u-filter'));
+    if(!searching){live.cancel();if(mounted)pendingUsers();else root.innerHTML=renderSkeleton('Đang tải danh sách tài khoản...');}
     const marker=root.firstElementChild;
-    const current=()=>root.firstElementChild===marker && (!ticket || ticket.isCurrent()) && location.pathname==='/admin/users';
+    const current=()=>seq===pagingSequence && root.firstElementChild===marker && (!ticket || ticket.isCurrent()) && location.pathname==='/admin/users';
     const qs=new URLSearchParams({page:String(cache.page),limit:String(PAGE_LIMIT)});
     if(cache.roleId && cache.roleId!=='all')qs.set('role_id',cache.roleId);
     if(cache.active==='0'||cache.active==='1')qs.set('active',cache.active);
     if(cache.keyword?.trim())qs.set('keyword',cache.keyword.trim());
     const opts={signal:ticket ? AbortSignal.any([ticket.signal,AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000)};
-    const refs=searching?[]:['/api/roles','/api/branches','/api/departments','/api/rooms'];
+    const refs=(searching||mounted)?[]:['/api/roles','/api/branches','/api/departments','/api/rooms'];
     const [uRes,...references]=await Promise.all([apiRequest(`/api/admin/users?${qs}`,opts),...refs.map(url=>apiRequest(url,opts))]);
     if(!current())return;
     if(!uRes.ok){
-      const results=searching?root.querySelector('#u-list-body'):root;
+      const results=mounted?root.querySelector('#u-list-body'):root;
       results.innerHTML=`<div class="card"><div class="inline-notice notice-danger" role="alert">${escapeHtml(uRes.message)}</div><button type="button" class="btn btn-outline btn-sm">Thử lại</button></div>`;
       results.querySelector('button').onclick=()=>searching?live.schedule(null,{immediate:true}):load();
       const total=root.querySelector('#u-total');
@@ -573,7 +581,7 @@ export async function renderAdminUsersView(root) {
       return;
     }
     users=Array.isArray(uRes.data)?uRes.data:[];totalUsers=Number(uRes.total??users.length);
-    if(!searching)[roles,branches,allDepts,allRooms]=references.map(r=>r.ok&&Array.isArray(r.data)?r.data:[]);
+    if(refs.length)[roles,branches,allDepts,allRooms]=references.map(r=>r.ok&&Array.isArray(r.data)?r.data:[]);
     selectedDetail=null;
     if(cache.selectedId&&!users.some(u=>String(u.user_id)===String(cache.selectedId)))cache.selectedId=null;
     if(cache.selectedId){
@@ -582,7 +590,7 @@ export async function renderAdminUsersView(root) {
       selectedDetail=det.ok?det.data:null;
     }
     // Keep the actual control (and IME, caret, focus) mounted while updating results.
-    const keep=searching?root.querySelector('#u-filter'):null;
+    const keep=mounted?root.querySelector('#u-filter'):null;
     render(keep);
   };
 
@@ -664,7 +672,7 @@ export async function renderAdminUsersView(root) {
   const initialsFor = (u) => String(u.full_name || '').trim().split(/\s+/u).slice(-2).map((word) => [...word][0] || '').join('').toLocaleUpperCase('vi') || '?';
   const userStatus = (u, full = false) => `<span class="badge admin-account-status ${activeUser(u) ? 'badge-ok' : 'badge-cancelled'}">${activeUser(u) ? 'Hoạt động' : full ? 'Ngừng hoạt động' : 'Ngừng'}</span>`;
 
-  const render = (keep=null) => {
+  const render = (keep=null, detailOnly=false) => {
     const totalPages = Math.max(1, Math.ceil(totalUsers / PAGE_LIMIT));
     const selRoleKey = selectedDetail ? roleKeyById(selectedDetail.role_id) : '';
     const isSelf = selectedDetail && Number(selectedDetail.user_id) === Number(appState.user.id);
@@ -679,7 +687,6 @@ export async function renderAdminUsersView(root) {
           <p class="page-subtitle">Quản lý quyền truy cập và phạm vi làm việc theo cơ sở.</p>
         </div>
         <div class="page-actions">
-          <button type="button" id="btn-go-templates" class="btn btn-outline btn-sm">Sang Mẫu phiếu</button>
           <button type="button" id="btn-add-user" class="btn btn-primary btn-sm">+ Thêm tài khoản</button>
           <button type="button" id="btn-add-staff" class="btn btn-primary btn-sm">+ Thêm nhân viên</button>
         </div>
@@ -689,17 +696,14 @@ export async function renderAdminUsersView(root) {
         <section class="card admin-account-list" aria-labelledby="u-list-title">
           <div class="card-header">
             <h2 id="u-list-title" class="card-title">Danh sách tài khoản</h2>
-            <span class="badge badge-neutral" id="u-total">${totalUsers} tài khoản</span>
+            <span class="badge badge-neutral" id="u-total" role="status" aria-atomic="true">${totalUsers} tài khoản</span>
           </div>
         <form id="u-filter" class="filter-bar admin-account-filter" role="search" aria-label="Tìm tài khoản">
           <div class="field admin-account-query">
             <label for="u-keyword">Tên, số điện thoại hoặc mã tài khoản</label>
             <div class="admin-account-query-wrap">
-              <picture>
-                <source media="(max-width: 600px)" width="16" height="16" srcset="${new URL('../figma-ui/admin-user-search-mobile.svg', import.meta.url).href}">
-                <img width="17" height="17" src="${new URL('../figma-ui/admin-user-search.svg', import.meta.url).href}" alt="">
-              </picture>
-              <input id="u-keyword" type="search" maxlength="100" autocomplete="off" placeholder="Ví dụ: Nguyễn An hoặc 4 số cuối" value="${escapeHtml(cache.keyword||'')}" />
+              <span class="admin-query-glyph">${adminIcon('search',17)}</span>
+              <input id="u-keyword" type="search" maxlength="100" autocomplete="off" aria-describedby="u-search-help" placeholder="Ví dụ: Nguyễn An hoặc 4 số cuối" value="${escapeHtml(cache.keyword||'')}" />
             </div>
           </div>
           <div class="field">
@@ -714,10 +718,11 @@ export async function renderAdminUsersView(root) {
                 .join('')}
             </select>
           </div>
-          <button type="submit" class="btn btn-primary btn-sm" id="u-search-submit">Tìm tài khoản</button>
+
           <div class="field"><label for="u-active">Trạng thái</label><select id="u-active">
             <option value="">Tất cả</option><option value="1" ${cache.active==='1'?'selected':''}>Hoạt động</option>
             <option value="0" ${cache.active==='0'?'selected':''}>Ngừng hoạt động</option></select></div>
+          <small id="u-search-help" class="field-help">Kết quả tự cập nhật khi bạn nhập hoặc đổi bộ lọc.</small>
           <button type="button" id="u-clear" class="btn btn-outline btn-sm">Xóa bộ lọc</button>
         </form>
         <div id="u-list-body" aria-label="Kết quả tìm tài khoản">
@@ -731,7 +736,7 @@ export async function renderAdminUsersView(root) {
                     <span class="admin-account-row-copy"><strong>${escapeHtml(u.full_name)}</strong>
                     <small>${escapeHtml(roleNameById(u.role_id))} · <span class="mono">${escapeHtml(maskPhone(u.phone))}</span></small></span>
                     ${userStatus(u)}
-                    <img class="admin-account-mobile-arrow" src="${new URL('../figma-ui/admin-user-arrow-mobile.svg', import.meta.url).href}" width="16" height="16" alt="">
+                    <span class="admin-account-mobile-arrow">${adminIcon('arrow',16)}</span>
                   </button>`;
                 }).join('')}
               </div>`}
@@ -808,31 +813,46 @@ export async function renderAdminUsersView(root) {
     if(keep && keep.isConnected){
       const dom=document.createElement('template');dom.innerHTML=html;
       // Leave the live form mounted to retain focus, caret and composition.
-      root.querySelector('#u-list-body').replaceWith(dom.content.querySelector('#u-list-body'));
+      if(!detailOnly)root.querySelector('#u-list-body').replaceWith(dom.content.querySelector('#u-list-body'));
       root.querySelector('#user-detail-panel').replaceWith(dom.content.querySelector('#user-detail-panel'));
       root.querySelector('#u-total').textContent = `${totalUsers} tài khoản`;
     } else {root.innerHTML=html;focusHeadingOrMain();}
     if(!keep){
-    root.querySelector('#btn-go-templates').addEventListener('click', () => navigate('/admin/templates'));
     const filter=root.querySelector('#u-filter');
-    const apply=(clear=false)=>{
+    const apply=(clear=false,immediate=false)=>{
       const kw=filter.querySelector('#u-keyword'), role=filter.querySelector('#u-filter-role'),active=filter.querySelector('#u-active');
       if(clear){role.value='all';active.value='';if(kw.value){kw.value='';kw.dispatchEvent(new Event('input'));return;}}
       cache.keyword=kw.value;cache.roleId=role.value;cache.active=active.value;cache.page=1;cache.selectedId=null;
-      live.schedule(null);
+      live.schedule(null,{immediate});
     };
-    filter.addEventListener('submit',e=>{e.preventDefault();apply();});
+    filter.addEventListener('submit',e=>{e.preventDefault();apply(false,true);});
     bindSearchInput(filter.querySelector('#u-keyword'),()=>apply());
     filter.addEventListener('change',e=>{if(e.target.matches('select'))apply();});
     filter.querySelector('#u-clear').addEventListener('click',()=>apply(true));
     }
 
-    root.querySelectorAll('[data-select-user]').forEach((el) => {
-      el.addEventListener('click', async () => {
-        cache.selectedId = el.dataset.selectUser;
-        await load();
-        if (location.pathname === '/admin/users') root.querySelector('#user-detail-panel h2')?.focus({preventScroll:false});
-      });
+    async function selectUser(id){
+      const panel=root.querySelector('#user-detail-panel'), seq=++detailSequence;
+      if (!panel) return;
+      cache.selectedId=id;selectedDetail=null;
+      for(const row of root.querySelectorAll('[data-select-user]')){
+        const active=row.dataset.selectUser===id;
+        row.classList.toggle('selected',active);row.setAttribute('aria-pressed',String(active));
+      }
+      panel.setAttribute('aria-busy','true');panel.innerHTML=searchSpinner('Đang tải chi tiết tài khoản…');
+      const result=await apiRequest('/api/admin/users/'+encodeURIComponent(id),{signal:AbortSignal.timeout(10000)});
+      if(seq!==detailSequence||!panel.isConnected||cache.selectedId!==id)return;
+      panel.removeAttribute('aria-busy');
+      if(!result.ok || !result.data){
+        panel.innerHTML='<p role="alert">Không tải được chi tiết tài khoản.</p><button type="button" class="btn btn-outline">Thử lại</button>';
+        panel.querySelector('button').onclick=()=>selectUser(id);return;
+      }
+      selectedDetail=result.data;
+      render(root.querySelector('#u-filter'),true);
+    }
+    if(!detailOnly){
+    root.querySelectorAll('[data-select-user]').forEach(el=>{
+      el.addEventListener('click',()=>selectUser(el.dataset.selectUser));
     });
 
     bindPageJump(root,'u',async page=>{cache.page=page; await load(); root.querySelector('#u-page-number')?.focus();});
@@ -845,6 +865,7 @@ export async function renderAdminUsersView(root) {
       await load();
     });
 
+    }
     if (selectedDetail && !['patient', 'admin'].includes(selRoleKey)) {
       const assignForm = root.querySelector('#assign-form');
       wireCascadeSelects(assignForm, 'asg');
@@ -1109,18 +1130,19 @@ export async function renderAdminUsersView(root) {
 // =========================================================================
 export async function renderAdminRolesView(root) {
   clearDirtyGuard();
-  let selectedRoleId = null, pendingGrant = null;
+  let selectedRoleId = null;
   const positions = {};
+  const tabs = [['matrix','Ma trận quyền'], ['assignment','Phân quyền theo vai trò'], ['catalog','Danh mục quyền']];
+  let activeTab = 'matrix', firstRender = true;
+  const panelAttrs = key => `id="ar-panel-${key}" role="tabpanel" aria-labelledby="ar-tab-${key}" tabindex="0" ${activeTab === key ? '' : 'hidden'}`;
   const pageOf = adminPages(root,positions);
   let roles = [];
   let permissions = [];
-  let grantedPerms = [];
   let matrixRoles = [];
   let matrixGrants = new Map();
-  let selectedGrantsAvailable = false;
 
   const load = async () => {
-    root.innerHTML = renderSkeleton('Đang tải vai trò & quyền...');
+    if(!root.querySelector('.admin-role-tabs'))root.innerHTML = renderSkeleton('Đang tải vai trò & quyền...');
     const marker = root.firstElementChild;
     const current = () => root.firstElementChild === marker && location.pathname === '/admin/roles';
     const options = { signal: AbortSignal.timeout(10000) };
@@ -1147,18 +1169,12 @@ export async function renderAdminRolesView(root) {
     }));
     if (!current()) return;
     matrixGrants = new Map(grants);
-    selectedGrantsAvailable = selectedRoleId != null && matrixGrants.get(String(selectedRoleId)) != null;
-    grantedPerms = matrixGrants.get(String(selectedRoleId)) ?? [];
     render();
   };
 
   const render = () => {
-    const role = roles.find((r) => String(r.id) === String(selectedRoleId)) || null;
     const rolePage = pageOf('ar-roles',roles,'Phân trang vai trò');
-    const grantsPage = pageOf('ar-grants',grantedPerms,'Phân trang quyền đã cấp');
     const permPage = pageOf('ar-perms',permissions,'Phân trang danh mục quyền');
-    const grantedIds = new Set(grantedPerms.map((p) => Number(p.permission_id)));
-    const available = selectedGrantsAvailable ? permissions.filter((p) => !grantedIds.has(Number(p.id))) : [];
     const matrixPage = pageOf('ar-matrix', permissions, 'Phân trang ma trận quyền', 6);
     const grantsByRole = new Map(matrixRoles.map(r => {
       const entries = matrixGrants.get(String(r.id));
@@ -1168,7 +1184,7 @@ export async function renderAdminRolesView(root) {
       const assignments = grantsByRole.get(String(roleId));
       if (!assignments) return '<span title="Không tải được dữ liệu">?</span><span class="sr-only">Chưa xác minh</span>';
       if (!assignments.has(String(permission.id))) return '<span aria-hidden="true">–</span><span class="sr-only">Chưa cấp</span>';
-      return `<span class="admin-matrix-tick"><img src="${new URL('../figma-ui/admin-permission-check.svg', import.meta.url).href}" width="16" height="16" alt="Đã cấp"></span>`;
+      return `<span class="admin-matrix-tick">${adminIcon('check',16)}<span class="sr-only">Đã cấp</span></span>`;
     };
 
     root.innerHTML = `
@@ -1184,7 +1200,11 @@ export async function renderAdminRolesView(root) {
         </div>
       </div>
 
-      <section class="card admin-role-matrix" aria-labelledby="role-matrix-title">
+      <div class="admin-roles-workspace">
+        <div class="admin-role-tabs" role="tablist" aria-label="Nội dung quản lý quyền">
+          ${tabs.map(([key,label])=>`<button type="button" role="tab" id="ar-tab-${key}" aria-controls="ar-panel-${key}" aria-selected="${activeTab === key}" tabindex="${activeTab === key ? 0 : -1}" data-ar-tab="${key}">${label}</button>`).join('')}
+        </div>
+      <section class="card admin-role-matrix" ${panelAttrs('matrix')}>
         <h2 id="role-matrix-title" class="card-title">Ma trận quyền</h2>
         <p class="field-help">Đối chiếu các quyền trong danh mục với dữ liệu đã cấp cho từng vai trò.</p>
         ${matrixPage.items.length && matrixRoles.length ? `
@@ -1199,7 +1219,7 @@ export async function renderAdminRolesView(root) {
           <p class="field-help">Dấu tích nghĩa là quyền đã cấp; dấu “?” nghĩa là chưa tải được dữ liệu. Phạm vi truy cập còn phụ thuộc kiểm tra của hệ thống.</p>
         ` : '<div class="empty-state">Chưa có dữ liệu vai trò và quyền.</div>'}
       </section>
-      <div class="split-grid admin-role-management">
+      <div class="admin-role-management" ${panelAttrs('assignment')}>
         <!-- Roles -->
         <div class="card">
           <h2 class="card-title" style="margin-bottom:10px;">Danh mục vai trò (${roles.length})</h2>
@@ -1207,13 +1227,13 @@ export async function renderAdminRolesView(root) {
             ${rolePage.items
               .map(
                 (r) => `
-              <div class="list-card ${String(r.id) === String(selectedRoleId) ? 'selected' : ''}" data-pick-role="${escapeHtml(r.id)}" tabindex="0" role="button">
-                <div class="list-card-row">
+              <button type="button" aria-haspopup="dialog" class="list-card ar-role-choice ${String(r.id) === String(selectedRoleId) ? 'selected' : ''}" data-pick-role="${escapeHtml(r.id)}" aria-pressed="${String(r.id) === String(selectedRoleId)}">
+                <span class="list-card-row">
                   <strong>${escapeHtml(roleLabelFromKey(r.name))}</strong>
                   <span class="badge badge-neutral mono">${escapeHtml(r.name)}</span>
-                </div>
-                <div class="muted">${escapeHtml(r.description || '—')}</div>
-              </div>
+                </span>
+                <span class="muted">${escapeHtml(r.description || '—')}</span>
+              </button>
             `
               )
               .join('')}
@@ -1221,63 +1241,10 @@ export async function renderAdminRolesView(root) {
           ${rolePage.nav}
         </div>
 
-        <!-- Role's Granted Permissions -->
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">Quyền của vai trò: ${escapeHtml(role ? roleLabelFromKey(role.name) : '—')}</h2>
-          </div>
-          ${
-            !selectedGrantsAvailable
-              ? `<div class="empty-state">Chưa tải được quyền của vai trò. Chọn lại vai trò để thử lại.</div>`
-              : grantedPerms.length === 0
-              ? `<div class="empty-state">Vai trò này chưa được cấp quyền nào.</div>`
-              : `<div class="card-list">
-                  ${grantsPage.items
-                    .map(
-                      (p) => `
-                    <div class="list-card">
-                      <div class="list-card-row">
-                        <div>
-                          <strong class="mono">${escapeHtml(p.name)}</strong>
-                          <div class="muted">${escapeHtml(p.description || '—')} · Cấp lúc ${formatTime(p.assigned_at)}</div>
-                        </div>
-                        ${
-                          role?.name !== 'admin'
-                            ? `<button type="button" class="btn btn-danger-soft btn-sm" data-revoke-perm="${escapeHtml(p.permission_id)}" data-revoke-name="${escapeHtml(p.name)}">Thu hồi quyền</button>`
-                            : `<span class="badge badge-neutral">Bảo vệ QT</span>`
-                        }
-                      </div>
-                    </div>
-                  `
-                    )
-                    .join('')}
-                </div>`
-          }
-
-          ${grantsPage.nav}
-          ${
-            role && available.length > 0
-              ? `
-            <hr style="border:none; border-top:1px solid var(--color-border-subtle); margin:14px 0;" />
-            <div class="filter-bar">
-              <div class="field">
-                <label for="grant-perm-sel">Cấp thêm quyền cho ${escapeHtml(roleLabelFromKey(role.name))}</label>
-                <select id="grant-perm-sel">
-                  ${available
-                    .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} — ${escapeHtml(p.description || '')}</option>`)
-                    .join('')}
-                </select>
-              </div>
-              <button type="button" id="btn-grant-perm" class="btn btn-primary btn-sm">Cấp quyền</button>
-            </div>
-          `
-              : ''
-          }
-        </div>
       </div>
 
       <!-- Permission Catalog -->
-      <div class="card">
+      <div class="card" ${panelAttrs('catalog')}>
         <div class="card-header">
           <h2 class="card-title">Danh mục quyền hệ thống (${permissions.length})</h2>
         </div>
@@ -1307,38 +1274,107 @@ export async function renderAdminRolesView(root) {
         }
         ${permPage.nav}
       </div>
+      </div>
     `;
 
-    focusHeadingOrMain();
+    if (firstRender) { firstRender = false; focusHeadingOrMain(); }
 
+    // Switching tabs never remounts editable controls or loses a pager position.
+    const tabButtons = [...root.querySelectorAll('[data-ar-tab]')];
+    const selectTab = key => {
+      activeTab = key;
+      for (const button of tabButtons) {
+        const selected = key === button.dataset.arTab;
+        button.tabIndex = selected ? 0 : -1;
+        button.setAttribute('aria-selected',String(selected));
+        root.querySelector('#'+button.getAttribute('aria-controls')).hidden = !selected;
+      }
+    };
+    tabButtons.forEach((button, index) => {
+      button.addEventListener('click',()=>selectTab(button.dataset.arTab));
+      button.addEventListener('keydown', e=>{
+        const last = tabButtons.length - 1;
+        const next = {ArrowRight:(index+1) % tabButtons.length, ArrowLeft:(index+last) % tabButtons.length, Home:0, End:last}[e.key];
+        if (next === undefined) return;
+        e.preventDefault();
+        selectTab(tabButtons[next].dataset.arTab);
+        tabButtons[next].focus();
+      });
+    });
     directoryFilter(root,{
       label:'Tìm vai trò hoặc quyền theo tên, mã, mô tả',
-      children:[...root.children].filter(el=>!el.classList.contains('page-header')),
+      children:[root.querySelector('.admin-roles-workspace')],
       read:async()=>[
         ...roles.map(r=>({id:r.id,kind:'role',title:roleLabelFromKey(r.name),subtitle:['Vai trò',r.name,r.description].filter(Boolean).join(' · ')})),
         ...permissions.map(p=>({id:p.id,kind:'permission',title:p.name,subtitle:['Quyền',p.description].filter(Boolean).join(' · ')}))
       ],
       pick:async hit=>{
-        if(hit.kind==='role'){selectedRoleId=hit.id;positions['ar-roles']=1+Math.floor(roles.findIndex(x=>x.id===hit.id)/8);await load();return;}
+        if(hit.kind==='role'){
+          activeTab='assignment';selectedRoleId=hit.id;positions['ar-grants']=1;
+          positions['ar-roles']=1+Math.floor(roles.findIndex(x=>x.id===hit.id)/8);
+          render();const trigger=[...root.querySelectorAll('[data-pick-role]')].find(b=>b.dataset.pickRole===String(hit.id));showRole(hit.id,trigger);return;
+        }
+        activeTab='catalog';
         positions['ar-perms']=1+Math.floor(permissions.findIndex(x=>x.id===hit.id)/8);
         render();
         const dest=[...root.querySelectorAll('[data-edit-perm]')].find(b=>b.dataset.editPerm===String(hit.id));dest?.focus();
       }
     });
 
-    for (const page of [matrixPage,rolePage,grantsPage,permPage]) page.bind(render);
-    const grantChoice=root.querySelector('#grant-perm-sel');
-    if(grantChoice){
-      if(available.some(p=>String(p.id)===pendingGrant)) grantChoice.value=pendingGrant;
-      grantChoice.addEventListener('change',()=>{pendingGrant=grantChoice.value;});
-    }
-    root.querySelectorAll('[data-pick-role]').forEach((el) => {
-      el.addEventListener('click', async () => {
-        positions['ar-grants']=1; pendingGrant=null;
-        selectedRoleId = el.dataset.pickRole;
-        await load();
+    for (const page of [matrixPage,rolePage,permPage]) page.bind(render);
+    const showRole = (roleId, opener, priorChoice='') => {
+      selectedRoleId=String(roleId);
+      root.querySelectorAll('[data-pick-role]').forEach(b=>{
+        const selected=b.dataset.pickRole===selectedRoleId;
+        b.setAttribute('aria-pressed',String(selected));b.classList.toggle('selected',selected);
       });
-    });
+      const currentRole=roles.find(r=>String(r.id)===String(roleId));
+      if(!currentRole)return;
+      openDialog({title:'Quyền của '+roleLabelFromKey(currentRole.name),opener,
+        description:'Xem các quyền đã cấp hoặc chọn quyền để cấp thêm.',
+        bodyHtml:'<div id="ar-dialog-results" aria-live="polite"></div>',
+        onMount:dlg=>{
+          const out=dlg.querySelector('#ar-dialog-results');
+          let pageNo=1;
+          async function fetchGrants(){
+            out.innerHTML=searchSpinner('Đang tải quyền…');
+            const res=await apiRequest('/api/role_permissions/role/'+encodeURIComponent(roleId),{signal:AbortSignal.timeout(10000)});
+            if(!out.isConnected)return;
+            if(!res.ok||!Array.isArray(res.data)){out.innerHTML='<p role="alert">Không tải được quyền.</p><button class="btn btn-outline">Thử lại</button>';out.querySelector('button').onclick=fetchGrants;return;}
+            matrixGrants.set(String(roleId),res.data);const rows=res.data;
+            function draw(){
+              const page=listPage(rows,pageNo,8);pageNo=page.current;
+              const available=permissions.filter(p=>!rows.some(g=>String(g.permission_id)===String(p.id)));
+              out.innerHTML=`<h3>Đã cấp (${rows.length})</h3><div class="card-list">${page.items.map(g=>
+                `<div class="list-card"><strong>${escapeHtml(g.description||g.name)}</strong> <small>${escapeHtml(g.name)}</small>
+                  ${currentRole.name==='admin'?'':`<button type="button" class="btn btn-danger-soft btn-sm" data-revoke="${escapeHtml(g.permission_id)}">Thu hồi</button>`}</div>`).join('')||'<p>Chưa cấp quyền nào.</p>'}</div>
+                ${listPageControls(page,'ar-grants','Phân trang quyền đã cấp')}
+                ${available.length?`<label class="field">Cấp thêm quyền<select id="grant-perm-sel">${available.map(p=>`<option value="${escapeHtml(p.id)}">${escapeHtml(p.description||p.name)} · ${escapeHtml(p.name)}</option>`).join('')}</select></label>
+                <button type="button" class="btn btn-primary" id="btn-grant-perm">Cấp quyền</button>`:''}`;
+              attachListPagination(out,'ar-grants',d=>pageNo+=d,draw);
+              const sel=out.querySelector('select');if(sel&&[...sel.options].some(o=>o.value===priorChoice))sel.value=priorChoice;
+              if(sel)sel.onchange=()=>{priorChoice=sel.value;};
+              const refresh=fetchGrants; // Updates cached matrix for the next tab without replacing the modal opener.
+              const grant=out.querySelector('#btn-grant-perm');
+              if(grant)grant.onclick=async()=>{
+                grant.disabled=true;const result=await apiRequest('/api/role_permissions',{method:'POST',body:{role_id:Number(roleId),permissions:[Number(sel.value)]}});
+                if(!result.ok){showToast(result.message,'error');grant.disabled=false;return;}
+                showToast('Đã cấp quyền','success');await refresh();
+              };
+              out.querySelectorAll('[data-revoke]').forEach(b=>b.onclick=()=>{
+                const perm=rows.find(g=>String(g.permission_id)===b.dataset.revoke);
+                const field=document.createElement('div');field.className='inline-notice';field.innerHTML=`Thu hồi quyền <strong>${escapeHtml(perm.name)}</strong>? <button class="btn btn-danger-soft">Xác nhận thu hồi</button> <button class="btn btn-outline">Hủy</button>`;
+                b.replaceWith(field);const [yes,no]=field.querySelectorAll('button');no.onclick=draw;no.focus();yes.onclick=async()=>{
+                  yes.disabled=no.disabled=true;const result=await apiRequest('/api/role_permissions/role/'+encodeURIComponent(roleId)+'/permission/'+encodeURIComponent(perm.permission_id),{method:'DELETE'});
+                  if(!result.ok){showToast(result.message,'error');draw();return;}showToast('Đã thu hồi quyền','success');await refresh();
+                };
+              });
+            }draw();
+          }fetchGrants();
+        }
+      });
+    };
+    root.querySelectorAll('[data-pick-role]').forEach(b=>b.onclick=()=>showRole(b.dataset.pickRole,b));
 
     root.querySelector('#btn-add-role').addEventListener('click', (e) => {
       openDialog({
@@ -1349,8 +1385,8 @@ export async function renderAdminRolesView(root) {
           <div class="form-stack">
             <div class="field"><label for="rl-name">Tên vai trò (chữ thường/gạch dưới) <span class="req-mark">*</span></label><input id="rl-name" type="text" placeholder="VD: custom_reviewer" /></div>
             <div class="field"><label for="rl-desc">Mô tả</label><textarea id="rl-desc"></textarea></div>
-            <div class="field">
-              <label for="rl-parent">Vai trò cha (tùy chọn)</label>
+            <div class="field" ${appState.nativeSchema ? 'hidden' : ''}>
+              <label for="rl-parent">Vai trò cha</label>
               <select id="rl-parent" ${appState.nativeSchema ? 'disabled hidden' : ''}>
                 <option value="">-- Không có --</option>
                 ${roles.map((r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(roleLabelFromKey(r.name))} (${escapeHtml(r.name)})</option>`).join('')}
@@ -1380,7 +1416,10 @@ export async function renderAdminRolesView(root) {
                 err.hidden = false;
                 return true;
               }
+              activeTab = 'assignment';
               selectedRoleId = res.data.id;
+              delete positions['ar-roles'];
+              positions['ar-grants']=1;
               showToast('Đã tạo vai trò mới', 'success');
               await load();
             },
@@ -1456,43 +1495,6 @@ export async function renderAdminRolesView(root) {
       });
     });
 
-    root.querySelector('#btn-grant-perm')?.addEventListener('click', async () => {
-      const pid = Number(root.querySelector('#grant-perm-sel').value);
-      const res = await apiRequest('/api/role_permissions', {
-        method: 'POST',
-        body: { role_id: Number(role.id), permissions: [pid] },
-      });
-      if (!res.ok) {
-        showToast(res.message, 'error');
-        return;
-      }
-      showToast('Đã cấp quyền cho vai trò', 'success');
-      await load();
-    });
-
-    root.querySelectorAll('[data-revoke-perm]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const permId = btn.dataset.revokePerm;
-        const permName = btn.dataset.revokeName;
-        const ok = await confirmDialog({
-          title: 'Thu hồi quyền khỏi vai trò?',
-          message: `Thu hồi quyền "${permName}" khỏi vai trò "${roleLabelFromKey(role.name)}"? Tất cả người dùng thuộc vai trò này sẽ bị ảnh hưởng.`,
-          confirmLabel: 'Thu hồi quyền',
-          danger: true,
-          opener: btn,
-        });
-        if (!ok) return;
-        const res = await apiRequest(`/api/role_permissions/role/${encodeURIComponent(role.id)}/permission/${encodeURIComponent(permId)}`, {
-          method: 'DELETE',
-        });
-        if (!res.ok) {
-          showToast(res.message, 'error');
-          return;
-        }
-        showToast('Đã thu hồi quyền', 'success');
-        await load();
-      });
-    });
   };
 
   await load();
@@ -1507,6 +1509,8 @@ export async function renderAdminTemplatesListView(root) {
   const PAGE_LIMIT = 8;
   let items = [];
   let total = 0;
+  let loadRevision=0;
+  const draftStash={};
 
   const live=createLiveSearch({
     pending(){
@@ -1515,21 +1519,25 @@ export async function renderAdminTemplatesListView(root) {
     },run:(_,ticket)=>load(ticket)
   });
   const load = async (ticket=null) => {
-    if(!ticket){live.cancel();root.innerHTML=renderSkeleton('Đang tải danh sách mẫu phiếu...');}
+    const revision=++loadRevision;
+    const mounted=Boolean(root.querySelector('#tpl-list-results'));
+    if(!ticket){live.cancel();if(mounted)root.querySelector('#tpl-list-results').innerHTML=searchSpinner();else root.innerHTML=renderSkeleton('Đang tải danh sách mẫu phiếu...');}
     const marker=root.firstElementChild;
     const query=new URLSearchParams({page:String(cache.page),limit:String(PAGE_LIMIT)});
     if(cache.keyword?.trim())query.set('keyword',cache.keyword.trim());
     const res=await apiRequest(`/api/templates/all?${query}`,{signal:ticket?AbortSignal.any([ticket.signal,AbortSignal.timeout(10000)]):AbortSignal.timeout(10000)});
-    if(!marker?.isConnected||!root.contains(marker)||ticket&&!ticket.isCurrent())return;
+    if(revision!==loadRevision||!marker?.isConnected||!root.contains(marker)||ticket&&!ticket.isCurrent())return;
     if (!res.ok) {
-      const list=ticket?root.querySelector('#tpl-list-results'):root;
+      const list=mounted?root.querySelector('#tpl-list-results'):root;
       list.innerHTML=`<div class="inline-notice notice-danger" role="alert">${escapeHtml(res.message)}</div><button type="button" class="btn btn-outline">Thử lại</button>`;
       list.querySelector('button').onclick=()=>ticket?live.schedule(null,{immediate:true}):load();
       return;
     }
     items = Array.isArray(res.data) ? res.data : [];
     total = Number(res.total ?? items.length);
-    render(Boolean(ticket));
+    render(mounted);
+    const status=document.querySelector('#dialog-root #catalog-match-count');
+    if(status)status.textContent=total+' mẫu phù hợp';
   };
 
   const render = (keep=false) => {
@@ -1538,24 +1546,22 @@ export async function renderAdminTemplatesListView(root) {
       <div class="page-header admin-workspace-title">
         <div class="page-header-left">
           <p class="admin-section-label">Quản trị hệ thống</p>
-          <h1 class="page-title">Mẫu phiếu khám</h1>
+          <h1 class="page-title">Tất cả mẫu khám</h1>
           <p class="page-subtitle">Tra cứu mẫu phiếu, xem các phần và câu hỏi trong từng mẫu.</p>
         </div>
         <div class="page-actions">
-          ${appState.nativeSchema ? '' : '<button type="button" id="btn-create-tpl" class="btn btn-primary btn-sm">+ Tạo mẫu mới</button>'}
+          <button type="button" id="btn-create-tpl" class="btn btn-primary btn-sm" aria-haspopup="dialog">+ Tạo mẫu khám</button>
         </div>
       </div>
 
       <section class="card admin-template-catalog" aria-labelledby="admin-template-catalog-title">
-        <h2 id="admin-template-catalog-title" class="card-title">Danh mục mẫu phiếu</h2>
-        <label class="field admin-template-search">Tìm mẫu phiếu khám
-          <input id="tpl-search" type="search" maxlength="100" autocomplete="off" value="${escapeHtml(cache.keyword||'')}" placeholder="Tên, mã, mô tả, phiên bản hoặc trạng thái">
-        </label>
+        <div class="card-header"><h2 id="admin-template-catalog-title" class="card-title">Danh mục mẫu phiếu</h2>
+          ${catalogSearchButton('tpl-search-open','Tìm mẫu khám')}</div>
       <div id="tpl-list-results" aria-label="Kết quả tìm mẫu phiếu">
         ${
           items.length === 0
             ? `<div class="empty-state">${cache.keyword?.trim()?'Không tìm thấy mẫu phù hợp.':'Chưa có mẫu phiếu nào.'}</div>`
-            : `<div class="card-list">
+            : `<div class="admin-template-grid">
                 ${items
                   .map(t => {
                     const active = t.is_active === true || t.is_active === '1' || t.is_active === 1 || t.status === 'DANG_DUNG';
@@ -1593,9 +1599,9 @@ export async function renderAdminTemplatesListView(root) {
       root.querySelector('#tpl-list-results').replaceWith(dom.content.querySelector('#tpl-list-results'));
     }else{
       root.innerHTML=html;focusHeadingOrMain();
-      bindSearchInput(root.querySelector('#tpl-search'),value=>{
-        cache.keyword=value;cache.page=1;live.schedule(null);
-      });
+      const opener=root.querySelector('#tpl-search-open');
+      opener.onclick=()=>openCatalogSearch(opener,{id:'tpl-search',label:'Tìm mẫu khám',value:cache.keyword,count:()=>total+' mẫu phù hợp',
+        change:value=>{cache.keyword=value;cache.page=1;live.schedule(null);}});
     }
 
     root.querySelectorAll('[data-open-tpl]').forEach((btn) => {
@@ -1617,6 +1623,9 @@ export async function renderAdminTemplatesListView(root) {
     });
 
     if(!keep)root.querySelector('#btn-create-tpl')?.addEventListener('click', (e) => {
+      if(appState.nativeSchema){
+        openStudioCreate(e.currentTarget,async data=>{await renderTemplateStudio(root,{startId:data.id,back:()=>renderAdminTemplatesListView(root)});},draftStash);return;
+      }
       openDialog({
         title: 'Tạo mẫu phiếu mới',
         opener: e.currentTarget,
@@ -1736,11 +1745,13 @@ export async function renderAdminTemplateDetailView(root, code) {
       const visible = visibleNow();
       const parents = new Set(questions.flatMap(q => [q.parent_question_id,
         ...(q.visibility?.conditions || []).map(([key]) => key)]).filter(Boolean));
-      const secPage = pageOf('pv-sections',visibleSections,'Phân trang các phần xem trước',4);
+      const sectionsPerPage = 4;
+      const secPage = pageOf('pv-sections',visibleSections,'Phân trang các phần xem trước',sectionsPerPage);
       const qPages = [];
       root.innerHTML = `
         <div class="back-bar">
           <button type="button" id="btn-back-edit" class="btn btn-outline btn-sm">← ${appState.nativeSchema ? 'Về danh sách mẫu' : 'Về chỉnh sửa'}</button>
+          ${appState.nativeSchema && tpl.studio_id ? '<button type="button" id="tpl-open-studio" class="btn btn-outline btn-sm">Quản lý mẫu</button>' : ''}
           <span class="badge badge-info">Xem trước · ${escapeHtml(tpl.code_template)}</span>
         </div>
 
@@ -1771,7 +1782,7 @@ export async function renderAdminTemplateDetailView(root, code) {
                   return `
                     <div class="card">
                       <div class="card-header">
-                        <h2 class="card-title">${escapeHtml(sec.title)}</h2>
+                        <h2 class="card-title" id="pv-section-${tpl.sections.indexOf(sec)}" tabindex="-1">${escapeHtml(sec.title)}</h2>
                         <span class="muted">Hiển thị ${visibleQs.length}/${qs.length} câu ${hiddenCount ? `(${hiddenCount} nhánh đang ẩn)` : ''}</span>
                       </div>
                       <div class="form-stack">
@@ -1788,6 +1799,31 @@ export async function renderAdminTemplateDetailView(root, code) {
       `;
 
       layoutTemplatePreview(root, tpl);
+      const studio=root.querySelector('#tpl-open-studio');
+      if(studio)studio.onclick=()=>renderTemplateStudio(root,{startId:tpl.studio_id,back:()=>renderAdminTemplateDetailView(root,code)});
+      const preview = root.querySelector('.tws-preview');
+      if (preview && visibleSections.length > 1) {
+        const container = document.createElement('div');
+        container.className='admin-preview-workspace';
+        preview.before(container);
+        container.innerHTML=`<div class="admin-preview-jump">
+          <label for="pv-jump-section">Đi tới phần trong mẫu</label>
+          <select id="pv-jump-section"><option value="">Chọn phần…</option>
+            ${visibleSections.map((s,i)=>`<option value="${i}">${i+1}. ${escapeHtml(s.title)}</option>`).join('')}
+          </select>
+          <small>Trang ${secPage.current}/${secPage.totalPages} · ${visibleSections.length} phần</small></div>`;
+        container.append(preview);
+        container.querySelector('select').addEventListener('change',e=>{
+          if (e.target.value==='') return;
+          const index=Number(e.target.value), target=visibleSections[index];
+          if (!target) return;
+          positions['pv-sections']=1+Math.floor(index/sectionsPerPage);
+          render();
+          const heading=root.querySelector('#pv-section-'+tpl.sections.indexOf(target));
+          heading?.focus({preventScroll:true});
+          heading?.scrollIntoView({block:'start'});
+        });
+      }
       if (!previewMounted) focusHeadingOrMain();
       previewMounted = true;
       for (const page of [secPage,...qPages]) page.bind(render);

@@ -139,17 +139,18 @@ try{
   assert.equal(await page.inputValue('#noti-sent-from'),'');
   assert.equal(await page.inputValue('#noti-sent-to'),'');
 
-  await go('/patient/tracking/lesions');await page.click('[data-open-ep="41"]');
+  await go('/patient/tracking/lesions');await page.click('[data-preview-episode="41"]');
   await page.locator('[data-open-loc="1"]').waitFor();
   assert.equal(await page.locator('[data-open-loc]').count(),8);
-  await page.fill('#loc-part','Vùng chưa lưu');await page.click('#pt-lesion-locations-next');
+  await page.click('#pt-lesion-locations-next');
   assert.equal(await page.locator('[data-open-loc]').count(),3);
-  assert.equal(await page.inputValue('#loc-part'),'Vùng chưa lưu');
+  assert.equal(await page.locator('#loc-part').count(),0);
   await page.click('[data-open-loc="9"]');await page.locator('[data-lp-view="1"]').waitFor();
-  assert.equal(await page.locator('[data-lp-view]').count(),12);
-  await page.fill('#lp-itch','4');await page.click('#pt-lesion-photos-next');
+  assert.equal(await page.locator('[data-lp-view]').count(),6);
+  await page.click('#pt-lesion-photos-next');
+  assert.equal(await page.locator('[data-lp-view]').count(),6);await page.click('#pt-lesion-photos-next');
   assert.equal(await page.locator('[data-lp-view]').count(),3);
-  assert.equal(await page.inputValue('#lp-itch'),'4');
+  assert.equal(await page.locator('#lp-itch').count(),0);
   assert(await page.locator('[data-lp-view="15"]').isVisible());
   assert.deepEqual(errors,[]);
   await page.close();console.log('PASS inbox and patient lesion pagination',width,legacy?'legacy API':'paged API');

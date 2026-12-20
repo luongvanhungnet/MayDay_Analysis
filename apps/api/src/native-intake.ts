@@ -60,7 +60,9 @@ export async function nativeIntake(c:Context){
         and trang_thai='DANG_DUNG' and pham_vi_chia_se='CONG_KHAI' order by ten_mau,ma_code`),
       branchFor(actor,patient.person),
     ]);
-    return {templates,screening:screening.form,can_submit:branch!=null,visit_type_configured:hasIntakeVisitQuestion(screening.form)};
+    const configuredCode=process.env.MAYDAY_INTAKE_DEFAULT_TEMPLATE_CODE?.trim();
+    const defaultCode=configuredCode && templates.some(t=>t.code===configuredCode) ? configuredCode : null;
+    return {templates,default_template_code:defaultCode,screening:screening.form,can_submit:branch!=null,visit_type_configured:hasIntakeVisitQuestion(screening.form)};
   }
   check(method==='POST',9992);
   check(body.accept_and_edit==null||typeof body.accept_and_edit==='boolean',1003);

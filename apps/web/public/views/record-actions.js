@@ -1,3 +1,4 @@
+import {bodyZoneOptions} from './body-zones.js';
 import { apiRequest, escapeHtml, openDialog, renderSkeleton, showToast } from '../api.js';
 import { focusHeadingOrMain } from '../router.js';
 import { mountQuickInputs } from '../quick-inputs.js';
@@ -78,7 +79,7 @@ export function editRecordLesion({ recordId, episode, location, addLocation, ope
   const current = exists?.[key] || '';
   editRecord({
     title: `${exists ? 'Sửa' : 'Thêm'} ${isLocation ? 'vị trí tổn thương' : 'đợt tổn thương'}`, opener, reload,
-    fields: input('rec-lesion-title', isLocation ? 'Vị trí cơ thể' : 'Tên đợt', `<input id="rec-lesion-title" name="${key}" value="${escapeHtml(current)}" maxlength="100" required>`)
+    fields: input('rec-lesion-title', isLocation ? 'Vị trí cơ thể' : 'Tên đợt', isLocation ? `<select id="rec-lesion-title" name="body_part" required>${bodyZoneOptions(current)}</select>` : `<input id="rec-lesion-title" name="${key}" value="${escapeHtml(current)}" maxlength="100" required>`)
       + (isLocation ? '' : input('rec-lesion-desc', 'Mô tả', `<textarea id="rec-lesion-desc" name="description" maxlength="1000" data-empty-note placeholder="Không có">${escapeHtml(episode?.description || '')}</textarea>`)),
     save: form => {
       if (!form.get(key).trim()) return { ok: false, message: 'Vui lòng nhập tên trước khi lưu.' };

@@ -941,17 +941,18 @@ async function main() {
 
         await pBN.fill('#ep-name', 'Đợt A mẫu');
         await pBN.click('#btn-add-ep');
-        await pBN.waitForSelector('#loc-part');
+        await pBN.click('#open-add-loc');await pBN.waitForSelector('#loc-part');
         recordEvidence(evidenceMap, 'POST /api/lesion-episodes', 'UI_E2E_REAL', `${vp.name} created episode`);
         recordEvidence(evidenceMap, 'GET /api/lesion-episodes/:id', 'UI_E2E_REAL', `${vp.name} episode detail`);
 
-        await pBN.fill('#loc-part', 'Cẳng tay trái');
+        await pBN.selectOption('#loc-part', 'Cẳng tay trái');
         await pBN.click('#btn-add-loc');
         await pBN.waitForSelector('[data-open-loc]');
         recordEvidence(evidenceMap, 'POST /api/lesion-locations', 'UI_E2E_REAL', `${vp.name} created location`);
 
         await pBN.locator('[data-open-loc]').first().click();
-        await pBN.waitForSelector('#btn-save-lp');
+        await pBN.click('#open-add-photo');await pBN.waitForSelector('#lp-img option:nth-child(2)',{state:'attached'});
+        await pBN.selectOption('#lp-img',{index:1});await pBN.waitForSelector('#btn-save-lp');
         await pBN.click('#btn-save-lp');
         await pBN.waitForSelector('#lesion-photo-grid img');
         recordEvidence(evidenceMap, 'POST /api/lesion-photos', 'UI_E2E_REAL', `${vp.name} linked lesion photo`);

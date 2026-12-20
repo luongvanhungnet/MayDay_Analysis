@@ -1,12 +1,12 @@
 import {bindPageJump, pageJumpMarkup} from '../page-jump.js';
 import { explicitVisitTypeLabel } from './visit-type.js';
+import { publicTemplateLabel } from './intake-template-label.js';
 import {doctorDisplay} from './doctor-label.js';
 import {mountQuickInputs} from '../quick-inputs.js';
 import { icon } from '../ui-kit.js';
 import {
   apiRequest,
   fetchAuthorizedImageBlobUrl,
-  hydrateAuthImages,
   trackBlobUrl,
   releaseBlobUrl,
   escapeHtml,
@@ -15,8 +15,6 @@ import {
   todayIsoDate,
   statusLabel,
   genderLabel,
-  milestoneLabel,
-  MILESTONE_LABELS,
   showToast,
   openDialog,
   dialogDetails,
@@ -43,14 +41,14 @@ const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 // Localize date-only values without inventing a time or shifting across time zones.
 const clinicCalendar = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit'});
-function clinicDateKey() {
+export function clinicDateKey() {
   const parts = Object.fromEntries(clinicCalendar.formatToParts().map(({type,value}) => [type,value]));
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 function dateKey(value) {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : '';
 }
-function displayDate(value) {
+export function displayDate(value) {
   const date = dateKey(value);
   if (!date) return formatTime(value);
   const [year,month,day] = date.split('-');
@@ -203,14 +201,14 @@ function weekSummary(week,title,chart=false) {
     const label=dateLabel(d.date)+': '+(score===null?'chưa ghi':score+' điểm');
     return `<li class="ps-week-day" data-recorded="${score!==null}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">
       ${chart?`<span class="ps-bar-stage" aria-hidden="true">${score===null?'—':`<i style="--score:${Math.max(0,Math.min(6,score))}"></i>`}</span>`:''}
-      <span>${dow===0?'CN':'T'+(dow+1)}</span></li>`;
+      ${chart?`<b class="ps-chart-score" aria-hidden="true">${score===null?'—':score}</b>`:''}<span>${dow===0?'CN':'T'+(dow+1)}</span></li>`;
   }).join('');
   return `<section class="ps-week ps-panel" aria-label="${escapeHtml(title)}"><h2>${escapeHtml(title)}</h2>
     <p>${dateLabel(week.startDate)} – ${dateLabel(week.endDate)}</p>
     <div class="ps-score">${week.completedDays>0?`<strong>${week.weekScore}</strong> <small>${week.isCompleteWeek?'/ 42 điểm UAS7':'điểm đã ghi'}</small>`:'<strong>—</strong> <small>Chưa có điểm</small>'}</div>
     <ul class="ps-week-strip ${chart?'ps-chart':''}">${days}</ul><small>Đã ghi ${week.completedDays}/7 ngày${week.completedDays&&!week.isCompleteWeek?' · Chưa đủ dữ liệu tuần':''}</small></section>`;
 }
-const recordTitle=r=>r.template_name || r.template_id || 'Phiếu khám';
+const recordTitle=r=>publicTemplateLabel(r,'Phiếu khám');
 function recordTime(r) {
   return [r.updated_at,r.completed_at,r.exam_started_at,r.exam_date,r.intake_submitted_at,r.created_at]
     .map(clinicDay).filter(Boolean).sort().at(-1)||'';
@@ -235,7 +233,7 @@ export async function renderPatientOverviewView(root) {
     <div class="ps-lead-grid"><section class="ps-hero"><div><span class="ps-kicker">Nhật ký mề đay</span><h2>Ghi nhận triệu chứng hôm nay</h2>
       <p>Tuần ${displayDate(monday)} – ${displayDate(addDaysIso(monday,6))}</p><button type="button" class="btn" data-ps-route="uas">Mở nhật ký</button></div>
       <div class="ps-orbit" aria-hidden="true"><img alt="" src="/figma-ui/orbit-1.svg"><img alt="" src="/figma-ui/orbit-2.svg"><img alt="" src="/figma-ui/orbit-3.svg"><img alt="" src="/figma-ui/orbit-4.svg"><img alt="" src="/figma-ui/orbit-5.svg"><i></i></div></section>
-    ${week?weekSummary(week,'Nhật ký tuần trước'):`<section class="ps-week ps-panel"><h2>Nhật ký tuần trước</h2><p role="status">Chưa tải được nhật ký tuần trước.</p>${retry}</section>`}</div>
+    ${week?weekSummary(week,'Biểu đồ nhật ký UAS7 · Tuần trước',true):`<section class="ps-week ps-panel"><h2>Biểu đồ nhật ký UAS7 · Tuần trước</h2><p role="status">Chưa tải được nhật ký tuần trước.</p>${retry}</section>`}</div>
     <div class="ps-shortcuts">${shortcuts.map(([route,glyph,label,sub])=>`<button type="button" data-ps-route="${route}" class="ps-shortcut"><span class="ps-tile-icon">${icon(glyph)}</span>${icon('arrow')}<strong>${label}</strong><small>${sub}</small></button>`).join('')}</div>
     <section class="ps-panel ps-recent"><header><h2>Hồ sơ gần đây</h2><button type="button" class="btn btn-outline btn-sm" data-ps-route="records">Xem tất cả</button></header>
       ${records?.length?`<div class="ps-table-wrap"><table><thead><tr><th>Hồ sơ</th><th>Bác sĩ phụ trách</th><th>Cập nhật</th><th>Trạng thái</th><th><span class="sr-only">Thao tác</span></th></tr></thead>
@@ -337,10 +335,6 @@ export async function renderPatientRecordsView(root) {
         ${dateRangeMarkup('pr-date',cache.dateRange,'Ngày khám')}
         <div id="pr-matches" aria-live="polite"></div>
       </section>
-      <div class="ps-more-links" aria-label="Chăm sóc và theo dõi">
-        <button type="button" id="btn-go-tracking" class="btn btn-outline">${icon('chart')} Nhật ký UAS7</button>
-        <button type="button" id="btn-go-lesions" class="btn btn-outline">${icon('photos')} Theo dõi tổn thương</button>
-      </div>
     `;
 
     focusHeadingOrMain();
@@ -352,18 +346,6 @@ export async function renderPatientRecordsView(root) {
     root.querySelector('#btn-create-intake').addEventListener('click', () => {
       appState.drafts.intake = null;
       navigate('/patient/intake', {
-        origin: { type: 'patient-records', label: 'Quay lại hồ sơ của tôi', path: '/patient/records' },
-      });
-    });
-
-    root.querySelector('#btn-go-tracking').addEventListener('click', () => {
-      navigate('/patient/tracking/uas7', {
-        origin: { type: 'patient-records', label: 'Quay lại hồ sơ của tôi', path: '/patient/records' },
-      });
-    });
-
-    root.querySelector('#btn-go-lesions').addEventListener('click', () => {
-      navigate('/patient/tracking/lesions', {
         origin: { type: 'patient-records', label: 'Quay lại hồ sơ của tôi', path: '/patient/records' },
       });
     });
@@ -388,14 +370,14 @@ export async function renderPatientRecordsView(root) {
                 <button type="button" class="ps-open" data-open-rec-btn="${escapeHtml(r.medical_record_id)}" aria-label="Mở tổng quan ${escapeHtml(formatRecordCode(r.medical_record_id))}">${icon('arrow')}</button></div></td>
               </tr>`).join('')}
           </tbody></table></div>
-          <div class="pagination">
+          <nav class="pagination patient-records-pager" aria-label="Phân trang hồ sơ của tôi">
             <span>Trang ${cache.page}/${totalPages} (Tổng ${total} hồ sơ)</span>
             <div class="pagination-controls">
               ${pageJumpMarkup('pr', cache.page, totalPages)}
               <button type="button" class="btn btn-outline btn-sm" id="pr-prev" ${cache.page <= 1 ? 'disabled' : ''}>Trang trước</button>
               <button type="button" class="btn btn-outline btn-sm" id="pr-next" ${cache.page >= totalPages ? 'disabled' : ''}>Trang sau</button>
             </div>
-          </div>
+          </nav>
         `;
       output.setAttribute('aria-busy','false');
       bindPageJump(output,'pr',page=>{cache.page=page; paintMatches(); output.querySelector('#pr-page-number')?.focus();});
@@ -442,7 +424,7 @@ export async function renderPatientRecordsView(root) {
       const record = allRecords.find((item) => String(item.medical_record_id) === btn.dataset.previewRec);
       if (!record) return;
         openDialog({
-          title: record.template_name || 'Phiếu khám',
+          title: recordTitle(record),
           kicker: 'Hồ sơ bệnh nhân',
           description: formatRecordCode(record.medical_record_id),
           size: 'preview',
@@ -1789,7 +1771,7 @@ export async function renderImageLibraryView(root) {
 }
 
 // Filters are separate from write forms; hide only result rows while applying.
-function mountLocalListSearch(root,{prefix,updateRange,updateKeyword,render,keywordId,clearDetail}) {
+export function mountLocalListSearch(root,{prefix,updateRange,updateKeyword,render,keywordId,clearDetail}) {
   const results=root.querySelector('#'+prefix+'-results');
   if(!results)return;
   const refresh=createLiveSearch({
@@ -1823,13 +1805,12 @@ export async function renderPatientUas7View(root) {
   let eligibility = { eligible: 'false', medical_record_id: null };
   let history = [];
   let weekApi = null;
-  let mode = 'main';
-  let dirty = false;
-  let formError = '';
+  const owner=appState.user;
+  let entryDraft=null;
 
-  const load = async () => {
-    root.innerHTML = '<div>'+renderSkeleton('Đang tải dữ liệu UAS7...')+'</div>';
-    const loading=root.firstElementChild, owner=appState.user;
+  const load = async (initial=true) => {
+    if(initial)root.innerHTML = '<div>'+renderSkeleton('Đang tải dữ liệu UAS7...')+'</div>';
+    const loading=root.firstElementChild; if(!initial)loading?.setAttribute('aria-busy','true');
     const [elRes, histRes, weekRes] = await Promise.all([
       apiRequest('/api/uas7-scores/eligibility'),
       apiRequest(`/api/uas7-scores/patient/${encodeURIComponent(appState.user.id)}`),
@@ -1847,6 +1828,7 @@ export async function renderPatientUas7View(root) {
   };
 
   const renderWeek = week => `
+          ${weekSummary(week,'Diễn biến điểm UAS7 trong tuần',true)}
           <div class="inline-notice ${week.isCompleteWeek ? 'notice-success' : 'notice-warn'}" style="margin-bottom:12px;">
             <strong>${escapeHtml(week.summaryBanner)}</strong>
             ${
@@ -1892,28 +1874,17 @@ export async function renderPatientUas7View(root) {
   });
 
   const render = (moveFocus=true) => {
-    setDirtyGuard(() => mode === 'log' && dirty);
+
     const filteredHistory=history.filter(row=>dateInRange(row.score_date,cache.historyRange));
     const historyPage = listPage(filteredHistory,cache.historyPage,14);
     cache.historyPage = historyPage.current;
     const today = clinicDateKey();
     const isEligible = String(eligibility.eligible) === 'true' && Boolean(eligibility.medical_record_id);
 
-    if (mode === 'log') {
-      root.innerHTML = `
-        <div class="back-bar">
-          <button type="button" id="btn-uas-cancel-top" class="btn btn-outline btn-sm">← Quay lại tuần đang xem</button>
-          <span class="badge badge-info">Hồ sơ ${escapeHtml(formatRecordCode(eligibility.medical_record_id))}</span>
-        </div>
-        <div class="page-header">
-          <div class="page-header-left">
-            <span class="ps-kicker">Theo dõi triệu chứng</span><h1 class="page-title">Nhật ký UAS7</h1>
-            <p class="page-subtitle">Chọn mức độ ngứa và số lượng sẩn phù trong 24 giờ qua.</p>
-          </div>
-        </div>
-        <div class="ps-journal"><div class="ps-panel"><h2>Ghi nhận hôm nay</h2>
-          <div id="uas-err" class="inline-notice notice-danger" role="alert" style="margin-bottom:10px;" ${formError ? '' : 'hidden'}>${escapeHtml(formError)}</div>
-          <form id="uas-form" class="form-stack" novalidate>
+    const openEntry = opener => {
+      if (!isEligible) return;
+      openDialog({title:'Ghi điểm hôm nay',kicker:'Nhật ký UAS7',description:'Chọn mức độ ngứa và sẩn phù trong 24 giờ qua.',opener,initialFocus:'#uas-date',
+        bodyHtml:`<div id="uas-err" class="inline-notice notice-danger" role="alert" hidden></div><form id="uas-form" class="form-stack" novalidate>
             <div class="field">
               <label for="uas-date">Ngày ghi điểm <span class="req-mark">*</span></label>
               <input id="uas-date" type="date" data-quick-date="history" data-quick-date-anchor="max" max="${escapeHtml(today)}" value="${escapeHtml(today)}" required />
@@ -1949,104 +1920,41 @@ export async function renderPatientUas7View(root) {
               <button type="button" id="btn-uas-cancel" class="btn btn-outline">Hủy</button>
               <button type="submit" id="btn-uas-save" class="btn btn-primary">Lưu ghi nhận</button>
             </div>
-          </form></div><aside>${weekSummary(buildUas7WeekModel(cache.startDate,weekApi),'Tuần đang xem',true)}
-          <div class="ps-tip"><h2>Khi nào nên ghi nhật ký?</h2><p>Chọn cùng một thời điểm mỗi ngày để dễ đối chiếu các lần ghi.</p></div></aside></div>
-      `;
-
-      focusHeadingOrMain();
-      const form = root.querySelector('#uas-form');
-      mountQuickInputs(form, '#uas-date,#uas-iss,#uas-hss');
-      function updateScore(){
-        const iss=form.querySelector('#uas-iss').value, hss=form.querySelector('#uas-hss').value;
-        form.querySelector('#ps-daily-total').textContent=iss!==''&&hss!==''?(Number(iss)+Number(hss))+' / 6':'— / 6';
-      }
-      form.addEventListener('input', () => {dirty=true;updateScore();});
-      form.addEventListener('change', updateScore);
-
-      const cancelToWeek = async () => {
-        if (dirty) {
-          const ok = await confirmDialog({
-            title: 'Hủy ghi điểm UAS7?',
-            message: 'Dữ liệu đang nhập chưa lưu sẽ bị bỏ và quay về đúng tuần đang xem.',
-            confirmLabel: 'Bỏ thay đổi',
-            cancelLabel: 'Tiếp tục chỉnh sửa',
-            danger: true,
-          });
-          if (!ok) return;
+          </form>`,
+        onMount:(dialog,{close})=>{
+          const form=dialog.querySelector('#uas-form'), date=form.querySelector('#uas-date'), iss=form.querySelector('#uas-iss'),
+            hss=form.querySelector('#uas-hss'), note=form.querySelector('#uas-note'), error=dialog.querySelector('#uas-err'), btn=form.querySelector('#btn-uas-save');
+          if(entryDraft){date.value=entryDraft.date;iss.value=entryDraft.iss;hss.value=entryDraft.hss;if(note)note.value=entryDraft.note;}
+          mountQuickInputs(form,'#uas-date,#uas-iss,#uas-hss');
+          const update=()=>{
+            entryDraft={date:date.value,iss:iss.value,hss:hss.value,note:note?.value||''};
+            form.querySelector('#ps-daily-total').textContent=iss.value!==''&&hss.value!==''?(Number(iss.value)+Number(hss.value))+' / 6':'— / 6';
+          };
+          update();form.oninput=update;form.onchange=update;
+          form.querySelector('#btn-uas-cancel').onclick=()=>{entryDraft=null;close();};
+          form.onsubmit=async event=>{
+            event.preventDefault();if(btn.disabled)return;
+            const fail=(message,field)=>{error.textContent=message;error.hidden=false;field?.focus();};
+            error.hidden=true;
+            if(!date.value||date.value>today)return fail('Chọn ngày hợp lệ, không thể ghi điểm trong tương lai.',date);
+            if(iss.value===''||hss.value==='')return fail('Chọn cả điểm ngứa và điểm sẩn phù trước khi lưu.',iss.value===''?iss:hss);
+            btn.disabled=true;btn.textContent='Đang lưu…';
+            const res=await apiRequest('/api/uas7-scores',{method:'POST',body:{medical_record_id:Number(eligibility.medical_record_id),score_date:date.value,iss7:iss.value,hss7:hss.value,note:note?.value.trim()||undefined}});
+            if(owner!==appState.user||!opener.isConnected)return;
+            if(!res.ok){
+              if(form.isConnected){btn.disabled=false;btn.textContent='Lưu ghi nhận';fail(Number(res.code)===1010?'Ngày này đã được ghi điểm trước đó (Mã 1010).':res.message);}
+              return;
+            }
+            entryDraft=null;cache.tab='week';cache.startDate=calendarMonday(date.value);showToast('Đã lưu điểm UAS7 thành công','success');
+            if(form.isConnected)close();
+            await load(false);
+          };
         }
-        mode = 'main';
-        dirty = false;
-        formError = '';
-        render();
-      };
-      root.querySelector('#btn-uas-cancel-top').addEventListener('click', cancelToWeek);
-      root.querySelector('#btn-uas-cancel').addEventListener('click', cancelToWeek);
-
-      form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const err = root.querySelector('#uas-err');
-        const btn = root.querySelector('#btn-uas-save');
-        formError = '';
-        err.hidden = true;
-
-        const score_date = root.querySelector('#uas-date').value;
-        if (!score_date || score_date > today) {
-          formError = 'Không thể ghi điểm cho ngày trong tương lai.';
-          err.textContent = formError;
-          err.hidden = false;
-          return;
-        }
-
-        const iss=root.querySelector('#uas-iss'), hss=root.querySelector('#uas-hss');
-        if (iss.value==='' || hss.value==='') {
-          formError='Chọn cả điểm ngứa và điểm sẩn phù trước khi lưu.';
-          err.textContent=formError;
-          err.hidden=false;
-          (iss.value==='' ? iss : hss).focus();
-          return;
-        }
-        btn.disabled = true;
-        btn.textContent = 'Đang lưu...';
-        const res = await apiRequest('/api/uas7-scores', {
-          method: 'POST',
-          body: {
-            medical_record_id: Number(eligibility.medical_record_id),
-            score_date,
-            iss7: String(root.querySelector('#uas-iss').value),
-            hss7: String(root.querySelector('#uas-hss').value),
-            note: root.querySelector('#uas-note')?.value.trim() || undefined,
-          },
-        });
-        btn.disabled = false;
-        btn.textContent = 'Lưu ghi nhận';
-
-        if (!res.ok) {
-          formError = res.code === 1010 ? `Ngày ${score_date} đã được ghi điểm trước đó (Mã 1010). Lịch sử đã được tải lại.` : res.message;
-          if (res.code === 1010) {
-            await load();
-            return;
-          }
-          err.textContent = formError;
-          err.hidden = false;
-          return;
-        }
-
-        dirty = false;
-        formError = '';
-        mode = 'main';
-        cache.tab = 'week';
-        showToast('Đã lưu điểm UAS7 thành công', 'success');
-        await load();
       });
-      return;
-    }
-
+    };
     const week = buildUas7WeekModel(cache.startDate, weekApi);
 
     root.innerHTML = `
-      <div class="back-bar">
-        <button type="button" id="btn-uas-back-records" class="btn btn-outline btn-sm">← Quay lại hồ sơ của tôi</button>
-      </div>
       <div class="page-header">
         <div class="page-header-left">
           <span class="ps-kicker">Theo dõi triệu chứng</span><h1 class="page-title">Nhật ký UAS7</h1>
@@ -2126,13 +2034,7 @@ export async function renderPatientUas7View(root) {
     if(moveFocus)focusHeadingOrMain();
     mountLocalListSearch(root,{prefix:'uas-history',updateRange:range=>{cache.historyRange=range;cache.historyPage=1;},render:()=>render(false)});
     attachListPagination(root,'uas-page',delta=>{cache.historyPage+=delta},()=>render());
-    root.querySelector('#btn-uas-back-records').addEventListener('click', () => navigate('/patient/records'));
-    root.querySelector('#btn-uas-log-today')?.addEventListener('click', () => {
-      mode = 'log';
-      dirty = false;
-      formError = '';
-      render();
-    });
+    root.querySelector('#btn-uas-log-today')?.addEventListener('click', event=>openEntry(event.currentTarget));
     root.querySelectorAll('[data-uas-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         cache.tab = btn.dataset.uasTab;
@@ -2166,690 +2068,4 @@ export async function renderPatientUas7View(root) {
 // =========================================================================
 // 5. Patient Lesion Tracking: Episode -> Location -> Photo Timeline (A8)
 // =========================================================================
-export async function renderPatientLesionsView(root) {
-  clearDirtyGuard();
-  const cache = appState.viewCache.lesions;
-  let episodes = [];
-  let myRecords = [];
-  let libraryImages = [];
-  let selectedEpDetail = null;
-  let selectedLocPhotos = [];
-  let locationPage = 1;
-  let photoPage = 1;
-  let locationRange={},photoRange={},locationKeyword='',episodeKeyword='';
-  cache.episodeRange??={};
-  let previewedEpisodeId = null;
-
-  const load = async () => {
-    root.innerHTML = '<div>'+renderSkeleton('Đang tải theo dõi tổn thương...')+'</div>';
-    const loading=root.firstElementChild, owner=appState.user;
-    const stillHere=()=>loading.isConnected&&appState.user===owner;
-    const [epRes, recRes, imgRes] = await Promise.all([
-      apiRequest('/api/lesion-episodes/my'),
-      apiRequest(`/api/medical_records/patients/${encodeURIComponent(appState.user.id)}`),
-      apiRequest(`/api/image-attachments/user/${encodeURIComponent(appState.user.id)}`),
-    ]);
-    if(!stillHere())return;
-    if (!epRes.ok) {
-      root.innerHTML = `<div class="inline-notice notice-danger" role="alert">${escapeHtml(epRes.message)}</div>`;
-      return;
-    }
-    episodes = Array.isArray(epRes.data) ? epRes.data : [];
-    myRecords = recRes.ok && Array.isArray(recRes.data) ? recRes.data : [];
-    if (appState.nativeSchema) myRecords = myRecords.filter((r) => r.record_type === 'MAN');
-    libraryImages = imgRes.ok && Array.isArray(imgRes.data) ? imgRes.data : [];
-
-    selectedEpDetail = null;
-    selectedLocPhotos = [];
-    if (cache.episodeId) {
-      const [detRes, locsRes] = await Promise.all([
-        apiRequest(`/api/lesion-episodes/${encodeURIComponent(cache.episodeId)}`),
-        apiRequest(`/api/lesion-locations/episode/${encodeURIComponent(cache.episodeId)}`),
-      ]);
-      if(!stillHere())return;
-      if (detRes.ok) {
-        selectedEpDetail = detRes.data;
-        if (locsRes.ok && Array.isArray(locsRes.data)) {
-          selectedEpDetail.locations = locsRes.data;
-        }
-      } else {
-        cache.episodeId = null;
-        cache.locationId = null;
-      }
-    }
-    if (selectedEpDetail && cache.locationId) {
-      const phRes = await apiRequest(`/api/lesion-photos/location/${encodeURIComponent(cache.locationId)}`);
-      if(!stillHere())return;
-      selectedLocPhotos = phRes.ok && Array.isArray(phRes.data) ? phRes.data : [];
-    }
-    render();
-  };
-
-  const writableRecords = () => myRecords.filter((r) => !['completed', 'cancelled'].includes(r.status));
-  const isRecordWritable = (recId) => writableRecords().some((r) => String(r.medical_record_id) === String(recId));
-
-  // When only the read-only rows change page, preserve the text and choices
-  // in the adjacent write form. These forms do not contain file inputs.
-  const renderKeepingDraft = (formId,moveFocus=true) => () => {
-    const read = () => [...(root.querySelector(formId)?.querySelectorAll('input[id],select[id],textarea[id]') || [])];
-    const values = new Map(read().map(field => [field.id,field.value]));
-    render(moveFocus);
-    for (const field of read()) {
-      if (!values.has(field.id)) continue;
-      field.value = values.get(field.id);
-      field.dispatchEvent(new Event('change',{bubbles:true}));
-    }
-  };
-
-  const render = (moveFocus=true) => {
-    const selectedLoc =
-      selectedEpDetail?.locations?.find((l) => String(l.lesion_location_id) === String(cache.locationId)) || null;
-
-    // ---- LEVEL 3: PHOTO TIMELINE ----
-    if (selectedEpDetail && selectedLoc) {
-      const photos=selectedLocPhotos.filter(p=>dateInRange(p.taken_at,photoRange));
-      const pagedPhotos = listPage(photos,photoPage,12);
-      photoPage = pagedPhotos.current;
-      const canWrite = isRecordWritable(selectedEpDetail.medical_record_id);
-      root.innerHTML = `
-        <div class="back-bar">
-          <button type="button" id="btn-back-ep" class="btn btn-outline btn-sm">← Quay lại vị trí trong ${escapeHtml(selectedEpDetail.name)}</button>
-        </div>
-        <div class="page-header">
-          <div class="page-header-left">
-            <h1 class="page-title">${escapeHtml(selectedEpDetail.name)} · ${escapeHtml(selectedLoc.body_part)}</h1>
-            <p class="page-subtitle">Dòng thời gian ảnh tổn thương · Hồ sơ ${escapeHtml(formatRecordCode(selectedEpDetail.medical_record_id))}</p>
-          </div>
-          ${
-            canWrite
-              ? `<div class="page-actions">
-                  <button type="button" id="btn-edit-loc" class="btn btn-outline btn-sm">Sửa vị trí</button>
-                  <button type="button" id="btn-del-loc" class="btn btn-danger-soft btn-sm">Xóa vị trí</button>
-                </div>`
-              : ''
-          }
-        </div>
-
-        ${
-          canWrite
-            ? `
-          <div class="card ps-lesion-panel">
-            <div class="card-header"><h2 class="card-title">Thêm ảnh vào dòng thời gian</h2><button type="button" id="btn-go-lib" class="btn btn-outline btn-sm">Mở thư viện ảnh</button></div>
-            ${
-              libraryImages.length === 0
-                ? `<div class="inline-notice notice-warn">Thư viện chưa có ảnh. Chọn “Mở thư viện ảnh” để tải ảnh lên, rồi quay lại gắn vào dòng thời gian.</div>`
-                : `
-              <form id="add-lp-form" class="form-stack">
-                <div class="three-col-grid">
-                  <div class="field">
-                    <label for="lp-img">Ảnh từ thư viện <span class="req-mark">*</span></label>
-                    <div class="lesion-photo-field">
-                      <img src="/figma-ui/photo.svg" width="20" height="20" alt="">
-                      <div><strong>Chọn ảnh đã tải lên</strong><small>Ảnh sẽ được gắn vào vị trí này.</small></div>
-                      <select id="lp-img">
-                      ${libraryImages
-                        .map((im) => `<option value="${escapeHtml(im.attachment_id)}">${escapeHtml(im.file_name)} (#${escapeHtml(im.attachment_id)})</option>`)
-                        .join('')}
-                      </select>
-                    </div>
-                  </div>
-                  <div class="field">
-                    <label for="lp-milestone">Mốc tiến triển <span class="req-mark">*</span></label>
-                    <select id="lp-milestone">
-                      ${Object.entries(MILESTONE_LABELS)
-                        .map(([k, lbl]) => `<option value="${escapeHtml(k)}">${escapeHtml(lbl)}</option>`)
-                        .join('')}
-                    </select>
-                  </div>
-                  <div class="field">
-                    <label for="lp-itch">Điểm ngứa (0–10, tùy chọn)</label>
-                    <input id="lp-itch" type="number" min="0" max="10" placeholder="0–10" />
-                  </div>
-                </div>
-                <div class="form-actions">
-                  <button type="submit" id="btn-save-lp" class="btn btn-primary btn-sm">Lưu vào dòng thời gian</button>
-                </div>
-              </form>
-            `
-            }
-          </div>
-        `
-            : `<div class="inline-notice">Hồ sơ ${escapeHtml(formatRecordCode(selectedEpDetail.medical_record_id))} đã đóng — dòng thời gian ở chế độ chỉ đọc.</div>`
-        }
-
-        <div class="card ps-lesion-panel">
-          <h2 class="card-title" style="margin-bottom:10px;">Dòng thời gian ảnh</h2>
-          ${dateRangeMarkup('les-photo',photoRange,'Ngày chụp')}
-          <div id="les-photo-results"><p class="muted">${photos.length} ảnh</p>
-          ${
-            photos.length === 0
-              ? `<div class="empty-state">${selectedLocPhotos.length?'Không có ảnh chụp trong khoảng đã chọn.':'Chưa có ảnh nào ở vị trí này.'}</div>`
-              : `<div class="image-grid" id="lesion-photo-grid">
-                  ${pagedPhotos.items
-                    .map(
-                      (p) => `
-                    <div class="image-tile">
-                      <button type="button" class="image-thumb-btn" data-lp-view="${escapeHtml(p.attachment_id)}" data-lp-cap="${escapeHtml(milestoneLabel(p.milestone))}" aria-label="Xem ảnh ${escapeHtml(milestoneLabel(p.milestone))}">
-                        <img data-auth-img="${escapeHtml(p.attachment_id)}" alt="${escapeHtml(milestoneLabel(p.milestone))}" />
-                      </button>
-                      <div class="image-tile-body">
-                        <strong>${escapeHtml(milestoneLabel(p.milestone))}</strong>
-                        <span class="muted">Chụp: ${formatTime(p.taken_at)}</span>
-                        ${
-                          canWrite
-                            ? `<div style="display:flex; gap:4px; flex-wrap:wrap; margin-top:4px;">
-                                <button type="button" class="btn btn-outline btn-sm" data-lp-edit="${escapeHtml(p.photo_id)}" data-lp-ms="${escapeHtml(p.milestone)}">Đổi mốc</button>
-                                <button type="button" class="btn btn-danger-soft btn-sm" data-lp-del="${escapeHtml(p.photo_id)}">Xóa mục</button>
-                              </div>`
-                            : ''
-                        }
-                      </div>
-                    </div>
-                  `
-                    )
-                    .join('')}
-                </div>`
-          }
-          ${listPageControls(pagedPhotos,'pt-lesion-photos','Phân trang ảnh dòng thời gian')}
-          </div>
-        </div>
-      `;
-
-      if(moveFocus)focusHeadingOrMain();
-      hydrateAuthImages(root);
-      mountLocalListSearch(root,{prefix:'les-photo',updateRange:range=>{photoRange=range;photoPage=1;},render:renderKeepingDraft('#add-lp-form',false)});
-      attachListPagination(root,'pt-lesion-photos',delta=>{photoPage+=delta},renderKeepingDraft('#add-lp-form'));
-
-      root.querySelector('#btn-back-ep').addEventListener('click', async () => {
-        cache.locationId = null;
-        await load();
-      });
-      root.querySelector('#btn-go-lib')?.addEventListener('click', () => navigate('/library'));
-
-      mountQuickInputs(root.querySelector('#add-lp-form'), '#lp-milestone,#lp-itch');
-      root.querySelector('#add-lp-form')?.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const itchVal = root.querySelector('#lp-itch').value.trim();
-        const body = {
-          episode_id: Number(selectedEpDetail.episode_id),
-          location_id: Number(selectedLoc.lesion_location_id),
-          attachment_id: Number(root.querySelector('#lp-img').value),
-          milestone: root.querySelector('#lp-milestone').value,
-        };
-        if (itchVal !== '') body.itch_score = String(itchVal);
-        const res = await apiRequest('/api/lesion-photos', { method: 'POST', body });
-        if (!res.ok) {
-          showToast(res.message, 'error');
-          return;
-        }
-        showToast('Đã thêm ảnh vào dòng thời gian', 'success');
-        await load();
-      });
-
-      root.querySelectorAll('[data-lp-view]').forEach((btn) => {
-        btn.addEventListener('click', () => openAuthImageViewer(btn.dataset.lpView, btn.dataset.lpCap, btn));
-      });
-
-      root.querySelectorAll('[data-lp-edit]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          openDialog({
-            title: 'Đổi mốc ảnh tổn thương',
-            opener: btn,
-            bodyHtml: `
-              <div class="form-stack">
-                <div class="field">
-                  <label for="ms-sel">Mốc tiến triển mới</label>
-                  <select id="ms-sel">
-                    ${Object.entries(MILESTONE_LABELS)
-                      .map(([k, lbl]) => `<option value="${escapeHtml(k)}" ${btn.dataset.lpMs === k ? 'selected' : ''}>${escapeHtml(lbl)}</option>`)
-                      .join('')}
-                  </select>
-                </div>
-              </div>
-            `,
-            footerButtons: [
-              { label: 'Hủy', variant: 'btn-outline' },
-              {
-                label: 'Lưu mốc',
-                variant: 'btn-primary',
-                onClick: async (dlg) => {
-                  const res = await apiRequest(`/api/lesion-photos/${encodeURIComponent(btn.dataset.lpEdit)}/milestone`, {
-                    method: 'PATCH',
-                    body: { milestone: dlg.querySelector('#ms-sel').value },
-                  });
-                  if (!res.ok) {
-                    showToast(res.message, 'error');
-                    return true;
-                  }
-                  showToast('Đã cập nhật mốc ảnh', 'success');
-                  await load();
-                },
-              },
-            ],
-          });
-        });
-      });
-
-      root.querySelectorAll('[data-lp-del]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-          const ok = await confirmDialog({
-            title: 'Xóa mục ảnh khỏi dòng thời gian?',
-            message: 'Mục ảnh sẽ bị gỡ khỏi dòng thời gian tổn thương (tệp gốc vẫn được giữ trong thư viện).',
-            confirmLabel: 'Xóa mục ảnh',
-            danger: true,
-            opener: btn,
-          });
-          if (!ok) return;
-          const res = await apiRequest(`/api/lesion-photos/${encodeURIComponent(btn.dataset.lpDel)}`, { method: 'DELETE' });
-          if (!res.ok) {
-            showToast(res.message, 'error');
-            return;
-          }
-          showToast('Đã gỡ mục ảnh', 'success');
-          await load();
-        });
-      });
-
-      root.querySelector('#btn-edit-loc')?.addEventListener('click', (e) => {
-        openDialog({
-          title: 'Sửa vị trí tổn thương',
-          opener: e.currentTarget,
-          bodyHtml: `
-            <div class="form-stack">
-              <div class="field"><label for="el-part">Vùng cơ thể *</label><input id="el-part" type="text" value="${escapeHtml(selectedLoc.body_part)}" /></div>
-              ${appState.nativeSchema ? '' : `<div class="field"><label for="el-desc">Mô tả</label><input id="el-desc" type="text" value="${escapeHtml(selectedLoc.description || '')}" /></div>`}
-            </div>
-          `,
-          footerButtons: [
-            { label: 'Hủy', variant: 'btn-outline' },
-            {
-              label: 'Lưu',
-              variant: 'btn-primary',
-              onClick: async (dlg) => {
-                const res = await apiRequest(`/api/lesion-locations/${encodeURIComponent(selectedLoc.lesion_location_id)}`, {
-                  method: 'PATCH',
-                  body: {
-                    body_part: dlg.querySelector('#el-part').value.trim(),
-                    description: dlg.querySelector('#el-desc')?.value.trim() || null,
-                  },
-                });
-                if (!res.ok) {
-                  showToast(res.message, 'error');
-                  return true;
-                }
-                showToast('Đã cập nhật vị trí', 'success');
-                await load();
-              },
-            },
-          ],
-        });
-      });
-
-      root.querySelector('#btn-del-loc')?.addEventListener('click', async (e) => {
-        const ok = await confirmDialog({
-          title: `Xóa vị trí "${selectedLoc.body_part}"?`,
-          message: 'Tất cả các mục ảnh thuộc vị trí này sẽ bị gỡ khỏi dòng thời gian.',
-          confirmLabel: 'Xóa vị trí',
-          danger: true,
-          opener: e.currentTarget,
-        });
-        if (!ok) return;
-        const res = await apiRequest(`/api/lesion-locations/${encodeURIComponent(selectedLoc.lesion_location_id)}`, { method: 'DELETE' });
-        if (!res.ok) {
-          showToast(res.message, 'error');
-          return;
-        }
-        cache.locationId = null;
-        showToast('Đã xóa vị trí', 'success');
-        await load();
-      });
-      return;
-    }
-
-    // ---- LEVEL 2: LOCATIONS IN EPISODE ----
-    if (selectedEpDetail) {
-      const canWrite = isRecordWritable(selectedEpDetail.medical_record_id);
-      const allLocations=selectedEpDetail.locations||[];
-      const locs=allLocations.filter(l=>dateInRange(l.created_at,locationRange) && matchesSearch(locationKeyword,l.body_part,l.description));
-      const pagedLocations = listPage(locs,locationPage,8);
-      locationPage = pagedLocations.current;
-      root.innerHTML = `
-        <div class="back-bar">
-          <button type="button" id="btn-back-ep-list" class="btn btn-outline btn-sm">← Quay lại danh sách đợt</button>
-        </div>
-        <div class="page-header">
-          <div class="page-header-left">
-            <h1 class="page-title">${escapeHtml(selectedEpDetail.name)}</h1>
-            <p class="page-subtitle">Gắn hồ sơ ${escapeHtml(formatRecordCode(selectedEpDetail.medical_record_id))} · ${escapeHtml(selectedEpDetail.description || '—')}</p>
-          </div>
-          ${
-            canWrite
-              ? `<div class="page-actions">
-                  <button type="button" id="btn-edit-ep" class="btn btn-outline btn-sm">Sửa đợt</button>
-                  <button type="button" id="btn-del-ep" class="btn btn-danger-soft btn-sm">Xóa đợt</button>
-                </div>`
-              : ''
-          }
-        </div>
-
-        ${
-          canWrite
-            ? `
-          <div class="card ps-lesion-panel">
-            <h2 class="card-title" style="margin-bottom:10px;">Thêm vị trí cơ thể</h2>
-            <form id="add-loc-form" class="filter-bar">
-              <div class="field">
-                <label for="loc-part">Vùng cơ thể <span class="req-mark">*</span></label>
-                <input id="loc-part" type="text" placeholder="VD: Cẳng tay trái" required />
-              </div>
-              ${appState.nativeSchema ? '' : '<div class="field"><label for="loc-desc">Mô tả</label><input id="loc-desc" type="text" placeholder="Mô tả vị trí..." /></div>'}
-              <button type="submit" id="btn-add-loc" class="btn btn-primary btn-sm">Thêm vị trí</button>
-            </form>
-          </div>
-        `
-            : `<div class="inline-notice">Hồ sơ đã đóng — chỉ xem vị trí và dòng thời gian ảnh.</div>`
-        }
-
-        <div class="card ps-lesion-panel">
-          <h2 class="card-title" style="margin-bottom:10px;">Vị trí trong đợt</h2>
-          <div class="field"><label for="les-location-keyword">Tìm theo vùng cơ thể hoặc mô tả</label><input type="search" id="les-location-keyword" maxlength="100" value="${escapeHtml(locationKeyword)}"></div>
-          ${dateRangeMarkup('les-location',locationRange,'Ngày thêm vị trí')}
-          <div id="les-location-results"><p class="muted">${locs.length} vị trí</p>
-          ${
-            locs.length === 0
-              ? `<div class="empty-state">${allLocations.length?'Không có vị trí khớp bộ lọc.':'Chưa có vị trí nào. Thêm vị trí cơ thể để gắn ảnh dòng thời gian.'}</div>`
-              : `<div class="card-list">
-                  ${pagedLocations.items
-                    .map(
-                      (loc) => `
-                    <div class="list-card">
-                      <div class="list-card-row">
-                        <strong>${escapeHtml(loc.body_part)}</strong>
-                        <button type="button" class="btn btn-primary btn-sm" data-open-loc="${escapeHtml(loc.lesion_location_id)}">
-                          Mở dòng thời gian${Array.isArray(loc.photos)?` (${loc.photos.length} ảnh)`:''}
-                        </button>
-                      </div>
-                      <div class="muted">${escapeHtml(loc.description || '—')}</div>
-                    </div>
-                  `
-                    )
-                    .join('')}
-                </div>`
-          }
-          ${listPageControls(pagedLocations,'pt-lesion-locations','Phân trang vị trí trong đợt')}
-          </div>
-        </div>
-      `;
-
-      if(moveFocus)focusHeadingOrMain();
-      mountLocalListSearch(root,{prefix:'les-location',keywordId:'les-location-keyword',updateKeyword:value=>{locationKeyword=value;locationPage=1;},updateRange:range=>{locationRange=range;locationPage=1;},render:renderKeepingDraft('#add-loc-form',false)});
-      attachListPagination(root,'pt-lesion-locations',delta=>{locationPage+=delta},renderKeepingDraft('#add-loc-form'));
-      root.querySelector('#btn-back-ep-list').addEventListener('click', () => {
-        cache.episodeId = null;
-        cache.locationId = null;
-        selectedEpDetail = null;
-        render();
-      });
-
-      root.querySelector('#add-loc-form')?.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const res = await apiRequest('/api/lesion-locations', {
-          method: 'POST',
-          body: {
-            episode_id: Number(selectedEpDetail.episode_id),
-            body_part: root.querySelector('#loc-part').value.trim(),
-            description: root.querySelector('#loc-desc')?.value.trim() || undefined,
-          },
-        });
-        if (!res.ok) {
-          showToast(res.message, 'error');
-          return;
-        }
-        showToast('Đã thêm vị trí cơ thể', 'success');
-        await load();
-      });
-
-      root.querySelectorAll('[data-open-loc]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-          cache.locationId = btn.dataset.openLoc;
-          photoPage = 1;photoRange={};
-          await load();
-        });
-      });
-
-      root.querySelector('#btn-edit-ep')?.addEventListener('click', (e) => {
-        openDialog({
-          title: 'Sửa đợt tổn thương',
-          opener: e.currentTarget,
-          bodyHtml: `
-            <div class="form-stack">
-              <div class="field"><label for="eep-name">Tên đợt *</label><input id="eep-name" type="text" value="${escapeHtml(selectedEpDetail.name)}" /></div>
-              <div class="field"><label for="eep-desc">Mô tả</label><textarea id="eep-desc">${escapeHtml(selectedEpDetail.description || '')}</textarea></div>
-            </div>
-          `,
-          footerButtons: [
-            { label: 'Hủy', variant: 'btn-outline' },
-            {
-              label: 'Lưu',
-              variant: 'btn-primary',
-              onClick: async (dlg) => {
-                const res = await apiRequest(`/api/lesion-episodes/${encodeURIComponent(selectedEpDetail.episode_id)}`, {
-                  method: 'PATCH',
-                  body: {
-                    name: dlg.querySelector('#eep-name').value.trim(),
-                    description: dlg.querySelector('#eep-desc').value.trim() || null,
-                  },
-                });
-                if (!res.ok) {
-                  showToast(res.message, 'error');
-                  return true;
-                }
-                showToast('Đã cập nhật đợt tổn thương', 'success');
-                await load();
-              },
-            },
-          ],
-        });
-      });
-
-      root.querySelector('#btn-del-ep')?.addEventListener('click', async (e) => {
-        const ok = await confirmDialog({
-          title: `Xóa đợt "${selectedEpDetail.name}"?`,
-          message: 'Tất cả vị trí cơ thể và mục ảnh liên quan sẽ bị gỡ khỏi dòng thời gian.',
-          confirmLabel: 'Xóa đợt',
-          danger: true,
-          opener: e.currentTarget,
-        });
-        if (!ok) return;
-        const res = await apiRequest(`/api/lesion-episodes/${encodeURIComponent(selectedEpDetail.episode_id)}`, { method: 'DELETE' });
-        if (!res.ok) {
-          showToast(res.message, 'error');
-          return;
-        }
-        cache.episodeId = null;
-        cache.locationId = null;
-        showToast('Đã xóa đợt tổn thương', 'success');
-        await load();
-      });
-      return;
-    }
-
-    // ---- LEVEL 1: EPISODES LIST ----
-    const openRecs = writableRecords();
-    const matchedEpisodes=episodes.filter(e=>dateInRange(e.created_at,cache.episodeRange)&&matchesSearch(episodeKeyword,e.name,e.description,formatRecordCode(e.medical_record_id)));
-    const page = listPage(matchedEpisodes,cache.episodePage,8);
-    cache.episodePage = page.current;
-    if (!page.items.some((ep) => String(ep.episode_id) === previewedEpisodeId)) {
-      previewedEpisodeId = page.items.length ? String(page.items[0].episode_id) : null;
-    }
-    root.innerHTML = `
-      <div class="back-bar">
-        <button type="button" id="btn-les-back" class="btn btn-outline btn-sm">← Quay lại hồ sơ của tôi</button>
-      </div>
-      <div class="page-header">
-        <div class="page-header-left">
-          <span class="ps-kicker">Theo dõi triệu chứng</span><h1 class="page-title">Theo dõi tổn thương</h1>
-          <p class="page-subtitle">Xem các đợt tổn thương và ảnh theo từng vị trí.</p>
-        </div>
-        ${openRecs.length ? '<div class="page-actions"><button type="button" id="btn-open-add-ep" class="btn btn-primary">Thêm ghi nhận</button></div>' : ''}
-      </div>
-
-      ${openRecs.length ? '' : '<p class="inline-notice">Bạn có thể xem lịch sử. Muốn thêm ghi nhận, cần có hồ sơ đang mở.</p>'}
-      <div class="lesion-workspace">
-        <section class="card" aria-labelledby="episodes-title">
-          <div class="card-header"><h2 class="card-title" id="episodes-title">Ghi nhận gần đây</h2><span class="badge badge-neutral">${matchedEpisodes.length} đợt</span></div>
-          <div class="field"><label for="les-episode-keyword">Tìm tên đợt, mô tả hoặc mã hồ sơ</label><input type="search" id="les-episode-keyword" maxlength="100" value="${escapeHtml(episodeKeyword)}"></div>
-          ${dateRangeMarkup('les-episode',cache.episodeRange,'Ngày tạo đợt')}
-          <div id="les-episode-results">
-          ${matchedEpisodes.length === 0
-            ? `<div class="empty-state">${episodes.length ? 'Không có đợt tổn thương khớp bộ lọc.' : 'Chưa có ghi nhận tổn thương.'}</div>`
-            : `<div class="card-list">
-                ${page.items.map((ep) => `<button type="button" class="lesion-list-item" data-preview-episode="${escapeHtml(ep.episode_id)}"
-                    aria-pressed="false" aria-controls="lesion-episode-detail">
-                  <span class="ps-lesion-icon" aria-hidden="true">${icon('photos')}</span><strong>${escapeHtml(ep.name)}</strong><small>${escapeHtml(formatRecordCode(ep.medical_record_id))} · ${escapeHtml(displayDate(dateKey(String(ep.occurred_at || '').slice(0, 10)) || ep.created_at))}</small>
-                </button>`).join('')}
-              </div>`}
-          ${listPageControls(page,'les-page','Phân trang đợt tổn thương')}
-          </div>
-        </section>
-        <section class="card" id="lesion-episode-detail" aria-label="Chi tiết ghi nhận" aria-live="polite"></section>
-      </div>
-    `;
-
-    if(moveFocus)focusHeadingOrMain();
-    const detail = root.querySelector('#lesion-episode-detail');
-    mountLocalListSearch(root,{
-      prefix:'les-episode',
-      keywordId:'les-episode-keyword',
-      updateKeyword:value=>{episodeKeyword=value;cache.episodePage=1;},
-      updateRange:range=>{cache.episodeRange=range;cache.episodePage=1;},
-      render:()=>render(false),
-      clearDetail:()=>detail.replaceChildren(),
-    });
-    attachListPagination(root,'les-page',delta=>{cache.episodePage+=delta},render);
-    root.querySelector('#btn-les-back').addEventListener('click', () => navigate('/patient/records'));
-    root.querySelector('#btn-open-add-ep')?.addEventListener('click', (event) => {
-      const today = clinicDateKey();
-      openDialog({
-        title: 'Thêm ghi nhận',
-        description: 'Ghi lại thời điểm và thay đổi bạn quan sát được.',
-        opener: event.currentTarget,
-        size: 'lesion',
-        bodyHtml: `<div id="ep-error" class="inline-notice notice-danger" role="alert" hidden></div>
-          <form id="add-ep-form" class="form-stack">
-            <div class="field">
-              <label for="ep-rec">Hồ sơ liên quan <span class="req-mark">*</span></label>
-              <select id="ep-rec" required>${openRecs.map((r) =>
-                `<option value="${escapeHtml(r.medical_record_id)}">${escapeHtml(formatRecordCode(r.medical_record_id))} · ${escapeHtml(statusLabel(r.status))}</option>`).join('')}</select>
-            </div>
-            <div class="two-col-grid">
-              <div class="field"><label for="ep-name">Tên đợt <span class="req-mark">*</span></label>
-                <input id="ep-name" type="text" required maxlength="100" placeholder="Ví dụ: Đợt tổn thương tháng 5">
-              </div>
-              <div class="field"><label for="ep-date">Ngày xuất hiện</label>
-                <div class="lesion-date-field">
-                  <button type="button" class="lesion-date-trigger" aria-label="Mở lịch chọn ngày" hidden><img src="/figma-ui/calendar.svg" width="16" height="16" alt=""></button>
-                  <input id="ep-date" type="date" max="${today}">
-                </div>
-              </div>
-            </div>
-            <div class="field"><label for="ep-desc">Ghi chú</label>
-              <textarea id="ep-desc" maxlength="1000" rows="3" placeholder="Mô tả thay đổi bạn quan sát được"></textarea>
-              <small class="field-help">Sau khi lưu, mở vị trí tổn thương để gắn ảnh vào dòng thời gian.</small>
-            </div>
-            <button type="submit" hidden tabindex="-1">Lưu ghi nhận</button>
-          </form>`,
-        initialFocus: '#ep-name',
-        onMount: (dialog) => {
-          const form = dialog.querySelector('#add-ep-form');
-          const save = dialog.querySelector('[data-dlg-btn="1"]');
-          const date = form.querySelector('#ep-date');
-          const calendar = form.querySelector('.lesion-date-trigger');
-          if (typeof date.showPicker === 'function') {
-            calendar.hidden = false;
-            calendar.addEventListener('click', () => {
-              try {
-                date.showPicker();
-              } catch {
-                calendar.hidden = true;
-                date.focus();
-              }
-            });
-          }
-          save.id = 'btn-add-ep';
-          form.addEventListener('submit', (e) => { e.preventDefault(); save.click(); });
-        },
-        footerButtons: [
-          {label: 'Hủy', variant: 'btn-outline'},
-          {
-            label: 'Lưu ghi nhận',
-            variant: 'btn-primary',
-            onClick: async (dialog) => {
-              const form = dialog.querySelector('#add-ep-form');
-              const err = dialog.querySelector('#ep-error');
-              const name = form.querySelector('#ep-name');
-              err.hidden = true;
-              if (!form.reportValidity()) return true;
-              if (!name.value.trim()) {
-                err.textContent = 'Nhập tên đợt tổn thương.';
-                err.hidden = false;
-                name.focus();
-                return true;
-              }
-              const date = form.querySelector('#ep-date').value;
-              const response = await apiRequest('/api/lesion-episodes', {
-                method: 'POST',
-                body: {
-                  medical_record_id: Number(form.querySelector('#ep-rec').value),
-                  name: name.value.trim(),
-                  description: form.querySelector('#ep-desc').value.trim() || undefined,
-                  occurred_at: date ? `${date} 00:00:00` : undefined,
-                },
-              });
-              if (!form.isConnected) return true;
-              if (!response.ok) {
-                err.textContent = response.message;
-                err.hidden = false;
-                return true;
-              }
-              cache.episodeId = String(response.data.episode_id);
-              previewedEpisodeId = cache.episodeId;
-              locationPage = 1;
-              showToast('Đã lưu ghi nhận', 'success');
-              await load();
-            },
-          },
-        ],
-      });
-    });
-
-    const selection = root.querySelectorAll('[data-preview-episode]');
-    const showEpisode = () => {
-      const episode = page.items.find((ep) => String(ep.episode_id) === previewedEpisodeId);
-      for (const button of selection) {
-        button.setAttribute('aria-pressed', String(button.dataset.previewEpisode === previewedEpisodeId));
-      }
-      detail.innerHTML = episode ? `<h2 class="card-title">${escapeHtml(episode.name)}</h2>
-        ${dialogDetails([
-          ['Hồ sơ', formatRecordCode(episode.medical_record_id)],
-          ['Ngày xuất hiện', episode.occurred_at ? displayDate(String(episode.occurred_at).slice(0,10)) : 'Chưa ghi nhận'],
-          ['Ghi chú', episode.description || 'Chưa có ghi chú'],
-        ])}
-        <div class="page-actions"><button type="button" class="btn btn-primary" data-open-ep="${escapeHtml(episode.episode_id)}">Mở vị trí</button></div>`
-        : '<div class="ps-empty-selection"><span class="ps-tile-icon">'+icon('photos')+'</span><h2>Chọn một ghi nhận</h2><p>Chi tiết sẽ hiển thị tại đây khi có ghi nhận.</p></div>';
-      detail.querySelector('[data-open-ep]')?.addEventListener('click', async () => {
-        cache.episodeId = previewedEpisodeId;
-        locationPage = 1;
-        cache.locationId = null;
-        await load();
-      });
-    };
-    showEpisode();
-    for (const button of selection) button.addEventListener('click', () => {
-      previewedEpisodeId = button.dataset.previewEpisode;
-      showEpisode();
-    });
-  };
-
-  await load();
-}
+export { renderPatientLesionsView } from './patient-lesions.js';

@@ -50,7 +50,7 @@ try{
    await page.click('#btn-doc-new-intake');
    await page.fill('#native-patient-phone','0900000008');
   }
-  await page.getByText('Mục khám',{exact:true}).first().waitFor();
+  await page.getByText(/1 câu hỏi \(chỉ xem\)/).first().waitFor();
   await page.getByLabel('Ghi chú',{exact:true}).fill('Ghi chú kiểm thử');
   const visit=page.getByLabel('Loại lượt khám',{exact:true});
   const submit=page.locator('#btn-native-intake-send');
@@ -63,7 +63,7 @@ try{
    await visit.selectOption(choice);
   } else {
    assert.equal(await visit.count(),0);
-   await page.getByText(/Chưa thể lưu loại lượt khám/).waitFor();
+   assert.equal(await page.getByText(/vẫn có thể gửi phiếu mà không cần chọn lần khám|chưa thể lưu loại lượt khám/i).count(),0);
   }
   await submit.click();
   await page.waitForURL('**/records/211');

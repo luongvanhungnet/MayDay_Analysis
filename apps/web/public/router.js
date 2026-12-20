@@ -52,11 +52,36 @@ export const appState = {
 const originStore = new Map();
 let navSeq = 1;
 let currentNavId = null;
-let currentPath = window.location.pathname || '/';
+let currentPath;
 let currentHistoryState = null;
 let dirtyGuardFn = null;
 let renderCallback = null;
 let ignoringPopState = false;
+
+const recordLinkTabs = new Set(['overview','answers','images','uas7','lesions','prescriptions','labs']);
+currentPath = currentRouteUrl();
+function appRoute(value) {
+  if (typeof value !== 'string' || !value.startsWith('/')) return null;
+  let url;
+  try {url = new URL(value,window.location.origin);} catch {return null;}
+  if (url.origin !== window.location.origin) return null;
+  const tab= /^\/records\/\d+$/.test(url.pathname) && url.searchParams.get('tab');
+  // Only the record-tab identifier is shareable; never carry form or patient inputs.
+  return {pathname:url.pathname,href:url.pathname+(recordLinkTabs.has(tab)?'?tab='+tab:'')};
+}
+export function currentRouteUrl() {
+  return appRoute(window.location.pathname + window.location.search)?.href ?? '/';
+}
+export function replaceCurrentRouteQuery(params) {
+  const query=new URLSearchParams(params).toString();
+  const route=appRoute(window.location.pathname+(query?'?'+query:''));
+  if (!route) return false;
+  const state={...(window.history.state || currentHistoryState || {}),path:route.href};
+  currentPath=route.href;
+  currentHistoryState=state;
+  window.history.replaceState(state,'',route.href);
+  return true;
+}
 
 export function registerRenderCallback(fn) {
   renderCallback = fn;
@@ -96,9 +121,10 @@ export function getDefaultFallbackOrigin(role) {
 }
 
 export function patchCurrentHistoryState(patch) {
-  const nextState = { ...(window.history.state || currentHistoryState || {}), ...(patch || {}) };
+  const nextState = { ...(window.history.state || currentHistoryState || {}), ...(patch || {}), path:currentRouteUrl() };
+  currentPath = nextState.path;
   currentHistoryState = nextState;
-  window.history.replaceState(nextState, '', window.location.pathname);
+  window.history.replaceState(nextState, '', currentPath);
 }
 
 export function getCurrentOrigin() {
@@ -143,7 +169,10 @@ export function clearSessionMemory() {
 }
 
 export async function navigate(path, { replace = false, origin = null, skipDirtyCheck = false, extraState = null } = {}) {
-  if (!skipDirtyCheck && isFormDirty(path)) {
+  const route=appRoute(path);
+  if(!route) return false;
+  path=route.href;
+  if (!skipDirtyCheck && isFormDirty(route.pathname)) {
     const leave = await confirmUnsavedLeave();
     if (!leave) return false;
     clearDirtyGuard();
@@ -164,7 +193,7 @@ export async function navigate(path, { replace = false, origin = null, skipDirty
   currentNavId = navId;
   currentPath = path;
   currentHistoryState = stateObj;
-  if (renderCallback) await renderCallback(path);
+  if (renderCallback) await renderCallback(route.pathname);
   return true;
 }
 
@@ -190,12 +219,12 @@ export function initHistoryListener() {
   if (!window.history.state || !window.history.state.navId) {
     const navId = `nav_${navSeq++}`;
     currentNavId = navId;
-    currentPath = window.location.pathname || '/';
+    currentPath = currentRouteUrl();
     currentHistoryState = { navId, path: currentPath };
     window.history.replaceState(currentHistoryState, '', currentPath);
   } else {
     currentNavId = window.history.state.navId;
-    currentPath = window.location.pathname || '/';
+    currentPath = currentRouteUrl();
     currentHistoryState = window.history.state;
   }
 
@@ -205,8 +234,9 @@ export function initHistoryListener() {
       return;
     }
 
-    const targetPath = window.location.pathname || '/';
-    if (isFormDirty(targetPath)) {
+    const targetPath = currentRouteUrl();
+    const targetName = window.location.pathname || '/';
+    if (isFormDirty(targetName)) {
       const stayState = currentHistoryState || { navId: currentNavId, path: currentPath };
       ignoringPopState = true;
       window.history.pushState(stayState, '', currentPath);
@@ -219,14 +249,14 @@ export function initHistoryListener() {
       currentNavId = leaveState.navId || null;
       currentPath = targetPath;
       currentHistoryState = leaveState;
-      if (renderCallback) await renderCallback(targetPath);
+      if (renderCallback) await renderCallback(targetName);
       return;
     }
 
     currentNavId = event.state?.navId || null;
     currentPath = targetPath;
     currentHistoryState = event.state || { navId: currentNavId, path: targetPath };
-    if (renderCallback) await renderCallback(targetPath);
+    if (renderCallback) await renderCallback(targetName);
   });
 }
 

@@ -26,7 +26,8 @@ try{
     }
     if(u.pathname==='/api/doctor/patients'){
       if(q==='error') return await rt.fulfill({json:{code:'9999',message:'Lỗi thử nghiệm',data:null}}).catch(()=>{});
-      data={items:[{patient_id:9,full_name:'Đỗ An',year_of_birth:1994,gender:'female',phone_masked:'••••0009'}],total:1};
+      const p=Number(u.searchParams.get('page')||1),sample={patient_id:9,full_name:'Đỗ An',year_of_birth:1994,gender:'female',phone_masked:'••••0009'};
+      data=q?{items:[sample],total:1,page:p}:{items:(p===1?Array.from({length:6},(_,i)=>({...sample,patient_id:i+20})):[sample]),total:7,page:p};
     }
     if(u.pathname==='/api/medical_records/patients/9')data=[record(8),record(217)];
     if(u.pathname==='/api/medical_records/8')data={...record(8),patient_profile:{date_of_birth:'1994-08-23',phone:'0901230009',city_address:'Thành phố Mẫu'}};
@@ -36,9 +37,10 @@ try{
   await page.fill('#login-phone',user.phone);await page.fill('#login-password','localOnly!1234');await page.click('#btn-login-submit');
   await page.locator('[data-open-record-btn="1"]:visible').waitFor();
   await page.getByRole('heading',{name:'Danh sách tiếp nhận'}).waitFor();
-  await page.locator('[data-staff-queue-status="in_progress"]').click();
+  await page.getByRole('combobox',{name:'Trạng thái'}).selectOption('in_progress');
   await page.waitForRequest(r=>r.url().includes('status=in_progress'));
-  await page.locator('[data-staff-queue-status="in_progress"][aria-pressed="true"]').waitFor();
+  await page.locator('[data-open-record-btn="1"]:visible').waitFor();
+  assert.equal(await page.locator('#q-filter-status').inputValue(),'in_progress');
   assert.equal(statusFilters.at(-1),'in_progress');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
   for (const icon of await page.locator('.md-staff-queue img:visible').all())
@@ -59,10 +61,16 @@ try{
   assert.equal(await page.locator('[data-open-record-btn="72"]').count(),0);
   assert.equal(await page.locator('#q-filter-patient').evaluate(e=>e===document.activeElement),true);
   await page.click('#btn-open-patient-search');
+  await page.getByRole('heading',{name:'Danh sách bệnh nhân',exact:true}).waitFor();
+  await page.getByText('Trang 1/2 (Tổng 7)').waitFor();assert.equal(await page.locator('[data-open-pat-history]').count(),6);
+  await page.locator('#ps-keyword').evaluate(el=>{el.dataset.identity='stable';});
+  await page.click('#ps-next');await page.getByText('Trang 2/2 (Tổng 7)').waitFor();assert.equal(await page.locator('[data-open-pat-history]').count(),1);
+  assert.equal(await page.locator('#ps-keyword').getAttribute('data-identity'),'stable');
   await page.fill('#ps-keyword','do ');
   assert.equal(await page.locator('#ps-results .initial-orbit').count(),1);
   await page.locator('[data-open-pat-history]').waitFor();
   assert.equal(await page.locator('#ps-keyword').inputValue(),'do ');
+  await page.fill('#ps-keyword','');await page.getByText('Trang 1/2 (Tổng 7)').waitFor();
   await page.fill('#ps-keyword','error');
   assert.equal(await page.locator('[data-open-pat-history]').count(),0);
   await page.locator('#ps-retry').waitFor();

@@ -34,8 +34,9 @@ try {
   await page.goto('http://127.0.0.1:'+web.address().port+'/staff/templates');
   await page.fill('#login-phone',doctor.phone);await page.fill('#login-password','Example@123');
   await page.click('#btn-login-submit');
-  if(!await page.locator('#studio-new').isVisible()) await page.locator('[data-nav-path="/staff/templates"]').click();
-  const form=page.locator('#studio-new');
+  if(!await page.locator('#studio-open-create').isVisible()) await page.locator('[data-nav-path="/staff/templates"]').click();
+  await page.click('#studio-open-create');
+  const form=page.getByRole('dialog').locator('#studio-new');
   await form.locator('[name="name"]').fill('Khám mày đay');
   await form.locator('[name="code"]').fill('khám 1');
   await form.getByRole('button',{name:'Tạo mẫu',exact:true}).click();

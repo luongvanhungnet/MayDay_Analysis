@@ -49,3 +49,19 @@ nếu được bật, lựa chọn có thể lưu trực tiếp vào
 - Đọc hồ sơ/hàng đợi: `visit_type` lấy từ phiếu tiếp nhận của hồ sơ đang
   chờ, hoặc từ `phienkham.loai_phien_kham` khi đã tiếp nhận. Phiên đầu cũ
   chưa điền cột này có thể đọc lại câu trả lời của phiếu tiếp nhận.
+
+## Trải nghiệm tiếp nhận
+
+- Khi chưa cấu hình `LOAI_LUOT_KHAM`, bệnh nhân/điều dưỡng vẫn gửi được
+  phiếu. Giao diện nhắc báo lần khám cho nhân viên khi tiếp nhận; không
+  gửi, suy đoán hoặc giả vờ lưu một lựa chọn. Muốn bật lựa chọn ghi bền
+  cho phiếu chờ, phát hành phiên bản `PHAN_LOAI` như hướng dẫn trên.
+- Mẫu chuyên môn chỉ để xem tại bước tiếp nhận. Câu trả lời tiếp nhận và
+  nút gửi đứng trước mục mở rộng xem trước; mở/đóng không sửa phiếu.
+- Tùy chọn **MAYDAY_INTAKE_DEFAULT_TEMPLATE_CODE** ở môi trường backend cho
+  phép cơ sở chỉ định mã mẫu chuyên môn mặc định. Chỉ dùng mẫu đang dùng,
+  công khai và có tên phù hợp. Nếu không có, ưu tiên mẫu chuyên môn mề đay
+  chuẩn của kho mã; nếu còn đúng một mẫu có tên rõ ràng thì dùng mẫu đó;
+  còn lại bắt buộc chọn rõ. Mẫu có tên chỉ là mã số hoặc có dấu hiệu dữ
+  liệu thử không được tự chọn; người dùng vẫn có thể chọn nhóm **Mẫu khác
+  của cơ sở**. Không có thay đổi trạng thái công khai hoặc dữ liệu mẫu.

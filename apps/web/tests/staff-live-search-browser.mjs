@@ -12,6 +12,7 @@ try{
  for(const width of [1440,390]){
   const page=await browser.newPage({viewport:{width,height:900}});page.setDefaultTimeout(6000);
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  const statusFilters=[];
   const user={user_id:3,role_id:2,full_name:'Bác sĩ mẫu',phone:'0900000003',is_active:1};
   await page.route('**/api/**',async rt=>{
     const u=new URL(rt.request().url()); const q=u.searchParams.get('keyword'); let data=[];
@@ -19,6 +20,7 @@ try{
     if(u.pathname==='/api/profile')data=user;
     if(u.pathname==='/api/health')data={native_schema:true};
     if(u.pathname==='/api/medical_records/all'){
+      statusFilters.push(u.searchParams.get('status'));
       if(q==='old')await wait(800);
       data={items:[record(q==='HS-217'?217:q==='old'?72:1)],total:1,page:1,limit:6};
     }
@@ -27,11 +29,26 @@ try{
       data={items:[{patient_id:9,full_name:'Đỗ An',year_of_birth:1994,gender:'female',phone_masked:'••••0009'}],total:1};
     }
     if(u.pathname==='/api/medical_records/patients/9')data=[record(8),record(217)];
+    if(u.pathname==='/api/medical_records/8')data={...record(8),patient_profile:{date_of_birth:'1994-08-23',phone:'0901230009',city_address:'Thành phố Mẫu'}};
     await rt.fulfill({json:{code:'1000',message:'OK',data}}).catch(()=>{});
   });
   await page.goto(base+'/login');
   await page.fill('#login-phone',user.phone);await page.fill('#login-password','localOnly!1234');await page.click('#btn-login-submit');
   await page.locator('[data-open-record-btn="1"]:visible').waitFor();
+  await page.getByRole('heading',{name:'Danh sách tiếp nhận'}).waitFor();
+  await page.locator('[data-staff-queue-status="in_progress"]').click();
+  await page.waitForRequest(r=>r.url().includes('status=in_progress'));
+  await page.locator('[data-staff-queue-status="in_progress"][aria-pressed="true"]').waitFor();
+  assert.equal(statusFilters.at(-1),'in_progress');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+  for (const icon of await page.locator('.md-staff-queue img:visible').all())
+    assert.equal(await icon.evaluate(i=>i.complete && i.naturalWidth>0),true);
+  if (width===1440) {
+    await page.locator('tr[data-open-record="1"]').click();
+    await page.getByRole('dialog',{name:'Bệnh nhân mô phỏng'}).waitFor();
+    await page.getByRole('button',{name:'Đóng hộp thoại'}).click();
+  }
+  if (process.env.MAYDAY_NEW_STAFF_SCREENSHOTS) await page.screenshot({path:`${process.env.MAYDAY_NEW_STAFF_SCREENSHOTS}/Hang-Doi-${width}.png`});
   await page.fill('#q-filter-patient','old');
   await page.waitForRequest(r=>r.url().includes('keyword=old'));
   await page.fill('#q-filter-patient','HS-217');
@@ -51,6 +68,13 @@ try{
   await page.locator('#ps-retry').waitFor();
   await page.fill('#ps-keyword','HIS-001');
   await page.locator('[data-open-pat-history]').click();
+  await page.locator('#ph-search').waitFor();
+  await page.getByRole('button',{name:'Tổng quan',exact:true}).click();
+  await page.getByText('Thành phố Mẫu',{exact:true}).waitFor();
+  assert.equal(await page.getByText('0901230009',{exact:true}).count(),0);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+  if (process.env.MAYDAY_NEW_STAFF_SCREENSHOTS) await page.screenshot({path:`${process.env.MAYDAY_NEW_STAFF_SCREENSHOTS}/Ho-So-${width}.png`});
+  await page.getByRole('button',{name:'Lịch sử khám',exact:true}).click();
   await page.locator('#ph-search').fill('HS-217');
   await page.locator('#ph-results .initial-orbit').waitFor();
   await page.locator('[data-open-hist-rec="217"]').waitFor();

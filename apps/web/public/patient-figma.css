@@ -1,0 +1,64 @@
+/* Patient portal adapted from Figma sections 02 / 05 / 09 / 18 / 24.
+   All layers are scoped to the portal; clinical state is never inferred from artwork. */
+.ps-dashboard,.ps-journal,.ps-record-list,.ps-lesion-panel{--ps-ink:#183139;--ps-muted:#455f6a;--ps-action:#0b675f;--ps-mint:#e2f1ec;--ps-line:#d5e3e8;color:var(--ps-ink)}
+.ps-dashboard{display:grid;gap:20px}
+.ps-page-heading,.ps-dashboard h2,.ps-journal h2,.ps-page-heading p,.ps-score,.ps-tip p{margin:0}
+.ps-page-heading p:not(.ps-kicker),.ps-week>p,.ps-week>small,.ps-shortcut small,.ps-tip p{color:#455f6a}
+.ps-page-heading h1{margin:4px 0 3px}
+.ps-kicker{display:block;color:#0d655e;font-size:.72rem;letter-spacing:.065em;text-transform:uppercase;font-weight:750;margin:0 0 4px}
+.ps-lead-grid,.ps-journal{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(220px,1fr);gap:20px}
+.ps-panel,.ps-shortcut,.ps-tip,.ps-lesion-panel.card{border:1px solid #d5e3e8;background:#fff;border-radius:16px;padding:20px;min-width:0}
+.ps-panel h2,.ps-tip h2{font-size:1.15rem;line-height:1.4;margin:0}
+.ps-hero{position:relative;isolation:isolate;display:flex;align-items:center;overflow:hidden;padding:27px;border-radius:18px;background:#123e3e;color:white;min-height:216px}
+.ps-hero>div:first-child{max-width:66%;z-index:1}
+.ps-hero h2{font-size:clamp(1.5rem,2.1vw,2.1rem);line-height:1.13;letter-spacing:-.035em;color:white;max-width:15ch;margin:11px 0}
+.ps-hero .ps-kicker{color:#cae4dc}.ps-hero p{font-size:.9rem;color:#e6faf2;margin:0 0 15px}
+.ps-hero .btn{background:#c4e9dd;color:#12463f;border:0;font-weight:700}.ps-hero .btn:hover{background:#fff}
+.ps-orbit{position:absolute;right:3%;top:25%;width:38%;height:61%;pointer-events:none}
+.ps-orbit img{position:absolute;top:50%;left:50%;height:auto;transform:translate(-50%,-50%) rotate(29deg);width:90%}
+.ps-orbit img:nth-child(2){width:78%}.ps-orbit img:nth-child(3){width:66%}.ps-orbit img:nth-child(4){width:54%}.ps-orbit img:nth-child(5){width:42%}
+.ps-orbit i{position:absolute;left:52%;top:15%;width:54px;aspect-ratio:1;border-radius:13px;background:#bce4d8;transform:rotate(-15deg)}
+.ps-orbit i::before,.ps-orbit i::after{content:'';position:absolute;top:42%;left:25%;width:50%;height:16%;border-radius:4px;background:#123e3e}.ps-orbit i::after{transform:rotate(90deg)}
+.ps-week>p{margin:2px 0 9px;font-size:.83rem}.ps-week>small{font-size:.8rem}
+.ps-score{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+.ps-score strong{font-size:2.1rem;line-height:1.25}.ps-week-strip{list-style:none;padding:0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;margin:12px 0}
+.ps-week-day{margin:0;min-width:0;text-align:center;font-size:.72rem;font-weight:700}
+.ps-week-day>span:last-child{display:block;background:#edf2f3;color:#455f6a;border-radius:6px;padding:5px 0}
+.ps-week-day[data-recorded=true]>span:last-child{background:#ddf0e8;color:#0c625a}
+.ps-chart .ps-bar-stage{display:flex;align-items:flex-end;justify-content:center;height:82px;border-bottom:1px solid var(--ps-line);color:#73858c}
+.ps-chart .ps-bar-stage i{height:max(3px,calc(var(--score)*13px));background:#80b8aa;width:60%;border-radius:4px 4px 0 0}.ps-chart .ps-week-day>span:last-child{background:transparent}
+.ps-shortcuts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.ps-shortcut{text-align:left;display:grid;grid-template-columns:1fr auto;align-content:start;gap:3px 8px;font:inherit;cursor:pointer;color:inherit;transition:border-color .15s}
+.ps-shortcut:hover,.ps-shortcut:focus-visible{border-color:#348479}.ps-shortcut>.ui-icon{width:15px;color:#0b675f}
+.ps-shortcut strong,.ps-shortcut small{grid-column:1/-1}.ps-shortcut small{font-size:.8rem}
+.ps-tile-icon,.ps-lesion-icon{display:inline-grid;place-items:center;color:#0d6a60;background:#e2f1ec;border-radius:10px;width:37px;height:37px;margin-bottom:7px}
+.ps-tile-icon svg,.ps-lesion-icon svg{width:19px;height:19px}
+.ps-shortcut:nth-child(2) .ps-tile-icon,.ps-lesion-icon{background:#e7effa;color:#315884}.ps-shortcut:nth-child(3) .ps-tile-icon{background:#fff0d7;color:#895518}
+.ps-recent>header,.ps-daily-score,.ps-row-actions,.ps-more-links,.ps-status-tabs{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ps-recent>header,.ps-daily-score{justify-content:space-between}.ps-table-wrap{width:100%;overflow:auto;margin-top:12px}
+.ps-table-wrap table{width:100%;border-collapse:collapse;font-size:.9rem}.ps-table-wrap thead{background:#edf3f4;color:#46616c}.ps-table-wrap table :is(th,td){text-align:left;vertical-align:middle;padding:10px 12px;overflow-wrap:anywhere}
+.ps-table-wrap thead th{font-size:.69rem;text-transform:uppercase;letter-spacing:.035em}.ps-table-wrap tbody tr{border-bottom:1px solid #dce6e8}.ps-table-wrap small{display:block;font-size:.77rem;font-weight:400;color:#455f6a;margin:3px 0 0}
+.ps-open{background:transparent;border:0;display:inline-grid;place-items:center;min-width:40px;height:40px;color:#0b675f;cursor:pointer;border-radius:7px}.ps-open:hover{background:#e2f1ec}
+.ps-row-actions{flex-wrap:nowrap}.ps-row-actions>.btn{white-space:nowrap}
+.ps-status-tabs{margin:0 0 18px}.ps-status-tabs button{font:inherit;font-size:.8rem;font-weight:650;padding:7px 11px;border:1px solid transparent;border-radius:24px;color:#405862;background:#edf3f4;cursor:pointer}.ps-status-tabs button::before{content:'•';padding-right:5px}.ps-status-tabs button[aria-pressed=true]{background:#def1ea;border-color:#b9d7ca;color:#075e55}
+.ps-record-header~.care-reminder{background:#e3f1ec;border:1px solid #cfe3db;border-radius:16px;padding:20px}.ps-record-header~.care-reminder>.ps-tile-icon{float:left;margin:3px 14px 15px 0;background:white}.ps-record-header~.care-reminder h2{font-size:1.2rem}.ps-record-header~.care-reminder>.btn{display:block;clear:both}
+.ps-more-links{margin:14px 0}.ps-daily-score{color:#0b635b;background:#edf3f4;padding:10px 14px;border-radius:9px}.ps-daily-score strong{font-size:1.15rem;font-variant-numeric:tabular-nums}
+.ps-journal .ps-panel{margin:0}.ps-journal .form-stack{margin-top:14px}.ps-journal .ps-week,.ps-tip{margin:0 0 14px}.ps-tip{background:#e2f1ec}.ps-tip p{margin-top:7px;font-size:.89rem}
+.ps-levels{display:grid;gap:12px}.ps-levels .quick-inputs-chips{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.ps-levels .quick-input-chip{width:100%;min-height:44px;white-space:normal;border-radius:8px}
+.ps-journal select:has(+.quick-inputs){position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}.ps-journal select:has(+.quick-inputs):focus-visible{position:static;clip-path:none;width:100%;height:auto}
+.ps-lesion-panel.card .list-card{box-shadow:none;background:none;border:0;border-bottom:1px solid #d8e4e5;border-radius:0}
+.lesion-workspace .lesion-list-item .ps-lesion-icon{grid-row:span 2;margin:0}.lesion-workspace .lesion-list-item:has(.ps-lesion-icon){display:grid;grid-template-columns:38px 1fr;column-gap:12px;align-items:center}
+.ps-empty-selection{display:grid;justify-items:center;align-content:center;text-align:center;min-height:18rem}.ps-empty-selection p{max-width:34ch}
+@media(max-width:760px){
+.ps-lead-grid,.ps-journal,.ps-shortcuts{grid-template-columns:minmax(0,1fr);gap:12px}.ps-dashboard{gap:14px}.ps-hero{min-height:182px;padding:18px}.ps-hero>div:first-child{max-width:72%}.ps-orbit{right:0;width:32%}.ps-orbit i{width:33px}.ps-panel,.ps-tip,.ps-shortcut,.ps-lesion-panel.card{padding:15px}.ps-shortcut{grid-template-columns:auto 1fr auto;align-items:center;column-gap:12px}.ps-shortcut .ps-tile-icon{grid-row:1/3;margin:0}.ps-shortcut>.ui-icon{grid-column:3;grid-row:1/3}.ps-shortcut>strong,.ps-shortcut>small{grid-column:2}
+.ps-table-wrap table,.ps-table-wrap tbody,.ps-table-wrap tr{display:block}.ps-table-wrap thead{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+.ps-table-wrap tbody tr{padding:9px 0}.ps-table-wrap tbody :is(th,td){display:block;padding:3px 0}.ps-table-wrap td[data-label]::before{content:attr(data-label) ': ';font-weight:650}.ps-row-actions{justify-content:flex-start}
+.ps-levels .quick-inputs-chips{gap:3px}.ps-levels .quick-input-chip{padding:4px 2px;font-size:.74rem}
+}
+@media screen{
+.view-root>.ps-record-header,.view-root:has(.ps-journal,.lesion-workspace,#uas-week-results,#uas-history-results,.ps-lesion-panel)>.page-header,.view-root>.ot-header{background:none;border:0;box-shadow:none;padding:0}
+.view-root .ps-record-header~.care-reminder{background:#e3f1ec;border:1px solid #cfe3db}
+.ot-grid .ot-panel-heading h2,.ps-record-list .card-title{color:#183137}
+.ot-grid .ot-record-list button[aria-pressed=true]{background:#e2f1ec;color:#0f544b;border-color:#97c8b9}.ot-grid .ot-order{border-color:#d6e4e7}
+}
+@media(prefers-reduced-motion:reduce){.ps-shortcut{transition:none}}

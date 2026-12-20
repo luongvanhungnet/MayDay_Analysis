@@ -604,8 +604,10 @@ async function main() {
     await dPage.locator('.rec-milestones').getByText('18/12/2026 00:05:07',{exact:true}).waitFor();
 
     // Header popovers preserve the current route, and close by focus/Escape/outside click.
-    const navGeometry = await dPage.locator('#app-header .nav-item').evaluateAll((items) => items.map((it) => it.getBoundingClientRect().top));
-    assert(navGeometry.length > 1 && navGeometry.every((top) => top === navGeometry[0]), 'Desktop navigation must be horizontal');
+    const navGeometry = await dPage.locator('#nav-links .nav-item').evaluateAll(items => items.map(it => {
+      const {left,top,height}=it.getBoundingClientRect();return {left,top,height};
+    }));
+    assert(navGeometry.length > 1 && navGeometry.every(({left,top},i) => Math.abs(left-navGeometry[0].left)<=1 && (!i || top >= navGeometry[i-1].top+navGeometry[i-1].height-1)), 'Desktop role navigation must have distinct vertically stacked targets');
     const beforeBell = dPage.url();
     await dPage.click('#btn-header-notifications');
     await dPage.waitForSelector('#md-notification-preview [data-open-notification]');
@@ -617,7 +619,7 @@ async function main() {
     await dPage.click('#btn-header-profile');
     await dPage.waitForSelector('#md-account-popup:not([hidden])');
     assert(dPage.url() === beforeBell, 'Account button must not navigate');
-    await dPage.locator('#workspace-label').click();
+    await dPage.locator('#view-root h1').first().click();
     assert(await dPage.locator('#md-account-popup').isHidden(), 'Outside click must close account popup');
     await dPage.click('#btn-header-profile');
     await dPage.click('#btn-view-profile');
@@ -647,8 +649,11 @@ async function main() {
     await checkNoOverflow(mPage, 'mobile/patient-records');
     await checkAccessibleNames(mPage, 'mobile/patient-records');
 
-    assert(await mPage.locator('#app-header #nav-links .nav-item').count() === 5, 'Patient navigation must be in the header');
-    assert(await mPage.locator('#sidebar-nav').count() === 0, 'Left sidebar must not be present');
+    const mobileNav = mPage.locator('#nav-links');
+    const navPaths = await mobileNav.locator('[data-nav-path]').evaluateAll(items => items.map(it=>it.dataset.navPath));
+    const requiredPaths = ['/patient/overview','/patient/records','/patient/tracking/uas7','/patient/tracking/lesions','/care/prescriptions','/care/labs'];
+    assert(requiredPaths.every(path=>navPaths.includes(path)), 'Mobile navigation must retain every supported patient tool');
+    assert(await mobileNav.evaluate(el=>getComputedStyle(el).flexDirection)==='row', 'Mobile tools must be in a horizontal touch nav, not a fixed desktop rail');
     await mPage.click('#btn-header-notifications');
     await mPage.waitForSelector('#md-notification-preview [data-open-notification]');
     await checkNoOverflow(mPage, 'mobile/notification-popup');

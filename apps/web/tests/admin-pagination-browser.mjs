@@ -75,6 +75,13 @@ try{
       await page.click('[data-select-branch="12"]');await page.locator('.selected [data-select-branch="12"]').waitFor();
       assert(queries.includes('/api/departments?branch_id=12'));assert(await page.locator('#fac-dep-prev').isDisabled());
       await go('/admin/roles');
+      const matrix=page.locator('.admin-role-matrix');
+      await matrix.waitFor();
+      assert.equal(await matrix.locator('tbody tr').count(),6);
+      assert.equal(await matrix.locator('tbody tr:first-child img[alt="Đã cấp"]').count(),1);
+      await matrix.locator('#ar-matrix-next').click();
+      assert.match(await matrix.locator('tbody tr:first-child').innerText(),/Quyền 7/);
+      await matrix.locator('#ar-matrix-prev').click();
       const roleSearch=page.getByRole('searchbox',{name:/Tìm vai trò/});await roleSearch.fill('quyen 25');
       await page.locator('[data-result]').filter({hasText:'Quyền 25'}).waitFor();
       await roleSearch.fill('');

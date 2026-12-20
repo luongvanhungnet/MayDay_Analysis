@@ -1,6 +1,6 @@
 import {directoryFilter} from './directory-search.js';
 import {bindSearchInput,createLiveSearch,searchSpinner} from '../live-search.js';
-import {previewVisible, previewField, savePreviewInput} from './template-preview.js';
+import {previewVisible, previewField, savePreviewInput, layoutTemplatePreview} from './template-preview.js';
 import {accountFormHtml,accountFormValues,validateAccountForm,wireAccountForm,accountServerError} from './admin-account-form.js';
 import {listPage, listPageControls, attachListPagination} from './patient.js';
 import {
@@ -543,9 +543,12 @@ export async function renderAdminUsersView(root) {
   };
 
   function pendingUsers(){
-    const results=root.querySelector('#u-results');
-    if(results)results.innerHTML=searchSpinner();
-    const err=root.querySelector('#u-search-error');if(err)err.hidden=true;
+    const list=root.querySelector('#u-list-body');
+    const detail=root.querySelector('#user-detail-panel');
+    const total=root.querySelector('#u-total');
+    if(total)total.textContent='Đang tìm…';
+    if(list)list.innerHTML=searchSpinner();
+    if(detail)detail.innerHTML='<div class="empty-state">Chọn một tài khoản trong kết quả tìm kiếm để xem chi tiết.</div>';
   }
   const live=createLiveSearch({pending:pendingUsers,run:async(_,ticket)=>load({searching:true,ticket})});
   const load = async ({searching=false,ticket=null} = {}) => {
@@ -561,9 +564,11 @@ export async function renderAdminUsersView(root) {
     const [uRes,...references]=await Promise.all([apiRequest(`/api/admin/users?${qs}`,opts),...refs.map(url=>apiRequest(url,opts))]);
     if(!current())return;
     if(!uRes.ok){
-      const results=searching?root.querySelector('#u-results'):root;
+      const results=searching?root.querySelector('#u-list-body'):root;
       results.innerHTML=`<div class="card"><div class="inline-notice notice-danger" role="alert">${escapeHtml(uRes.message)}</div><button type="button" class="btn btn-outline btn-sm">Thử lại</button></div>`;
       results.querySelector('button').onclick=()=>searching?live.schedule(null,{immediate:true}):load();
+      const total=root.querySelector('#u-total');
+      if(total)total.textContent='Chưa có kết quả';
       return;
     }
     users=Array.isArray(uRes.data)?uRes.data:[];totalUsers=Number(uRes.total??users.length);
@@ -654,6 +659,10 @@ export async function renderAdminUsersView(root) {
     return [b, d, r].filter(Boolean).join(' → ');
   };
 
+  const activeUser = (u) => Number(u.is_active) === 1;
+  const initialsFor = (u) => String(u.full_name || '').trim().split(/\s+/u).slice(-2).map((word) => [...word][0] || '').join('').toLocaleUpperCase('vi') || '?';
+  const userStatus = (u, full = false) => `<span class="badge admin-account-status ${activeUser(u) ? 'badge-ok' : 'badge-cancelled'}">${activeUser(u) ? 'Hoạt động' : full ? 'Ngừng hoạt động' : 'Ngừng'}</span>`;
+
   const render = (keep=null) => {
     const totalPages = Math.max(1, Math.ceil(totalUsers / PAGE_LIMIT));
     const selRoleKey = selectedDetail ? roleKeyById(selectedDetail.role_id) : '';
@@ -662,23 +671,35 @@ export async function renderAdminUsersView(root) {
     const nonAdminRoles = roles.filter((r) => r.name !== 'admin');
 
     const html = `
-      <div class="page-header">
+      <div class="page-header admin-workspace-title">
         <div class="page-header-left">
-          <h1 class="page-title">Tài khoản &amp; Phân công nhân viên</h1>
-          <p class="page-subtitle">Danh sách che một phần điện thoại; chọn hàng để xem chi tiết, sửa hoặc lưu phân công Chi nhánh → Khoa → Phòng.</p>
+          <p class="admin-section-label">Quản trị hệ thống</p>
+          <h1 class="page-title">Tài khoản &amp; phân công</h1>
+          <p class="page-subtitle">Quản lý quyền truy cập và phạm vi làm việc theo cơ sở.</p>
         </div>
         <div class="page-actions">
-          <button type="button" id="btn-go-templates" class="btn btn-outline btn-sm">Sang Mẫu phiếu →</button>
-          <button type="button" id="btn-add-user" class="btn btn-outline btn-sm">+ Thêm tài khoản</button>
+          <button type="button" id="btn-go-templates" class="btn btn-outline btn-sm">Sang Mẫu phiếu</button>
+          <button type="button" id="btn-add-user" class="btn btn-primary btn-sm">+ Thêm tài khoản</button>
           <button type="button" id="btn-add-staff" class="btn btn-primary btn-sm">+ Thêm nhân viên</button>
         </div>
       </div>
 
-      <div class="card">
-        <form id="u-filter" class="filter-bar" role="search" aria-label="Tìm tài khoản">
-          <div class="field">
+      <div class="split-grid admin-account-directory" id="u-results">
+        <section class="card admin-account-list" aria-labelledby="u-list-title">
+          <div class="card-header">
+            <h2 id="u-list-title" class="card-title">Danh sách tài khoản</h2>
+            <span class="badge badge-neutral" id="u-total">${totalUsers} tài khoản</span>
+          </div>
+        <form id="u-filter" class="filter-bar admin-account-filter" role="search" aria-label="Tìm tài khoản">
+          <div class="field admin-account-query">
             <label for="u-keyword">Tên, số điện thoại hoặc mã tài khoản</label>
-            <input id="u-keyword" type="search" maxlength="100" autocomplete="off" placeholder="Ví dụ: Nguyễn An hoặc 4 số cuối" value="${escapeHtml(cache.keyword||'')}" />
+            <div class="admin-account-query-wrap">
+              <picture>
+                <source media="(max-width: 600px)" width="16" height="16" srcset="${new URL('../figma-ui/admin-user-search-mobile.svg', import.meta.url).href}">
+                <img width="17" height="17" src="${new URL('../figma-ui/admin-user-search.svg', import.meta.url).href}" alt="">
+              </picture>
+              <input id="u-keyword" type="search" maxlength="100" autocomplete="off" placeholder="Ví dụ: Nguyễn An hoặc 4 số cuối" value="${escapeHtml(cache.keyword||'')}" />
+            </div>
           </div>
           <div class="field">
             <label for="u-filter-role">Lọc theo vai trò</label>
@@ -692,65 +713,27 @@ export async function renderAdminUsersView(root) {
                 .join('')}
             </select>
           </div>
+          <button type="submit" class="btn btn-primary btn-sm" id="u-search-submit">Tìm tài khoản</button>
           <div class="field"><label for="u-active">Trạng thái</label><select id="u-active">
             <option value="">Tất cả</option><option value="1" ${cache.active==='1'?'selected':''}>Hoạt động</option>
             <option value="0" ${cache.active==='0'?'selected':''}>Ngừng hoạt động</option></select></div>
           <button type="button" id="u-clear" class="btn btn-outline btn-sm">Xóa bộ lọc</button>
         </form>
-        <div id="u-search-error" class="inline-notice notice-danger filter-context-help" role="alert" hidden></div>
-      </div>
-
-      <div class="split-grid" id="u-results">
-        <div class="card">
-          ${
-            users.length === 0
+        <div id="u-list-body" aria-label="Kết quả tìm tài khoản">
+          ${users.length === 0
               ? `<div class="empty-state">Không tìm thấy tài khoản. Thử tên khác, một phần số điện thoại hoặc xóa bộ lọc.</div>`
-              : `
-            <div class="table-wrap desktop-table-only">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Họ tên</th>
-                    <th>Vai trò</th>
-                    <th>Liên hệ (che)</th>
-                    <th>Trạng thái</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${users
-                    .map(
-                      (u) => `
-                    <tr class="clickable ${String(u.user_id) === String(cache.selectedId) ? 'selected' : ''}" data-select-user="${escapeHtml(u.user_id)}">
-                      <td><button type="button" class="btn-link" aria-label="Xem tài khoản ${escapeHtml(u.full_name)}"><strong>${escapeHtml(u.full_name)}</strong></button></td>
-                      <td>${escapeHtml(roleNameById(u.role_id))}</td>
-                      <td class="mono">${escapeHtml(maskPhone(u.phone))}</td>
-                      <td><span class="badge ${Number(u.is_active) === 1 ? 'badge-ok' : 'badge-cancelled'}">${Number(u.is_active) === 1 ? 'Hoạt động' : 'Ngừng'}</span></td>
-                    </tr>
-                  `
-                    )
-                    .join('')}
-                </tbody>
-              </table>
-            </div>
-
-            <div class="card-list mobile-cards-only">
-              ${users
-                .map(
-                  (u) => `
-                <div class="list-card ${String(u.user_id) === String(cache.selectedId) ? 'selected' : ''}" data-select-user="${escapeHtml(u.user_id)}" tabindex="0" role="button">
-                  <div class="list-card-row">
-                    <strong>${escapeHtml(u.full_name)}</strong>
-                    <span class="badge ${Number(u.is_active) === 1 ? 'badge-ok' : 'badge-cancelled'}">${Number(u.is_active) === 1 ? 'Hoạt động' : 'Ngừng'}</span>
-                  </div>
-                  <div class="muted">${escapeHtml(roleNameById(u.role_id))} · <span class="mono">${escapeHtml(maskPhone(u.phone))}</span></div>
-                </div>
-              `
-                )
-                .join('')}
-            </div>
-          `
-          }
-
+              : `<div class="card-list admin-account-rows">
+                ${users.map((u) => {
+                  const selected = String(u.user_id) === String(cache.selectedId);
+                  return `<button type="button" class="list-card admin-account-row ${selected ? 'selected' : ''}" data-select-user="${escapeHtml(u.user_id)}" aria-pressed="${selected}" aria-controls="user-detail-panel">
+                    <span class="admin-account-avatar" aria-hidden="true">${escapeHtml(initialsFor(u))}</span>
+                    <span class="admin-account-row-copy"><strong>${escapeHtml(u.full_name)}</strong>
+                    <small>${escapeHtml(roleNameById(u.role_id))} · <span class="mono">${escapeHtml(maskPhone(u.phone))}</span></small></span>
+                    ${userStatus(u)}
+                    <img class="admin-account-mobile-arrow" src="${new URL('../figma-ui/admin-user-arrow-mobile.svg', import.meta.url).href}" width="16" height="16" alt="">
+                  </button>`;
+                }).join('')}
+              </div>`}
           <div class="pagination">
             <span>Trang ${cache.page}/${totalPages} (Tổng ${totalUsers})</span>
             <div class="pagination-controls">
@@ -759,41 +742,48 @@ export async function renderAdminUsersView(root) {
             </div>
           </div>
         </div>
+        </section>
 
-        <div class="card" id="user-detail-panel">
+        <section class="card admin-account-detail" id="user-detail-panel" aria-label="Chi tiết tài khoản">
           ${
             selectedDetail
               ? `
-            <div class="card-header">
-              <h2 class="card-title">${escapeHtml(selectedDetail.full_name)}</h2>
-              <span class="badge badge-info">${escapeHtml(roleNameById(selectedDetail.role_id))}</span>
+            <p class="admin-section-label">Chi tiết tài khoản</p>
+            <div class="admin-account-detail-head">
+              <span class="admin-account-avatar" aria-hidden="true">${escapeHtml(initialsFor(selectedDetail))}</span>
+              <div class="admin-account-detail-identity"><h2 class="card-title" tabindex="-1">${escapeHtml(selectedDetail.full_name)}</h2>
+                <p>${escapeHtml(roleNameById(selectedDetail.role_id))}</p>
+              </div>
+              ${userStatus(selectedDetail,true)}
             </div>
-            <div class="kv-grid" style="margin-bottom:14px;">
-              <div class="kv-item"><div class="kv-label">Điện thoại (chỉ QT)</div><div class="kv-value mono">${escapeHtml(selectedDetail.phone)}</div></div>
-              <div class="kv-item"><div class="kv-label">Giới tính</div><div class="kv-value">${escapeHtml(genderLabel(selectedDetail.gender))}</div></div>
-              <div class="kv-item"><div class="kv-label">Trạng thái</div><div class="kv-value">${Number(selectedDetail.is_active) === 1 ? 'Hoạt động' : 'Ngừng hoạt động'}</div></div>
-            </div>
+            <section class="admin-account-subsection" aria-labelledby="user-account-info">
+              <h3 id="user-account-info">Thông tin tài khoản</h3>
+              <dl class="admin-account-facts">
+                <div><dt>Điện thoại (chỉ quản trị viên)</dt><dd class="mono">${escapeHtml(selectedDetail.phone)}</dd></div>
+                <div><dt>Giới tính</dt><dd>${escapeHtml(genderLabel(selectedDetail.gender))}</dd></div>
+              </dl>
+            </section>
 
             ${
               !['patient', 'admin'].includes(selRoleKey)
                 ? `
-              <div class="inline-notice" style="margin-bottom:12px;">
-                <strong>Phân công hiện tại:</strong> ${escapeHtml(formatAssignment(selectedDetail))}
-              </div>
+              <section class="admin-account-subsection" aria-labelledby="user-assignment-title">
+              <h3 id="user-assignment-title">Phân công phòng khám</h3>
+              <p class="admin-assignment-current">${escapeHtml(formatAssignment(selectedDetail))}</p>
               <form id="assign-form" class="form-stack">
-                <div class="field-label">Cập nhật phân công (đổi Chi nhánh tự động xóa Khoa/Phòng cũ)</div>
+                <p class="field-help">Đổi Chi nhánh sẽ xóa Khoa và Phòng đã chọn.</p>
                 <div id="assign-err" class="inline-notice notice-danger" role="alert" hidden></div>
                 ${renderCascadeSelectsHtml('asg', selectedDetail)}
                 <div class="form-actions">
                   <button type="submit" id="btn-save-assign" class="btn btn-primary btn-sm">Lưu phân công</button>
                 </div>
               </form>
+              </section>
             `
                 : `<p class="muted">Tài khoản ${escapeHtml(roleNameById(selectedDetail.role_id))} không yêu cầu phân công phòng khám.</p>`
             }
 
-            <hr style="border:none; border-top:1px solid var(--color-border-subtle); margin:14px 0;" />
-            <div class="page-actions">
+            <div class="page-actions admin-account-detail-actions">
               <button type="button" id="btn-edit-user" class="btn btn-outline btn-sm">Sửa thông tin</button>
               ${
                 !isSelf
@@ -807,16 +797,18 @@ export async function renderAdminUsersView(root) {
               }
             </div>
           `
-              : `<div class="empty-state">Chọn một tài khoản trong danh sách để xem chi tiết.</div>`
+              : `<p class="admin-section-label">Chi tiết tài khoản</p><div class="empty-state">Chọn một tài khoản trong danh sách để xem chi tiết.</div>`
           }
-        </div>
+        </section>
       </div>
     `;
 
     if(keep && keep.isConnected){
       const dom=document.createElement('template');dom.innerHTML=html;
-      // Keep header/filter but replace the result nodes (and their listeners).
-      root.querySelector('#u-results').replaceWith(dom.content.querySelector('#u-results'));
+      // Leave the live form mounted to retain focus, caret and composition.
+      root.querySelector('#u-list-body').replaceWith(dom.content.querySelector('#u-list-body'));
+      root.querySelector('#user-detail-panel').replaceWith(dom.content.querySelector('#user-detail-panel'));
+      root.querySelector('#u-total').textContent = `${totalUsers} tài khoản`;
     } else {root.innerHTML=html;focusHeadingOrMain();}
     if(!keep){
     root.querySelector('#btn-go-templates').addEventListener('click', () => navigate('/admin/templates'));
@@ -834,10 +826,10 @@ export async function renderAdminUsersView(root) {
     }
 
     root.querySelectorAll('[data-select-user]').forEach((el) => {
-      if (el.matches('[role=button]')) el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();el.click();}});
       el.addEventListener('click', async () => {
         cache.selectedId = el.dataset.selectUser;
         await load();
+        if (location.pathname === '/admin/users') root.querySelector('#user-detail-panel h2')?.focus({preventScroll:false});
       });
     });
 
@@ -887,6 +879,7 @@ export async function renderAdminUsersView(root) {
       const canChangeRole = !isSelf && selRoleKey !== 'patient' && selRoleKey !== 'admin';
       openDialog({
         title: `Sửa tài khoản: ${selectedDetail.full_name}`,
+        dismissOnBackdrop: true,
         opener: e.currentTarget,
         bodyHtml: `
           <div id="eu-err" class="inline-notice notice-danger" role="alert" hidden></div>
@@ -1119,10 +1112,17 @@ export async function renderAdminRolesView(root) {
   let roles = [];
   let permissions = [];
   let grantedPerms = [];
+  let matrixRoles = [];
+  let matrixGrants = new Map();
+  let selectedGrantsAvailable = false;
 
   const load = async () => {
     root.innerHTML = renderSkeleton('Đang tải vai trò & quyền...');
-    const [rRes, pRes] = await Promise.all([apiRequest('/api/roles'), apiRequest('/api/permissions')]);
+    const marker = root.firstElementChild;
+    const current = () => root.firstElementChild === marker && location.pathname === '/admin/roles';
+    const options = { signal: AbortSignal.timeout(10000) };
+    const [rRes, pRes] = await Promise.all([apiRequest('/api/roles', options), apiRequest('/api/permissions', options)]);
+    if (!current()) return;
     if (!rRes.ok || !pRes.ok) {
       root.innerHTML = `<div class="inline-notice notice-danger" role="alert">${escapeHtml(rRes.message || pRes.message)}</div>`;
       return;
@@ -1133,11 +1133,19 @@ export async function renderAdminRolesView(root) {
       selectedRoleId = roles.find((r) => r.name === 'doctor')?.id ?? roles[0]?.id ?? null;
     }
     positions['ar-roles'] ??= 1+Math.floor(Math.max(0,roles.findIndex(r=>String(r.id)===String(selectedRoleId)))/8);
-    grantedPerms = [];
-    if (selectedRoleId != null) {
-      const rpRes = await apiRequest(`/api/role_permissions/role/${encodeURIComponent(selectedRoleId)}`);
-      grantedPerms = rpRes.ok && Array.isArray(rpRes.data) ? rpRes.data : [];
-    }
+    // A matrix cell describes assigned directory permissions, not authorization
+    // inferred from a role name or from the design's sample data.
+    matrixRoles = ['admin', 'doctor', 'nurse', 'patient'].map(name => roles.find(r => r.name === name)).filter(Boolean);
+    if (!matrixRoles.length) matrixRoles = roles.slice(0, 4);
+    const ids = [...new Set([...matrixRoles.map(role => String(role.id)), ...(selectedRoleId == null ? [] : [String(selectedRoleId)])])];
+    const grants = await Promise.all(ids.map(async roleId => {
+      const res = await apiRequest(`/api/role_permissions/role/${encodeURIComponent(roleId)}`, options);
+      return [roleId, res.ok && Array.isArray(res.data) ? res.data : null];
+    }));
+    if (!current()) return;
+    matrixGrants = new Map(grants);
+    selectedGrantsAvailable = selectedRoleId != null && matrixGrants.get(String(selectedRoleId)) != null;
+    grantedPerms = matrixGrants.get(String(selectedRoleId)) ?? [];
     render();
   };
 
@@ -1147,13 +1155,25 @@ export async function renderAdminRolesView(root) {
     const grantsPage = pageOf('ar-grants',grantedPerms,'Phân trang quyền đã cấp');
     const permPage = pageOf('ar-perms',permissions,'Phân trang danh mục quyền');
     const grantedIds = new Set(grantedPerms.map((p) => Number(p.permission_id)));
-    const available = permissions.filter((p) => !grantedIds.has(Number(p.id)));
+    const available = selectedGrantsAvailable ? permissions.filter((p) => !grantedIds.has(Number(p.id))) : [];
+    const matrixPage = pageOf('ar-matrix', permissions, 'Phân trang ma trận quyền', 6);
+    const grantsByRole = new Map(matrixRoles.map(r => {
+      const entries = matrixGrants.get(String(r.id));
+      return [String(r.id), entries ? new Set(entries.map(p => String(p.permission_id))) : null];
+    }));
+    const matrixCell = (permission, roleId) => {
+      const assignments = grantsByRole.get(String(roleId));
+      if (!assignments) return '<span title="Không tải được dữ liệu">?</span><span class="sr-only">Chưa xác minh</span>';
+      if (!assignments.has(String(permission.id))) return '<span aria-hidden="true">–</span><span class="sr-only">Chưa cấp</span>';
+      return `<span class="admin-matrix-tick"><img src="${new URL('../figma-ui/admin-permission-check.svg', import.meta.url).href}" width="16" height="16" alt="Đã cấp"></span>`;
+    };
 
     root.innerHTML = `
-      <div class="page-header">
+      <div class="page-header admin-workspace-title">
         <div class="page-header-left">
-          <h1 class="page-title">Vai trò &amp; Quyền</h1>
-          <p class="page-subtitle">Chọn một vai trò để xem và quản lý các quyền được gán.</p>
+          <p class="admin-section-label">Quản trị hệ thống</p>
+          <h1 class="page-title">Vai trò &amp; quyền</h1>
+          <p class="page-subtitle">Kiểm tra quyền đã cấp cho từng vai trò trước khi phân công.</p>
         </div>
         <div class="page-actions">
           <button type="button" id="btn-add-role" class="btn btn-outline btn-sm">+ Thêm vai trò</button>
@@ -1161,7 +1181,22 @@ export async function renderAdminRolesView(root) {
         </div>
       </div>
 
-      <div class="split-grid">
+      <section class="card admin-role-matrix" aria-labelledby="role-matrix-title">
+        <h2 id="role-matrix-title" class="card-title">Ma trận quyền</h2>
+        <p class="field-help">Đối chiếu các quyền trong danh mục với dữ liệu đã cấp cho từng vai trò.</p>
+        ${matrixPage.items.length && matrixRoles.length ? `
+          <div class="table-wrap" role="region" aria-label="Cuộn bảng ma trận quyền" tabindex="0">
+            <table class="data-table">
+              <thead><tr><th scope="col">Tác vụ</th>${matrixRoles.map(r => `<th scope="col">${escapeHtml(roleLabelFromKey(r.name))}</th>`).join('')}</tr></thead>
+              <tbody>${matrixPage.items.map(p => `<tr><th scope="row"><strong>${escapeHtml(p.description || p.name)}</strong>${p.description ? `<small>${escapeHtml(p.name)}</small>` : ''}</th>
+                ${matrixRoles.map(r => `<td>${matrixCell(p, r.id)}</td>`).join('')}</tr>`).join('')}</tbody>
+            </table>
+          </div>
+          ${matrixPage.nav}
+          <p class="field-help">Dấu tích nghĩa là quyền đã cấp; dấu “?” nghĩa là chưa tải được dữ liệu. Phạm vi truy cập còn phụ thuộc kiểm tra của hệ thống.</p>
+        ` : '<div class="empty-state">Chưa có dữ liệu vai trò và quyền.</div>'}
+      </section>
+      <div class="split-grid admin-role-management">
         <!-- Roles -->
         <div class="card">
           <h2 class="card-title" style="margin-bottom:10px;">Danh mục vai trò (${roles.length})</h2>
@@ -1189,7 +1224,9 @@ export async function renderAdminRolesView(root) {
             <h2 class="card-title">Quyền của vai trò: ${escapeHtml(role ? roleLabelFromKey(role.name) : '—')}</h2>
           </div>
           ${
-            grantedPerms.length === 0
+            !selectedGrantsAvailable
+              ? `<div class="empty-state">Chưa tải được quyền của vai trò. Chọn lại vai trò để thử lại.</div>`
+              : grantedPerms.length === 0
               ? `<div class="empty-state">Vai trò này chưa được cấp quyền nào.</div>`
               : `<div class="card-list">
                   ${grantsPage.items
@@ -1286,7 +1323,7 @@ export async function renderAdminRolesView(root) {
       }
     });
 
-    for (const page of [rolePage,grantsPage,permPage]) page.bind(render);
+    for (const page of [matrixPage,rolePage,grantsPage,permPage]) page.bind(render);
     const grantChoice=root.querySelector('#grant-perm-sel');
     if(grantChoice){
       if(available.some(p=>String(p.id)===pendingGrant)) grantChoice.value=pendingGrant;
@@ -1495,8 +1532,9 @@ export async function renderAdminTemplatesListView(root) {
   const render = (keep=false) => {
     const totalPages = Math.max(1, Math.ceil(total / PAGE_LIMIT));
     const html = `
-      <div class="page-header">
+      <div class="page-header admin-workspace-title">
         <div class="page-header-left">
+          <p class="admin-section-label">Quản trị hệ thống</p>
           <h1 class="page-title">Mẫu phiếu khám</h1>
           <p class="page-subtitle">Tra cứu mẫu phiếu, xem các phần và câu hỏi trong từng mẫu.</p>
         </div>
@@ -1505,30 +1543,33 @@ export async function renderAdminTemplatesListView(root) {
         </div>
       </div>
 
-      <div class="card"><label class="field">Tìm mẫu phiếu khám
-        <input id="tpl-search" type="search" maxlength="100" autocomplete="off" value="${escapeHtml(cache.keyword||'')}" placeholder="Tên, mã, mô tả, phiên bản hoặc trạng thái"></label></div>
-      <div class="card" id="tpl-list-results">
+      <section class="card admin-template-catalog" aria-labelledby="admin-template-catalog-title">
+        <h2 id="admin-template-catalog-title" class="card-title">Danh mục mẫu phiếu</h2>
+        <label class="field admin-template-search">Tìm mẫu phiếu khám
+          <input id="tpl-search" type="search" maxlength="100" autocomplete="off" value="${escapeHtml(cache.keyword||'')}" placeholder="Tên, mã, mô tả, phiên bản hoặc trạng thái">
+        </label>
+      <div id="tpl-list-results" aria-label="Kết quả tìm mẫu phiếu">
         ${
           items.length === 0
             ? `<div class="empty-state">${cache.keyword?.trim()?'Không tìm thấy mẫu phù hợp.':'Chưa có mẫu phiếu nào.'}</div>`
             : `<div class="card-list">
                 ${items
-                  .map(
-                    (t) => `
-                  <div class="list-card">
-                    <div class="list-card-row">
-                      <div>
-                        <strong>${escapeHtml(t.name)}</strong>
-                        <span class="badge badge-info mono" style="margin-left:6px;">${escapeHtml(t.code_template)}</span>
-                        <span class="badge ${t.is_active === '1' ? 'badge-ok' : 'badge-neutral'}" style="margin-left:4px;">${t.is_active === '1' ? 'Hoạt động' : 'Tạm ẩn'}</span>
-                        ${t.record_type ? `<span class="badge badge-neutral" style="margin-left:4px;">${escapeHtml(t.record_type)}</span>` : ''}
+                  .map(t => {
+                    const active = t.is_active === true || t.is_active === '1' || t.is_active === 1 || t.status === 'DANG_DUNG';
+                    const type = {MAN:'Mạn tính', CAP:'Cấp tính', TUY_CHINH:'Tùy chỉnh', BENH_AN:'Bệnh án'}[t.record_type] || t.record_type;
+                    return `<article class="list-card admin-template-card">
+                      <div class="admin-template-card-copy">
+                        <h3>${escapeHtml(t.name)}</h3>
+                        <p class="muted"><span class="mono">${escapeHtml(t.code_template)}</span> · Phiên bản ${escapeHtml(t.version || '1.0')}</p>
+                        ${t.description ? `<p class="field-help">${escapeHtml(t.description)}</p>` : ''}
+                        <div class="admin-template-badges">
+                          <span class="badge ${active ? 'badge-ok' : 'badge-neutral'}">${active ? 'Hoạt động' : 'Tạm ẩn'}</span>
+                          ${type ? `<span class="badge badge-neutral">${escapeHtml(type)}</span>` : ''}
+                        </div>
                       </div>
-                      <button type="button" class="btn btn-primary btn-sm" data-open-tpl="${escapeHtml(t.code_template)}">Mở chi tiết &amp; Xem trước</button>
-                    </div>
-                    <div class="muted">${escapeHtml(t.description || '—')} · Phiên bản ${escapeHtml(t.version || '1.0')}</div>
-                  </div>
-                `
-                  )
+                      <button type="button" class="btn btn-primary btn-sm" data-open-tpl="${escapeHtml(t.code_template)}">Mở chi tiết &amp; xem trước</button>
+                    </article>`;
+                  })
                   .join('')}
               </div>`
         }
@@ -1540,7 +1581,7 @@ export async function renderAdminTemplatesListView(root) {
             <button type="button" class="btn btn-outline btn-sm" id="tpl-next" ${cache.page >= totalPages ? 'disabled' : ''}>Trang sau</button>
           </div>
         </div>
-      </div>
+      </div></section>
     `;
 
     if(keep){
@@ -1741,6 +1782,7 @@ export async function renderAdminTemplateDetailView(root, code) {
         ${secPage.nav}
       `;
 
+      layoutTemplatePreview(root, tpl);
       if (!previewMounted) focusHeadingOrMain();
       previewMounted = true;
       for (const page of [secPage,...qPages]) page.bind(render);

@@ -76,13 +76,13 @@ export function syncShell(user,items=[]) {
   const btn=el('btn-header-profile'), identity=el('md-account-identity');
   if(!user){btn.replaceChildren();identity.replaceChildren();return;}
   btn.innerHTML=avatar(user)+'<span class="md-avatar-caret" aria-hidden="true">⌄</span>'+
-    (user.role==='admin'?'<span class="admin-sidebar-profile"><strong>'+escapeHtml(user.name)+'</strong><small>Không gian quản trị</small></span><img class="admin-sidebar-chevron" src="/figma-ui/admin-profile-chevron.svg" width="14" height="14" alt="">':'');
+    '<span class="admin-sidebar-profile"><strong>'+escapeHtml(user.name)+'</strong><small>'+escapeHtml(({patient:'Cổng bệnh nhân',doctor:'Không gian bác sĩ',nurse:'Không gian điều dưỡng',admin:'Không gian quản trị'})[user.role] || user.roleLabel)+'</small></span><img class="admin-sidebar-chevron" src="/figma-ui/admin-profile-chevron.svg" width="14" height="14" alt="">';
   btn.setAttribute('aria-label','Tài khoản: '+user.name);
   identity.innerHTML=avatar(user)+'<div><strong id="md-account-name">'+escapeHtml(user.name)+'</strong><small>'+escapeHtml(user.roleLabel)+'</small></div>';
 }
 export function attachProfilePhoto(container,user,onChanged) {
   if(!container)return;
-  container.innerHTML='<div class="md-face">'+avatar(user)+'</div><div><strong>Ảnh đại diện</strong><small>Chỉ hiển thị trong phiên này, không tải lên máy chủ.</small><label class="md-pick"><input type="file" accept="image/png,image/webp,image/jpeg">Chọn ảnh</label><button class="md-drop" type="button">Gỡ ảnh</button><span class="md-photo-note" role="status"></span></div>';
+  container.innerHTML='<div class="md-face">'+avatar(user)+'</div><div><strong>'+escapeHtml(user.name || 'Tài khoản')+'</strong><small>'+escapeHtml(user.roleLabel || '')+'</small><small>Ảnh chỉ hiển thị trong phiên này, không tải lên máy chủ.</small><label class="md-pick"><input type="file" accept="image/png,image/webp,image/jpeg">Chọn ảnh</label><button class="md-drop" type="button">Gỡ ảnh</button><span class="md-photo-note" role="status"></span></div>';
   const pick=container.querySelector('input'),remove=container.querySelector('.md-drop'),status=container.querySelector('[role=status]');
   const refresh=()=>{container.querySelector('.md-face').innerHTML=avatar(user);remove.hidden=!photo;onChanged();};
   remove.hidden=!photo;

@@ -44,7 +44,7 @@ export function previewField(q, answers) {
   } else if (type === 'date' || type === 'number') {
     const bounds = type === 'number' ? ' step="any"' +
       (q.min == null ? '' : ' min="'+esc(q.min)+'"') + (q.max == null ? '' : ' max="'+esc(q.max)+'"') : '';
-    input = `<input id="${id}" ${attrs} type="${type}" value="${value}"${bounds}>`;
+    input = `<input id="${id}" ${attrs} type="${type}" value="${value}"${bounds}${type === 'number' ? ' placeholder="Nhập số"' : ''}>`;
   } else {
     input = `<textarea id="${id}" ${attrs} rows="2" placeholder="${esc(q.placeholder || 'Nhập thử câu trả lời…')}">${value}</textarea>`;
   }
@@ -59,5 +59,39 @@ export function savePreviewInput(el, answers) {
     answers.set(key, [...selected]);
   } else {
     answers.set(key, el.value === '' ? [] : [el.value]);
+  }
+}
+
+// The clinician's template and administrator's preview share one identity band.
+// Names, codes, visibility and statuses always come from the loaded template.
+export function templateBanner(kicker, name, meta, badge, state='') {
+  return `<header class="tws-banner"><div class="tws-identity"><span class="tws-kicker">${esc(kicker)}</span>
+    <h1 class="page-title">${esc(name)}</h1><p>${esc(meta)}</p></div>
+    ${badge ? `<span class="tws-badge" data-status="${esc(state)}">${esc(badge)}</span>` : ''}</header>`;
+}
+
+// Move existing preview controls, never clone them: item IDs, keyboard focus,
+// pagination and legacy role switching are still owned by the original view.
+export function layoutTemplatePreview(root, tpl) {
+  const header=root.querySelector(':scope > .page-header');
+  const back=root.querySelector('#btn-back-edit')?.closest('.back-bar');
+  if (!header || !back) return;
+  const guide=header.querySelector('.page-subtitle');
+  const role=header.querySelector('.page-actions');
+  const badge=header.querySelector('.badge')?.textContent;
+  if(guide){guide.classList.add('tws-guide');header.after(guide);}
+  if(role){role.classList.add('tws-preview-role');header.after(role);}
+  back.classList.add('tws-back');
+  back.querySelector('.badge')?.remove();
+  header.insertAdjacentHTML('beforebegin',templateBanner('Xem trước mẫu',tpl.name,tpl.code_template,badge));
+  header.remove();
+  const groups=[...root.querySelectorAll(':scope > .card')];
+  if(!groups.length)return;
+  const layout=document.createElement('div');
+  layout.className='tws-sections tws-preview';
+  groups[0].before(layout);
+  for(const group of groups){
+    group.classList.add('tws-card','tws-section');
+    layout.append(group);
   }
 }

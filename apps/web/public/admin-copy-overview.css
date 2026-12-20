@@ -1,0 +1,16 @@
+.copy-admin-overview {display:grid; gap:23px; min-width:0; color:var(--form-ink)}
+.copy-admin-intro {display:flex; justify-content:space-between; align-items:center; gap:16px}
+.copy-admin-intro h1 {font-size:clamp(1.6rem,3vw,2.5rem); line-height:1.15; margin:0; letter-spacing:-.04em}
+.copy-admin-intro p:last-child {margin:7px 0 0; color:var(--form-muted)}
+.copy-admin-metrics {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:20px}
+.copy-admin-metric {display:flex; min-width:0; padding:20px; gap:12px; align-items:start; justify-content:space-between; border:1px solid var(--form-line); border-radius:17px; background:var(--form-surface)}
+.copy-admin-metric h2,.copy-admin-shortcuts h2 {margin:0 0 10px;font-weight:750;font-size:1rem}
+.copy-admin-metric p {margin:0 0 8px;font-size:1.9rem;font-weight:750;line-height:1.1;overflow-wrap:anywhere}
+.copy-admin-metric p.unavailable {font-size:1rem; line-height:1.9rem; color:var(--form-muted)}
+.copy-admin-metric small {color:var(--form-muted)}
+.copy-admin-metric-icon {background:var(--form-mint);border-radius:10px;display:grid;place-items:center;width:42px;height:42px;flex:0 0 42px}
+.copy-admin-metric:nth-child(2) .copy-admin-metric-icon {background:#e5eef8}
+.copy-admin-metric-icon > img {object-fit:contain}
+.copy-admin-shortcuts {padding:20px;display:flex;gap:12px; flex-wrap:wrap;background:var(--form-surface)}
+.copy-admin-shortcuts h2 {width:100%;margin:0}
+@media(max-width:740px){.copy-admin-metrics {grid-template-columns:minmax(0,1fr);gap:12px}.copy-admin-intro {align-items:flex-start;flex-direction:column}.copy-admin-overview {gap:18px}}

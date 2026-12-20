@@ -42,6 +42,11 @@ try {
     await page.fill('#login-phone',profile.phone);await page.fill('#login-password','Example@123');await page.click('#btn-login-submit');
     await page.click('#btn-go-users');
     await page.locator('#u-filter').waitFor();
+    assert.equal(await page.locator('#u-list-title').textContent(),'Danh sách tài khoản');
+    await page.waitForFunction(()=>[...document.querySelectorAll('img.admin-account-mobile-arrow,.admin-account-query picture img')]
+      .every(img=>img.complete&&img.naturalWidth>0&&img.currentSrc.includes('/mayday-assets/')));
+    assert.equal(await page.locator('#u-results').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),width===1440?2:1);
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
     const resultText=()=>page.locator('#u-results .pagination').innerText();
     assert.match(await resultText(),/Trang 1\/3/);
     await page.fill('#u-keyword','fixture-error');
@@ -61,6 +66,15 @@ try {
     assert.match(await page.locator('#u-results').innerText(),/••••0019/);
     await page.locator('[data-select-user="19"]:visible').click();await page.locator('#btn-edit-user').waitFor();
     assert.equal(details.at(-1),'/api/admin/users/19');
+    assert.equal(await page.locator('[data-select-user="19"]').getAttribute('aria-pressed'),'true');
+    assert.match(await page.locator('#user-detail-panel').innerText(),/0900000019/);
+    await page.click('#btn-edit-user');
+    const edit=page.getByRole('dialog');
+    assert.match(await edit.getByRole('heading').innerText(),/Sửa tài khoản/);
+    assert.equal(await edit.locator('#eu-role').count(),0);
+    await page.keyboard.press('Escape');
+    await edit.waitFor({state:'hidden'});
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'btn-edit-user');
     await page.click('#u-clear');await page.waitForFunction(()=>document.querySelector('#u-results .pagination')?.textContent.includes('Tổng 19'));
     assert.equal(await page.inputValue('#u-keyword'),'');assert.equal(await page.inputValue('#u-filter-role'),'all');
     await page.click('#btn-add-user');const dialog=page.getByRole('dialog'),save=dialog.getByRole('button',{name:'Tạo tài khoản',exact:true});

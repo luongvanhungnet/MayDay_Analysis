@@ -2,6 +2,7 @@ import {bindSearchInput,createLiveSearch,matchesSearch,searchSpinner} from '../l
 import {listPage, listPageControls, attachListPagination} from './patient.js';
 import {apiRequest, confirmDialog, escapeHtml, renderSkeleton} from '../api.js';
 import {CODE_HINT, setupStudioValidation, validateOptions} from './studio-validation.js';
+import {templateBanner} from './template-preview.js';
 import {clearDirtyGuard, focusHeadingOrMain, setDirtyGuard} from '../router.js';
 
 const endpoint = '/api/templates/studio';
@@ -62,12 +63,12 @@ export async function renderTemplateStudio(root) {
   }
 
   function templateFields(template) {
-    return `<label>Tên mẫu <input name="name" maxlength="200" required placeholder="Khám da liễu" value="${escapeHtml(template?.name || '')}" /></label>
-      ${template ? '' : `<div><label>Mã mẫu <input name="code" maxlength="50" autocapitalize="characters" spellcheck="false" required placeholder="KHAM_DA_LIEU" aria-describedby="studio-code-hint" /></label>
+    return `<label class="tws-name">Tên mẫu <input name="name" maxlength="200" required placeholder="Khám da liễu" value="${escapeHtml(template?.name || '')}" /></label>
+      ${template ? '' : `<div class="tws-code"><label>Mã mẫu <input name="code" maxlength="50" autocapitalize="characters" spellcheck="false" required placeholder="KHAM_DA_LIEU" aria-describedby="studio-code-hint" /></label>
         <small id="studio-code-hint" class="muted">${CODE_HINT} Ví dụ: KHAM_DA_LIEU.</small>
         <button type="button" data-suggest-code class="btn btn-outline btn-sm">Gợi ý mã từ tên</button></div>`}
-      <label>Mô tả <textarea name="description" maxlength="1000">${escapeHtml(template?.description || '')}</textarea></label>
-      <label><input name="shared" type="checkbox" ${template?.shared?'checked':''} /> Chia sẻ mẫu cho cơ sở y tế</label>`;
+      <label class="tws-description">Mô tả <textarea name="description" maxlength="1000">${escapeHtml(template?.description || '')}</textarea></label>
+      <label class="tws-sharing"><input name="shared" type="checkbox" ${template?.shared?'checked':''} /> Chia sẻ mẫu cho cơ sở y tế</label>`;
   }
 
   function questionFields(question,sectionId) {
@@ -98,17 +99,18 @@ export async function renderTemplateStudio(root) {
     const alert = '<div id="studio-error" class="inline-notice notice-danger" role="alert" hidden></div>';
     if (!selected) {
       const rows=Array.isArray(response.data)?response.data:[];
-      root.innerHTML=`<div class="page-header"><h1 class="page-title">Mẫu khám của tôi</h1></div>${alert}
-        <div class="card"><label class="field">Tìm mẫu khám <input id="studio-search" type="search" maxlength="100" autocomplete="off" placeholder="Tên, mã, mô tả, phiên bản hoặc trạng thái"></label></div>
-        <div id="studio-list"></div><form id="studio-new" class="card form-stack"><h2 class="card-title">Tạo bản nháp</h2>${templateFields(null)}
+      root.innerHTML=`<header class="tws-catalog-heading"><span class="tws-kicker">Công cụ bác sĩ</span><h1 class="page-title">Mẫu khám của tôi</h1>
+        <p>Tổ chức câu hỏi và xem trước phiếu dùng trong buổi khám.</p></header>${alert}
+        <section class="card tws-card tws-catalog"><div class="tws-list-head"><h2 class="card-title">Danh sách mẫu khám</h2>
+        <label class="field">Tìm mẫu khám <input id="studio-search" type="search" maxlength="100" autocomplete="off" placeholder="Tên, mã, mô tả, phiên bản hoặc trạng thái"></label></div>
+        <div id="studio-list"></div></section><form id="studio-new" class="card tws-card tws-template-form form-stack"><h2 class="card-title">Tạo bản nháp</h2>${templateFields(null)}
         <button type="submit" class="btn btn-primary">Tạo mẫu</button></form>`;
       const out=root.querySelector('#studio-list'),field=root.querySelector('#studio-search');
       const draw=(q)=>{
         const filtered=rows.filter(t=>matchesSearch(q,t.name,t.code,t.description,t.version,t.status,statuses[t.status]));
         const page=listPage(filtered,catalogPage,catalogPageSize);catalogPage=page.current;
-        out.innerHTML=`<div class="card card-list">${page.items.length?page.items.map(t=>`<div class="list-card">
-          <button type="button" class="btn btn-outline" data-studio-open="${escapeHtml(t.id)}">${escapeHtml(t.name)}</button>
-          <span>${escapeHtml(t.code)} · v${escapeHtml(t.version)} · ${escapeHtml(statuses[t.status])}</span></div>`).join(''):`<p>${q?'Không tìm thấy mẫu phù hợp.':'Chưa có mẫu khám.'}</p>`}</div>
+        out.innerHTML=`<div class="tws-catalog-items">${page.items.length?page.items.map(t=>`<button type="button" class="tws-catalog-row" data-studio-open="${escapeHtml(t.id)}">
+          <strong>${escapeHtml(t.name)}</strong><span>${escapeHtml(t.code)} · v${escapeHtml(t.version)} · ${escapeHtml(statuses[t.status] || t.status)}</span><img class="tws-next" src="/figma-ui/template-next.svg" alt="" width="18" height="18"></button>`).join(''):`<p>${q?'Không tìm thấy mẫu phù hợp.':'Chưa có mẫu khám.'}</p>`}</div>
           ${listPageControls(page,'studio','Phân trang mẫu khám')}`;
         attachListPagination(out,'studio',d=>catalogPage+=d,()=>draw(q));
         out.querySelectorAll('[data-studio-open]').forEach(b=>b.addEventListener('click',async()=>{
@@ -155,26 +157,29 @@ export async function renderTemplateStudio(root) {
         };
         const sections=pageOf('studio-sections',template.sections,4,'Phân trang các phần của mẫu');
         const questions=new Map(sections.items.map(s=>[s,pageOf('studio-qs-'+template.sections.indexOf(s),s.questions,8,'Phân trang câu hỏi: '+s.title,'questions:'+s.section_id)]));
-        root.innerHTML = `<div class="back-bar"><button type="button" class="btn btn-outline" id="studio-back">← Danh sách mẫu</button></div>
-          <div class="page-header"><h1 class="page-title">${escapeHtml(template.name)}</h1><p>${escapeHtml(template.code)} · v${escapeHtml(template.version)} · ${escapeHtml(statuses[template.status])}</p></div>${alert}
-          <div class="page-actions">
+        root.innerHTML = `<div class="back-bar tws-back"><button type="button" class="btn btn-outline" id="studio-back">← Danh sách mẫu</button></div>
+          ${templateBanner('Mẫu khám của tôi',template.name,`${template.code} · v${template.version}`,statuses[template.status] || template.status,template.status)}${alert}
+          <div class="page-actions tws-actions">
             ${draft ? '<button type="button" class="btn btn-primary" data-studio-action="publish">Phát hành</button><button type="button" class="btn btn-danger-soft" data-studio-action="delete">Xóa bản nháp</button>' :
               `<button type="button" class="btn btn-primary" data-studio-action="version">Tạo phiên bản mới</button>${template.status==='DANG_DUNG'?'<button type="button" class="btn btn-outline" data-studio-action="archive">Ngừng dùng</button>':''}`}
           </div>
-          ${draft ? `<form id="studio-metadata" class="card form-stack">${templateFields(template)}<button type="submit" class="btn btn-outline">Lưu thông tin</button></form>` : ''}
-          ${sections.items.map(s=>`<section class="card"><h2 class="card-title">${escapeHtml(s.title)}</h2>
+          <div class="${draft ? 'tws-draft' : 'tws-sections'}">
+          ${draft ? `<form id="studio-metadata" class="card tws-card tws-template-form form-stack"><h2 class="card-title">Thông tin mẫu</h2>${templateFields(template)}<button type="submit" class="btn btn-outline">Lưu thông tin</button></form><div class="tws-draft-sections"><h2 class="tws-draft-title">Phần và câu hỏi</h2>` : ''}
+          ${sections.items.map(s=>`<section class="card tws-card tws-section"><h2 class="card-title">${escapeHtml(s.title)}</h2>
             ${draft ? `<form id="studio-section-${s.section_id}" class="form-stack"><label>Tên phần <input required maxlength="200" name="title" value="${escapeHtml(s.title)}" /></label>
               <button type="submit" class="btn btn-outline">Lưu phần</button></form>` : ''}
             <div class="card-list">${questions.get(s).items.map(q=>draft ? `<details class="list-card"><summary>${escapeHtml(q.question_text)}</summary>
               <form id="studio-question-${q.id}" class="form-stack" data-question-type="${escapeHtml(q.type_question)}">${questionFields(q)}<button type="submit" class="btn btn-outline">Lưu câu hỏi</button></form>
               <button type="button" class="btn btn-danger-soft" data-studio-remove="questions/${q.id}">Xóa câu hỏi</button></details>` :
-              `<div class="list-card"><strong>${escapeHtml(q.question_text)}</strong>${q.options.length?`<ul>${q.options.map(o=>`<li>${escapeHtml(o.option_text)}</li>`).join('')}</ul>`:''}</div>`).join('')}</div>
+              `<div class="list-card"><strong>${escapeHtml(q.question_text)}</strong>${q.options?.length?`<ul>${q.options.map(o=>`<li>${escapeHtml(o.option_text)}</li>`).join('')}</ul>`:''}</div>`).join('')}</div>
             ${questions.get(s).nav}
             ${draft ? `<details><summary>Thêm câu hỏi</summary><form id="studio-new-question-${s.section_id}" class="form-stack">${questionFields(null,s.section_id)}
               <button type="submit" class="btn btn-outline">Thêm câu hỏi</button></form></details>
               <button type="button" class="btn btn-danger-soft" data-studio-remove="sections/${s.section_id}">Xóa phần</button>` : ''}</section>`).join('')}
+          ${!sections.items.length && !draft ? '<p class="tws-empty">Mẫu chưa có phần câu hỏi.</p>' : ''}
+          ${!draft ? '</div>' : ''}
           ${sections.nav}
-          ${draft ? '<form id="studio-new-section" class="card form-stack"><label>Tên phần mới <input name="title" maxlength="200" required /></label><button type="submit" class="btn btn-outline">Thêm phần</button></form>' : ''}`;
+          ${draft ? '<form id="studio-new-section" class="card tws-card form-stack"><label>Tên phần mới <input name="title" maxlength="200" placeholder="Nhập tên phần" required /></label><button type="submit" class="btn btn-primary">Thêm phần</button></form></div></div>' : ''}`;
         restoreForms(); // before validators initialize type-dependent controls
         for(const [key,stateKey] of pagers) attachListPagination(root,key,delta=>{
           rememberForms();

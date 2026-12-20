@@ -68,6 +68,26 @@ export function normalizeProfileUser(raw) {
   };
 }
 
+// Reuse the Figma eye control, scoped to the associated password field.
+function bindPasswordReveals(container) {
+  container.querySelectorAll('.auth-password').forEach(group => {
+    const input = group.querySelector('input[type="password"]');
+    if (!input) return;
+    let toggle = group.querySelector('button');
+    if (!toggle) {
+      group.insertAdjacentHTML('beforeend','<button type="button" class="auth-password-toggle" aria-label="Hiện mật khẩu" aria-pressed="false"><img src="/figma-ui/eye.svg" width="17" height="17" alt=""></button>');
+      toggle = group.querySelector('button');
+    }
+    toggle.setAttribute('aria-controls', input.id);
+    toggle.addEventListener('click', () => {
+      const reveal = input.type === 'password';
+      input.type = reveal ? 'text' : 'password';
+      toggle.setAttribute('aria-label', reveal ? 'Ẩn mật khẩu' : 'Hiện mật khẩu');
+      toggle.setAttribute('aria-pressed', String(reveal));
+    });
+  });
+}
+
 export async function renderLoginView(root, onAuthSuccess) {
   clearDirtyGuard();
   const banner = authBannerMessage;
@@ -127,12 +147,7 @@ export async function renderLoginView(root, onAuthSuccess) {
   const pwdInput = root.querySelector('#login-password');
   const errBox = root.querySelector('#login-error');
 
-  root.querySelector('#btn-toggle-pwd').addEventListener('click', (e) => {
-    const isPwd = pwdInput.type === 'password';
-    pwdInput.type = isPwd ? 'text' : 'password';
-    e.currentTarget.setAttribute('aria-label', isPwd ? 'Ẩn mật khẩu' : 'Hiện mật khẩu');
-    e.currentTarget.setAttribute('aria-pressed', String(isPwd));
-  });
+  bindPasswordReveals(root);
 
   root.querySelector('#btn-go-signup').addEventListener('click', () => navigate('/signup'));
   root.querySelector('#btn-go-forgot').addEventListener('click', () => {
@@ -253,6 +268,7 @@ export async function renderSignupView(root) {
 
   focusHeadingOrMain();
   const form = root.querySelector('#signup-form');
+  bindPasswordReveals(form);
   mountQuickInputs(form,'#su-gender');
   form.addEventListener('input', () => {
     dirty = true;
@@ -451,6 +467,7 @@ export async function renderForgotPasswordView(root) {
     `;
     focusHeadingOrMain();
 
+    bindPasswordReveals(root);
     const otpEl = root.querySelector('#fp-otp');
     const pwdEl = root.querySelector('#fp-newpwd');
     const confEl = root.querySelector('#fp-confirm');
@@ -479,6 +496,7 @@ export async function renderForgotPasswordView(root) {
         body: { phone: forgotFlowState.phone },
         skipAuth: true,
       });
+      if (!btn.isConnected) return;
       btn.disabled = false;
       if (res.ok) {
         statusEl.textContent = 'Đã gửi lại mã OTP mới. Mã cũ đã bị hủy, vui lòng nhập mã mới nhất.';
@@ -554,7 +572,10 @@ export async function renderProfileView(root, onUserUpdated) {
   clearDirtyGuard();
   root.innerHTML = renderSkeleton('Đang tải hồ sơ cá nhân...');
 
+  const owner = appState.user;
+  const skeleton = root.firstElementChild;
   const res = await apiRequest('/api/profile');
+  if (root.firstElementChild !== skeleton || window.location.pathname !== '/profile' || appState.user !== owner) return;
   if (!res.ok) {
     root.innerHTML = `
       <div class="back-bar"><button type="button" id="btn-prof-err-back" class="btn btn-outline btn-sm">← Quay lại</button></div>
@@ -567,6 +588,7 @@ export async function renderProfileView(root, onUserUpdated) {
   appState.user = normalizeProfileUser(res.data);
   onUserUpdated();
 
+  const profileOwner = appState.user;
   // Resolve staff facility names if staff has assignment IDs
   let facilityLabel = '';
   if (appState.user.branchId) {
@@ -575,6 +597,7 @@ export async function renderProfileView(root, onUserUpdated) {
       appState.user.departmentId ? apiRequest(`/api/departments/${encodeURIComponent(appState.user.departmentId)}`) : Promise.resolve({ ok: false }),
       appState.user.roomId ? apiRequest(`/api/rooms/${encodeURIComponent(appState.user.roomId)}`) : Promise.resolve({ ok: false }),
     ]);
+    if (root.firstElementChild !== skeleton || window.location.pathname !== '/profile' || appState.user !== profileOwner) return;
     facilityLabel = [
       brRes.ok ? brRes.data.name : `Chi nhánh #${appState.user.branchId}`,
       depRes.ok ? depRes.data.name : appState.user.departmentId ? `Khoa #${appState.user.departmentId}` : '',
@@ -592,49 +615,37 @@ export async function renderProfileView(root, onUserUpdated) {
     setDirtyGuard(() => mode !== 'view' && dirty);
 
     if (mode === 'view') {
+      const dataGroup = (label, pairs) => `<section class="md-person-section"><h2>${label}</h2><dl class="md-person-fields">
+        ${pairs.map(([k,v])=>`<div><dt>${k}</dt><dd>${escapeHtml(v || 'Chưa cập nhật')}</dd></div>`).join('')}
+      </dl></section>`;
       root.innerHTML = `
-        <div class="back-bar">
-          <button type="button" id="btn-profile-back" class="btn btn-outline btn-sm">← Quay lại</button>
-        </div>
-        <div class="page-header">
-          <div class="page-header-left">
-            <h1 class="page-title">Hồ sơ cá nhân</h1>
-            <p class="page-subtitle">Xem thông tin liên hệ và quản lý cài đặt tài khoản.</p>
+        <div class="md-person-page">
+          <div class="back-bar"><button type="button" id="btn-profile-back" class="btn btn-outline btn-sm">← Quay lại</button></div>
+          <div class="md-copy-heading"><p>Tài khoản</p><h1 class="page-title">Hồ sơ cá nhân</h1>
+            <span>Cập nhật thông tin hiển thị và phương thức liên hệ.</span></div>
+          <div class="md-person-card">
             <div class="md-profile-photo"></div>
+            ${dataGroup('Thông tin cá nhân', [['Họ và tên',u.name],['Năm sinh',u.yearOfBirth],['Giới tính',u.genderLabel],['Địa chỉ',[u.hamletAddress,u.communeAddress,u.cityAddress].filter(Boolean).join(', ')]])}
+            <section class="md-person-section"><h2>Tài khoản và liên hệ</h2><dl class="md-person-fields">
+              <div><dt>Số điện thoại</dt><dd class="md-phone-pair"><span id="md-private-phone">${escapeHtml(u.phone ? u.phoneMasked : 'Chưa cập nhật')}</span>${u.phone ? '<button class="btn btn-ghost btn-sm" type="button" id="md-phone-reveal" aria-pressed="false" aria-controls="md-private-phone">Hiện số</button>' : ''}</dd></div>
+              <div><dt>Vai trò</dt><dd>${escapeHtml(u.roleLabel)}</dd></div>
+              ${facilityLabel ? `<div><dt>Phân công cơ sở</dt><dd>${escapeHtml(facilityLabel)}</dd></div>` : ''}
+            </dl></section>
+            ${u.role === 'patient' ? dataGroup('Hành chính và bảo hiểm', [['Nghề nghiệp',u.career],['Dân tộc',u.ethnic],['Số thẻ BHYT',u.healthInsuranceNumber],['BHYT có giá trị đến',u.healthInsuranceValidate ? u.healthInsuranceValidate.split('-').reverse().join('/') : '']])+
+              dataGroup('Liên hệ người nhà', [['Họ tên và địa chỉ người nhà',u.nextOfKinName],['Điện thoại người nhà',u.nextOfKinPhone]]) : ''}
+            <div class="md-person-actions">
+              <button type="button" id="btn-profile-pwd" class="btn btn-outline">Đổi mật khẩu</button>
+              <button type="button" id="btn-profile-edit" class="btn btn-primary">Chỉnh sửa</button>
+            </div>
           </div>
-          <div class="page-actions">
-            <button type="button" id="btn-profile-pwd" class="btn btn-outline">Đổi mật khẩu</button>
-            <button type="button" id="btn-profile-edit" class="btn btn-primary">Chỉnh sửa</button>
-          </div>
-        </div>
-        <div class="card">
-          <div class="kv-grid">
-            <div class="kv-item"><div class="kv-label">Họ và tên</div><div class="kv-value">${escapeHtml(u.name)}</div></div>
-            <div class="kv-item"><div class="kv-label">Vai trò</div><div class="kv-value">${escapeHtml(u.roleLabel)}</div></div>
-            <div class="kv-item"><div class="kv-label">Số điện thoại</div><div class="kv-value mono">${escapeHtml(u.phone)}</div></div>
-            <div class="kv-item"><div class="kv-label">Giới tính</div><div class="kv-value">${escapeHtml(u.genderLabel)}</div></div>
-            <div class="kv-item"><div class="kv-label">Năm sinh</div><div class="kv-value">${escapeHtml(u.yearOfBirth || '—')}</div></div>
-            <div class="kv-item"><div class="kv-label">Địa chỉ</div><div class="kv-value">${escapeHtml([u.hamletAddress, u.communeAddress, u.cityAddress].filter(Boolean).join(', ') || '—')}</div></div>
-            ${
-              facilityLabel
-                ? `<div class="kv-item"><div class="kv-label">Phân công cơ sở</div><div class="kv-value">${escapeHtml(facilityLabel)}</div></div>`
-                : ''
-            }
-            ${
-              u.role === 'patient'
-                ? `
-              <div class="kv-item"><div class="kv-label">Nghề nghiệp</div><div class="kv-value">${escapeHtml(u.career || '—')}</div></div>
-              <div class="kv-item"><div class="kv-label">Dân tộc</div><div class="kv-value">${escapeHtml(u.ethnic || '—')}</div></div>
-              <div class="kv-item"><div class="kv-label">Số thẻ BHYT</div><div class="kv-value">${escapeHtml(u.healthInsuranceNumber || '—')}</div></div>
-              <div class="kv-item"><div class="kv-label">BHYT có giá trị đến</div><div class="kv-value">${escapeHtml(u.healthInsuranceValidate ? u.healthInsuranceValidate.split('-').reverse().join('/') : '—')}</div></div>
-              <div class="kv-item"><div class="kv-label">Họ tên và địa chỉ người nhà</div><div class="kv-value">${escapeHtml(u.nextOfKinName || '—')}</div></div>
-              <div class="kv-item"><div class="kv-label">Điện thoại người nhà</div><div class="kv-value mono">${escapeHtml(u.nextOfKinPhone || '—')}</div></div>
-            `
-                : ''
-            }
-          </div>
-        </div>
-      `;
+        </div>`;
+      const phoneToggle = root.querySelector('#md-phone-reveal');
+      phoneToggle?.addEventListener('click', () => {
+        const reveal = phoneToggle.getAttribute('aria-pressed') !== 'true';
+        phoneToggle.setAttribute('aria-pressed', String(reveal));
+        phoneToggle.textContent = reveal ? 'Ẩn số' : 'Hiện số';
+        root.querySelector('#md-private-phone').textContent = reveal ? u.phone : u.phoneMasked;
+      });
       focusHeadingOrMain();
       attachProfilePhoto(root.querySelector('.md-profile-photo'), u, onUserUpdated);
       root.querySelector('#btn-profile-back').addEventListener('click', () => goBackToOrigin());
@@ -914,7 +925,7 @@ export async function renderNotificationsView(root, onUnreadChange) {
   let rangeError = '';
 
   const user = appState.user;
-  let list, searchInput, readFilter, opening = false;
+  let list, searchInput, readFilter, opening = false, markingAll = false;
   const inView = () => list?.isConnected && appState.user === user && window.location.pathname === '/notifications';
   const search = createLiveSearch({
     pending: () => {
@@ -987,6 +998,7 @@ export async function renderNotificationsView(root, onUnreadChange) {
     if (!cache.selectedId || !items.some((i) => String(i.id) === String(cache.selectedId))) {
       cache.selectedId = items[0] ? String(items[0].id) : null;
     }
+    updateInboxActions();
     renderResults();
     if (cache.scrollY) {
       window.scrollTo(0, cache.scrollY);
@@ -1002,12 +1014,22 @@ export async function renderNotificationsView(root, onUnreadChange) {
     ${pageProbeFailed?'<span class="muted" role="status">Chưa xác định được còn thông báo hay không. Nhấn Tải lại để thử lại.</span>':''}
   </nav>`;
 
+  function updateInboxActions() {
+    const count = appState.unreadCount;
+    const unread = root.querySelector('#noti-quick-unread');
+    if (!unread) return;
+    unread.textContent = count > 0 ? 'Chưa đọc · '+count : 'Chưa đọc';
+    unread.setAttribute('aria-pressed',String(cache.read === 'unread'));
+    root.querySelector('#noti-quick-all').setAttribute('aria-pressed',String(!cache.read || cache.read === 'all'));
+    root.querySelector('#noti-mark-all').disabled = markingAll || count === 0;
+  }
+
   const mount = () => {
     root.innerHTML = `
-      <div class="page-header">
-        <div class="page-header-left">
+      <div class="md-inbox-page"><div class="page-header">
+        <div class="page-header-left md-copy-heading"><p>Hộp thư</p>
           <h1 class="page-title">Hộp thư thông báo</h1>
-          <p class="page-subtitle">Hiển thị nội dung chung; dữ liệu lâm sàng chỉ mở trong hồ sơ sau khi xác minh quyền truy cập.</p>
+          <p class="page-subtitle">Xem các cập nhật liên quan đến hồ sơ và tài khoản. Mở hồ sơ để xem chi tiết được cấp quyền.</p>
         </div>
         <div class="page-actions">
           <button type="button" id="btn-noti-reload" class="btn btn-outline btn-sm">Tải lại</button>
@@ -1019,6 +1041,11 @@ export async function renderNotificationsView(root, onUnreadChange) {
 
       <div id="noti-push-status" class="inline-notice notice-info" role="status" ${pushStatusNote ? '' : 'hidden'}>${escapeHtml(pushStatusNote)}</div>
 
+      <div class="md-inbox-bar" role="group" aria-label="Trạng thái hộp thư">
+        <button type="button" class="md-inbox-chip" id="noti-quick-all" aria-pressed="true">Tất cả</button>
+        <button type="button" class="md-inbox-chip" id="noti-quick-unread" aria-pressed="false">Chưa đọc</button>
+        <button type="button" id="noti-mark-all" class="btn btn-outline btn-sm">Đánh dấu tất cả đã đọc</button>
+      </div>
       <form class="card filter-bar" id="noti-search" role="search" aria-label="Tìm trong hộp thư">
         <div class="field">
           <label for="noti-keyword">Tìm trong hộp thư</label>
@@ -1034,15 +1061,46 @@ export async function renderNotificationsView(root, onUnreadChange) {
         ${dateRangeMarkup('noti-sent',{from:cache.dateFrom,to:cache.dateTo},'Ngày gửi (giờ Việt Nam)')}
         <button type="button" id="noti-clear" class="btn btn-outline btn-sm">Xóa bộ lọc</button>
       </form>
-      <div id="noti-results"></div>`;
+      <div id="noti-results"></div></div>`;
     list = root.querySelector('#noti-results');
+    list.addEventListener('inbox-all-read', () => { if (inView()) { updateInboxActions(); void load(true); } });
     searchInput = root.querySelector('#noti-keyword');
     readFilter = root.querySelector('#noti-read-filter');
     readFilter.value = cache.read || 'all';
 
+    updateInboxActions();
+    for (const [id,value] of [['#noti-quick-all','all'],['#noti-quick-unread','unread']]) {
+      root.querySelector(id).addEventListener('click', () => {
+        if (readFilter.value === value) return;
+        readFilter.value = value;
+        void applyFilters(true);
+      });
+    }
+    root.querySelector('#noti-mark-all').onclick = async (event) => {
+      if (!inView() || markingAll || opening) return;
+      const button = event.currentTarget;
+      markingAll = true;
+      updateInboxActions();
+      button.setAttribute('aria-busy','true');
+      try {
+        const result = await apiRequest('/api/notifications/read-all', {method:'PUT',body:{},signal:AbortSignal.timeout(10000)});
+        if (!inView()) return;
+        if (!result.ok) { showToast('Chưa đánh dấu được tất cả thông báo. Hãy thử lại.', 'error'); return; }
+        appState.unreadCount = 0;
+        onUnreadChange();
+        showToast('Đã đánh dấu tất cả thông báo là đã đọc.', 'success');
+        await load(true);
+      } finally {
+        markingAll = false;
+        button.removeAttribute('aria-busy');
+        if (inView()) updateInboxActions();
+      }
+    };
+
     function applyFilters(immediate = false) {
       cache.keyword = searchInput.value.trim();
       cache.read = readFilter.value;
+      updateInboxActions();
       cache.page = 1;
       cache.selectedId = null;
       cache.scrollY = 0;
@@ -1124,6 +1182,7 @@ export async function renderNotificationsView(root, onUnreadChange) {
     });
   };
   const renderResults = () => {
+    updateInboxActions();
     const selected = items.find((i) => String(i.id) === String(cache.selectedId)) || null;
     const targetRecordId = notificationDestination(selected).recordId;
     list.setAttribute('aria-busy','false');
@@ -1132,7 +1191,7 @@ export async function renderNotificationsView(root, onUnreadChange) {
         items.length === 0
           ? `<div class="card"><div class="empty-state">${filtered() ? 'Không có thông báo phù hợp.' : `Chưa có thông báo nào ở trang ${cache.page}.`}</div>${pageControls()}</div>`
           : `
-        <div class="split-grid">
+        <div class="split-grid md-inbox-content">
           <div class="card">
             <div class="card-header">
               <h2 class="card-title">Danh sách (Trang ${cache.page} · ${items.length} mục)</h2>
@@ -1144,11 +1203,12 @@ export async function renderNotificationsView(root, onUnreadChange) {
                   const isRead = !isUnreadNotification(n);
                   const display = notificationDisplay(n);
                   return `
-                    <div class="list-card ${String(n.id) === String(cache.selectedId) ? 'selected' : ''}" data-noti-select="${escapeHtml(n.id)}" tabindex="0" role="button">
+                    <div data-read-state="${isRead ? 'read' : 'unread'}" class="list-card ${String(n.id) === String(cache.selectedId) ? 'selected' : ''}" data-noti-select="${escapeHtml(n.id)}" tabindex="0" role="button">
                       <div class="list-card-row">
                         <strong>${escapeHtml(display.title)}</strong>
                         <span class="badge ${isRead ? 'badge-neutral' : 'badge-info'}">${isRead ? 'Đã đọc' : 'Chưa đọc'}</span>
                       </div>
+                      ${display.message ? `<p class="md-inbox-excerpt">${escapeHtml(display.message)}</p>` : ''}
                       <div class="muted">${display.context ? escapeHtml(display.context)+' · ' : ''}${escapeHtml(formatInboxSentAt(n.created_at))}</div>
                     </div>
                   `;

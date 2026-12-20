@@ -1,5 +1,4 @@
 import { apiRequest, escapeHtml, formatTime, showToast } from './api.js';
-import { icon } from './ui-kit.js';
 import { isUnreadNotification, notificationDisplay, readUnreadCount } from './notification-links.js';
 
 const byId = (id) => document.getElementById(id);
@@ -35,8 +34,7 @@ export function createHeaderPopovers({ getUser, openProfile, openInbox, openItem
     preview.innerHTML = items.slice(0, 5).map((item, i) => {
       const display = notificationDisplay(item);
       const when = escapeHtml(formatTime(item.created_at));
-      return `<button type="button" class="md-notification-item" data-open-notification="${i}">
-        <span class="md-notification-glyph" aria-hidden="true">${icon(display.tab === 'labs' ? 'chart' : 'record')}</span>
+      return `<button type="button" class="md-notification-item" data-read-state="${isUnreadNotification(item) ? 'unread' : 'read'}" data-open-notification="${i}">
         <span class="md-notification-label"><strong>${escapeHtml(display.title)}</strong>
           ${display.message ? `<span class="md-notification-message">${escapeHtml(display.message)}</span>` : ''}
           <small>${display.context ? escapeHtml(display.context)+' · ' : ''}${when}</small></span>
@@ -72,6 +70,7 @@ export function createHeaderPopovers({ getUser, openProfile, openInbox, openItem
         return;
       }
       updateUnread(0);
+      byId('noti-results')?.dispatchEvent(new Event('inbox-all-read'));
       preview.querySelectorAll('.md-unread-dot').forEach(dot => dot.remove());
       showToast('Đã đánh dấu tất cả thông báo là đã đọc.', 'success');
     } finally {

@@ -1,3 +1,4 @@
+import { renderAdminOverviewView } from './views/admin-overview.js';
 import { setupShell, syncShell } from './shell-kit.js';
 import { contactLink, icon } from './ui-kit.js';
 import { isUnreadNotification, markNotificationRead, notificationDestination, openRecordNotification, readUnreadCount } from './notification-links.js';
@@ -38,6 +39,7 @@ import {
   renderAdminTemplateDetailView,
 } from './views/admin.js';
 import {
+  renderPatientOverviewView,
   renderPatientRecordsView,
   renderIntakeFlowView,
   renderImageLibraryView,
@@ -78,6 +80,7 @@ function openProfile() {
 function getRoleNavItems(role) {
   if (role === 'admin') {
     return [
+      { path: '/admin/overview', label: 'Tổng quan' },
       { path: '/admin/facilities', label: 'Cơ sở y tế' },
       { path: '/admin/users', label: 'Tài khoản & Phân công' },
       { path: '/admin/roles', label: 'Vai trò & Quyền' },
@@ -87,6 +90,7 @@ function getRoleNavItems(role) {
   }
   if (role === 'patient') {
     return [
+      { path: '/patient/overview', label: 'Tổng quan' },
       { path: '/patient/records', label: 'Hồ sơ của tôi' },
       { path: '/patient/tracking/uas7', label: 'Theo dõi · UAS7' },
       { path: '/patient/tracking/lesions', label: 'Theo dõi · Tổn thương' },
@@ -111,10 +115,16 @@ function getRoleNavItems(role) {
 }
 
 const navGlyph = {
-  '/patient/records':'record', '/patient/tracking/uas7':'chart', '/patient/tracking/lesions':'layers',
+  '/patient/overview':'chart', '/patient/records':'record', '/patient/tracking/uas7':'chart', '/patient/tracking/lesions':'layers',
   '/care/prescriptions':'record', '/care/labs':'chart', '/staff/queue':'queue',
   '/staff/patients':'search', '/staff/templates':'record', '/admin/facilities':'building',
-  '/admin/users':'team', '/admin/roles':'shield', '/admin/templates':'record'
+  '/admin/overview':'chart', '/admin/users':'team', '/admin/roles':'shield', '/admin/templates':'record'
+};
+const patientCopyIcons = {
+  '/patient/overview': 'home',
+  '/patient/records': 'folder',
+  '/patient/tracking/uas7': 'pulse',
+  '/patient/tracking/lesions': 'photo',
 };
 const adminIcons = {
   '/admin/users': 'users',
@@ -133,10 +143,22 @@ function sectionLabel(path) {
   if (path.startsWith('/patient/tracking/')) return 'Theo dõi';
   if (path.startsWith('/staff/patients/')) return 'Lịch sử khám';
   if (path.startsWith('/admin/templates/')) return 'Chi tiết mẫu';
-  return ({ '/patient/records':'Tổng quan', '/staff/queue':'Tiếp nhận', '/library':'Hình ảnh',
-    '/notifications':'Hộp thư', '/profile':'Tài khoản', '/admin/facilities':'Tổ chức',
+  return ({ '/patient/overview':'Tổng quan', '/patient/records':'Hồ sơ của tôi', '/staff/queue':'Tiếp nhận', '/library':'Hình ảnh',
+    '/notifications':'Hộp thư', '/profile':'Tài khoản', '/admin/overview':'Tổng quan', '/admin/facilities':'Tổ chức',
     '/admin/users':'Tài khoản', '/admin/roles':'Phân quyền', '/admin/templates':'Biểu mẫu',
     '/staff/templates':'Biểu mẫu', '/staff/patients':'Tra cứu' })[path] || 'Chi tiết';
+}
+// The shared Figma shell is used on represented clinical screens only.
+const copyWorkspaceTitles = Object.freeze({
+  patient: 'Cổng bệnh nhân',
+  doctor: 'Không gian bác sĩ',
+  nurse: 'Không gian điều dưỡng',
+  admin: 'Không gian quản trị',
+});
+function hasCopyWorkspace(role, path) {
+  if (!['patient', 'doctor', 'nurse'].includes(role)) return false;
+  return path === '/profile' || path === '/notifications' ||
+    /^\/(?:patient\/(?:overview|records|intake(?:\/[^/]+)?|tracking\/(?:uas7|lesions))|staff\/(?:queue|patients(?:\/[^/]+)?|templates)|records\/[^/]+)$/.test(path);
 }
 function syncHeader(currentPath) {
   popovers.close(true);
@@ -148,6 +170,8 @@ function syncHeader(currentPath) {
   context.hidden = !user;
   appShell.classList.toggle('is-public', !user);
   appShell.classList.toggle('is-admin', user?.role === 'admin');
+  const copyWorkspace = hasCopyWorkspace(user?.role, currentPath);
+  appShell.classList.toggle('is-copy-workspace', copyWorkspace);
   if (!user) {
     appHeader.hidden = true;
     navLinksEl.replaceChildren();
@@ -155,7 +179,10 @@ function syncHeader(currentPath) {
   }
 
   appHeader.hidden = false;
-  if (user.role === 'admin') {
+  if (user.role === 'admin' || copyWorkspace) {
+    const workspaceTitle = copyWorkspaceTitles[user.role];
+    document.getElementById('toolbar-workspace-label').textContent = workspaceTitle;
+    document.getElementById('sidebar-workspace-label').textContent = workspaceTitle;
     document.getElementById('admin-toolbar-date-text').textContent = adminDateFormat.format(new Date());
     document.getElementById('admin-toolbar-section').textContent =
       items.find(({ path }) => currentPath === path || currentPath.startsWith(path + '/'))?.label || sectionLabel(currentPath);
@@ -174,9 +201,11 @@ function syncHeader(currentPath) {
     .map((it) => {
       const isActive = currentPath === it.path || (it.path !== '/' && currentPath.startsWith(`${it.path}/`));
       const adminIcon = user.role === 'admin' && adminIcons[it.path];
+      const patientIcon = copyWorkspace && user.role === 'patient' && patientCopyIcons[it.path];
+      const navImage = adminIcon ? `admin-nav-${adminIcon}` : patientIcon ? `copy-patient-${patientIcon}` : null;
       return `
         <button type="button" class="nav-item ${isActive ? 'active' : ''}" ${isActive ? 'aria-current="page"' : ''} data-nav-path="${escapeHtml(it.path)}">
-          ${adminIcon ? `<img class="admin-nav-icon" src="${new URL(`./figma-ui/admin-nav-${adminIcon}.svg`, import.meta.url).href}" width="18" height="18" alt="">` : icon(navGlyph[it.path])}<span>${escapeHtml(it.label)}</span>
+          ${navImage ? `<img class="admin-nav-icon" src="${new URL(`./figma-ui/${navImage}.svg`, import.meta.url).href}" width="18" height="18" alt="">` : icon(navGlyph[it.path])}<span>${escapeHtml(it.label)}</span>
         </button>
       `;
     })
@@ -309,6 +338,10 @@ async function renderPage(pathname, { forceReadback = false } = {}) {
   }
 
   // Admin routes
+  if (path === '/admin/overview') {
+    if (appState.user.role !== 'admin') return renderAccessDenied(path);
+    return renderAdminOverviewView(viewRoot);
+  }
   if (path === '/admin/facilities') {
     if (appState.user.role !== 'admin') return renderAccessDenied(path);
     return renderAdminFacilitiesView(viewRoot);
@@ -332,6 +365,10 @@ async function renderPage(pathname, { forceReadback = false } = {}) {
   }
 
   // Patient routes
+  if (path === '/patient/overview') {
+    if (appState.user.role !== 'patient') return renderAccessDenied(path);
+    return renderPatientOverviewView(viewRoot);
+  }
   if (path === '/patient/records') {
     if (appState.user.role !== 'patient') return renderAccessDenied(path);
     return renderPatientRecordsView(viewRoot);

@@ -44,6 +44,10 @@ const notBlank = value => value !== null && value !== undefined && String(value)
 const calendarDate = value => { if (!notBlank(value)) return ''; const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value)); return m ? m[3]+'/'+m[2]+'/'+m[1] : String(value); };
 const sexLabel = value => ({Nam:'Nam',Nu:'Nữ',male:'Nam',female:'Nữ',khac:'Khác'})[value] || value;
 const mustFill = q => [true,1,'1','true'].includes(q?.is_required);
+const staffPulseIcon = new URL('../figma-ui/staff-pulse.svg', import.meta.url).href;
+const staffPhotoIcon = new URL('../figma-ui/staff-photo.svg', import.meta.url).href;
+const staffFileIcon = new URL('../figma-ui/staff-file.svg', import.meta.url).href;
+const staffAsset = src=>`<span class="md-staff-list-icon" aria-hidden="true"><img src="${src}" alt=""></span>`;
 const readResult = lab => lab.result_value != null && String(lab.result_value).trim() !== '';
 const progress = ([done, total]) => total > 0 ? `<span class="rec-progress" data-progress="${done === total ? 'complete' : done ? 'partial' : 'empty'}"
   title="Đã ghi nhận ${done} trên ${total}"><span class="sr-only">Đã ghi nhận </span>${done}/${total}</span>` : '';
@@ -60,6 +64,7 @@ export async function renderClinicalRecordView(root, recordId) {
   clearDirtyGuard();
   const origin = getCurrentOrigin() || getDefaultFallbackOrigin(appState.user.role);
   const recKey = String(recordId);
+  const staffRecord = appState.user.role === 'doctor';
   const editEncounterOnOpen=appState.nativeSchema && appState.user.role==='doctor' && window.history.state?.editEncounterOnOpen===recKey;
   if(editEncounterOnOpen)patchCurrentHistoryState({editEncounterOnOpen:null});
   const related = origin?.related?.recordId === recKey ? origin.related : null;
@@ -871,17 +876,31 @@ export async function renderClinicalRecordView(root, recordId) {
     if (activeTab === 'overview') {
       tabBodyHtml = `
         ${!perms.isAdminAuditOnly?`<div class="cw-intro"><div><span class="care-kicker">Không gian khám</span><strong>Thông tin lần khám & phiếu chuyên môn</strong></div>${openFormAction}</div>`:''}
-        ${detailProfile}
-        ${sectionChecklist}
-        <div class="rec-overview">
-          <section class="card">
-            <div class="card-header"><h2 class="card-title">Mốc thời gian</h2><small class="muted">Giờ Việt Nam (UTC+7)</small></div>
+        ${staffRecord ? '' : detailProfile}
+        ${staffRecord ? '' : sectionChecklist}
+        <div class="rec-overview ${staffRecord?'md-staff-visit-overview':''}">
+          <section class="card md-staff-timeline">
+            <div class="card-header"><h2 class="card-title">${staffRecord?'Dòng thời gian':'Mốc thời gian'}</h2><small class="muted">Giờ Việt Nam (UTC+7)</small></div>
             <dl class="rec-milestones">
               <div><dt>Tạo hồ sơ</dt><dd>${escapeHtml(formatMilestone(record.created_at))}</dd></div>
               <div><dt>Cập nhật gần nhất</dt><dd>${escapeHtml(formatMilestone(record.updated_at))}</dd></div>
               ${record.completed_at ? `<div><dt>Hoàn tất hồ sơ</dt><dd>${escapeHtml(formatMilestone(record.completed_at))}</dd></div>` : ''}
             </dl>
           </section>
+          ${staffRecord && eligibleTracking && uas7WeekApi ? `<section class="card md-staff-uas-summary">
+            <div class="card-header"><h2 class="card-title">Theo dõi UAS7</h2></div>
+            ${(() => {
+              const week=buildUas7WeekModel(appState.viewCache.uas7.startDate,uas7WeekApi);
+              return `<p class="muted">${week.days.filter(d=>d.recorded).length}/7 ngày đã ghi trong tuần đang xem</p>
+                <strong class="md-staff-uas-total">${week.isCompleteWeek && Number.isFinite(week.weekScore) ? escapeHtml(String(week.weekScore))+' / 42' : 'Chưa đủ dữ liệu tuần'}</strong>
+                <ul class="md-staff-uas-bars" aria-label="Điểm theo ngày">
+                  ${week.days.map((d,i)=>`<li><span class="sr-only">${escapeHtml(calendarDate(d.date))}: ${d.recorded?escapeHtml(String(d.total))+' điểm':'chưa ghi'}</span>
+                    <div class="md-staff-uas-column" aria-hidden="true"><i style="--md-uas-height:${Math.min(100,Math.max(0,(Number(d.total)||0)*100/6))}%"></i></div>
+                    <small aria-hidden="true">${escapeHtml(calendarDate(d.date).slice(0,5)) || String(i+1)}</small></li>`).join('')}
+                </ul>
+                <button type="button" class="btn btn-outline btn-sm" data-md-open-uas7>Xem nhật ký UAS7</button>`;
+            })()}
+          </section>` : ''}
           ${record.status === 'completed' || record.instructions?.trim() ? `
             <section class="card">
               <div class="card-header"><h2 class="card-title">Hướng dẫn sau khám</h2></div>
@@ -890,6 +909,7 @@ export async function renderClinicalRecordView(root, recordId) {
           ` : ''}
           ${perms.isAdminAuditOnly ? `<div class="inline-notice notice-info">Tài khoản Quản trị chỉ xem tổng quan và thực hiện các thao tác quản trị được cấp quyền.</div>` : ''}
         </div>
+        ${staffRecord ? detailProfile + sectionChecklist : ''}
       `;
     } else if (activeTab === 'answers') {
       if (subMode === 'edit_answers') {
@@ -916,13 +936,19 @@ export async function renderClinicalRecordView(root, recordId) {
           }else html=`<textarea rows="2" maxlength="2000" id="${id}" data-ea-kind="text" data-ea-qid="${qkey}"${mustFill(q) ? '' : ' data-empty-note placeholder="Không có"'}>${escapeHtml(a.answer_text??'')}</textarea>`;
           return `<div class="field cw-field" data-required="${mustFill(q)}" data-saved="${wasSaved}">${label}${html}</div>`;
         };
-        tabBodyHtml=`<div class="cw-single">
+        const navSections=appState.nativeSchema ? sections.filter(sec=>sec.questions.length) : formGroups;
+        const sideNav=staffRecord && editorAllowed && navSections.length ? `<nav class="card md-staff-form-nav" aria-label="Nội dung phiếu">
+          <h3>Nội dung phiếu</h3><p class="muted">Mẫu khám chuyên môn</p>
+          ${navSections.map((sec,i)=>`<button type="button" class="md-staff-form-jump" data-md-encounter-jump="${i}"><span aria-hidden="true">${String(i+1).padStart(2,'0')}</span>${escapeHtml(sec.title)}</button>`).join('')}
+        </nav>` : '';
+        tabBodyHtml=`<div class="cw-single ${sideNav?'md-staff-edit-workspace':''}">${sideNav}
           ${editorAllowed?`<section class="card cw-template" aria-labelledby="cw-template-title"><span class="care-kicker">Mẫu bệnh án của hồ sơ</span>
           <h2 id="cw-template-title">Phiếu câu hỏi theo mẫu</h2><p>Tất cả các mục nằm trên cùng một trang. Có thể lưu phần đã điền trước khi hoàn tất hồ sơ.</p>
           <div id="ea-err" class="inline-notice notice-danger" role="alert" hidden></div>
           <form id="edit-ans-form"><div class="cw-toolbar"><span role="status" id="cw-required-count"></span><button type="button" class="btn btn-outline btn-sm" id="cw-next-blank">Đến câu bắt buộc còn trống</button></div>
           ${appState.nativeSchema ? renderEncounterSections(sections, savedClinical) :
             formGroups.map((sec,i)=>`<fieldset class="cw-template-group"><legend>${String(i+1).padStart(2,'0')} · ${escapeHtml(sec.title)}</legend><div class="cw-fields">${sec.questions.map(renderAnswerField).join('')}</div></fieldset>`).join('')}
+          ${sideNav && eligibleTracking && trackingDays.some(day=>day.recorded) ? `<aside class="md-staff-form-reminder"><img src="${staffPulseIcon}" alt="">Nhật ký bệnh nhân có dữ liệu UAS7 trong tuần đang xem.</aside>` : ''}
           <div class="cw-foot"><span id="cw-answer-status" role="status">Chưa có thay đổi</span><button type="submit" id="btn-ea-save" class="btn btn-primary">Lưu câu trả lời theo mẫu</button></div></form></section>`:''}
           <button type="button" class="btn btn-outline btn-sm" id="btn-ea-cancel">Quay lại câu trả lời đã lưu</button></div>`;
       } else {
@@ -1076,7 +1102,7 @@ export async function renderClinicalRecordView(root, recordId) {
                         const locations = pageRows('locations-'+ep.episode_id, ep.locations, 4, 'Phân trang vị trí của đợt tổn thương');
                         return `
                     <div class="list-card">
-                      <strong>${escapeHtml(ep.name)}</strong>
+                      <strong class="md-staff-icon-label">${staffRecord ? staffAsset(staffPhotoIcon) : ''}${escapeHtml(ep.name)}</strong>
                       <div class="muted">${escapeHtml(ep.description || '—')} · Tạo lúc ${formatTime(ep.created_at)}</div>
                       ${perms.canEditLesions ? `<div class="page-actions">
                         <button type="button" class="btn btn-outline btn-sm" data-rec-lesion-edit="${escapeHtml(ep.episode_id)}">Sửa đợt</button>
@@ -1213,7 +1239,7 @@ export async function renderClinicalRecordView(root, recordId) {
                       return `
                         <div class="list-card" ${targetLab && String(lab.lab_request_id) === targetLab ? 'data-notification-target tabindex="-1"' : ''}>
                           <div class="list-card-row">
-                            <strong>${escapeHtml(lab.test_name)}</strong>${targetLab && String(lab.lab_request_id) === targetLab ? ` <span class="badge badge-info">Chỉ định #${escapeHtml(targetLab)}</span>` : ''}
+                            <strong class="md-staff-icon-label">${staffRecord ? staffAsset(staffFileIcon) : ''}${escapeHtml(lab.test_name)}</strong>${targetLab && String(lab.lab_request_id) === targetLab ? ` <span class="badge badge-info">Chỉ định #${escapeHtml(targetLab)}</span>` : ''}
                             <span class="badge ${hasResult ? 'badge-ok' : 'badge-warn'}">${
                               hasResult ? 'Đã có kết quả' : 'Chờ kết quả'
                             }</span>
@@ -1249,6 +1275,7 @@ export async function renderClinicalRecordView(root, recordId) {
       : escapeHtml(doctorDisplay(record));
 
     root.innerHTML = `
+      ${staffRecord ? '<section class="md-staff-view md-staff-record">' : ''}
       <div class="back-bar">
         <button type="button" id="btn-record-back" class="btn btn-outline btn-sm">← ${escapeHtml(origin.label)}</button>
         <div class="page-actions">
@@ -1310,6 +1337,7 @@ export async function renderClinicalRecordView(root, recordId) {
       ${conflictBanner ? `<div class="inline-notice notice-warn" role="alert">${escapeHtml(conflictBanner)}</div>` : ''}
 
       <div id="record-tab-content" data-active-tab="${escapeHtml(activeTab)}" ${tabs.length > 1 ? `role="tabpanel" tabindex="0" aria-labelledby="rec-tab-${activeTab}"` : ''}>${tabBodyHtml}</div>
+      ${staffRecord ? '</section>' : ''}
     `;
 
     let retainedPageButton = null;
@@ -1359,6 +1387,30 @@ export async function renderClinicalRecordView(root, recordId) {
       activeTab = 'answers';
       subMode = 'edit_answers';
       await render(questionId);
+    });
+    root.querySelectorAll('[data-md-encounter-jump]').forEach(btn=>btn.addEventListener('click',()=>{
+      const sections=root.querySelectorAll('#edit-ans-form :is([data-encounter-section],.cw-template-group)');
+      const target=sections[Number(btn.dataset.mdEncounterJump)];
+      if (!target || target.hidden) return;
+      if (target.tagName === 'DETAILS') target.open=true;
+      const focus=target.querySelector('summary, input, select, textarea') || target;
+      if (focus === target) target.tabIndex=-1;
+      focus.focus({preventScroll:true});
+      target.scrollIntoView({block:'start'});
+    }));
+    const staffEditForm=root.querySelector('.md-staff-edit-workspace #edit-ans-form');
+    if (staffEditForm) {
+      const syncMenu=()=>queueMicrotask(()=>{
+        if (!staffEditForm.isConnected) return;
+        const sections=staffEditForm.querySelectorAll(':is([data-encounter-section],.cw-template-group)');
+        root.querySelectorAll('[data-md-encounter-jump]').forEach((btn,i)=>btn.hidden=Boolean(sections[i]?.hidden));
+      });
+      syncMenu();
+      staffEditForm.addEventListener('input',syncMenu);
+    }
+    root.querySelector('[data-md-open-uas7]')?.addEventListener('click',()=>{
+      const tab=root.querySelector('#rec-tab-uas7');
+      if (tab) tab.click();
     });
     root.querySelector('[data-open-clinical-form]')?.addEventListener('click', async () => {
       activeTab = 'answers';
@@ -1453,13 +1505,14 @@ export async function renderClinicalRecordView(root, recordId) {
         opener: e.currentTarget,
         initialFocus: '[data-dlg-close]',
         bodyHtml: `
+          <div class="md-staff-complete-content">
           <div id="cmp-err" class="inline-notice notice-danger" role="alert" hidden></div>
           <button type="button" id="cmp-open-answers" class="btn btn-outline btn-sm" hidden>Điền câu trả lời bắt buộc</button>
           <p class="muted" style="margin:0;">Sau khi hoàn tất, các thao tác kê toa, chỉ định, sửa đáp án và ghi theo dõi mới trên hồ sơ này sẽ bị khóa.</p>
           <div class="field">
             <label for="cmp-guidance">Hướng dẫn sau khám</label>
             <textarea id="cmp-guidance" maxlength="5000" data-empty-note placeholder="Không có">${escapeHtml(completionGuidance)}</textarea>
-          </div>
+          </div></div>
         `,
         footerButtons: [
           { label: 'Hủy', variant: 'btn-outline' },

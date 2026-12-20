@@ -1,0 +1,102 @@
+/* Figma Copy 12:201, 12:560, 12:682; data remains the server response. */
+@media screen {
+  .is-admin #view-root .admin-workspace-title { align-items: center; }
+  .is-admin #view-root :is(.admin-account-list,.admin-account-detail,.admin-role-matrix,.admin-template-catalog) {
+    background: var(--form-surface);
+    border: 1px solid var(--form-line);
+    border-radius: 17px;
+    min-width: 0;
+  }
+  .admin-account-directory { grid-template-columns: minmax(310px, 37fr) minmax(0, 63fr); align-items: start; gap: 20px; }
+  .admin-account-directory .card-header { margin-bottom: 6px; }
+  .admin-account-filter.filter-bar { display: grid; grid-template-columns: minmax(0,1fr) auto; padding: 0; margin: 0 0 12px; gap: 8px 10px; align-items: end; }
+  .admin-account-filter .field { min-width: 0; }
+  .admin-account-filter .field label { font-size: 12px; }
+  .admin-account-filter > .admin-account-query { grid-column: 1 / -1; }
+  .admin-account-query-wrap { position: relative; }
+  .admin-account-query-wrap picture { position: absolute; pointer-events: none; inset-inline-start: 12px; inset-block-start: 50%; translate: 0 -50%; }
+  .admin-account-query-wrap img { display: block; }
+  .admin-account-mobile-arrow { display: none; }
+  .admin-account-query-wrap input { width: 100%; padding-inline-start: 36px; }
+  .admin-account-filter :is(input, select, button) { min-height: 42px; }
+  .admin-account-filter #u-clear { white-space: normal; }
+  .admin-account-rows.card-list { gap: 6px; }
+  .admin-account-rows .admin-account-row {
+    display: grid;
+    align-items: center;
+    grid-template-columns: 38px minmax(0,1fr) auto;
+    width: 100%;
+    text-align: start;
+    gap: 10px;
+    padding: 9px;
+    border: 1px solid var(--form-line);
+    border-radius: 10px;
+    background: var(--form-surface);
+    color: var(--form-ink);
+    font: inherit;
+    cursor: pointer;
+  }
+  .admin-account-rows .admin-account-row:hover { border-color: var(--form-accent); }
+  .admin-account-rows .admin-account-row.selected { border-color: var(--form-accent); background: var(--form-mint); }
+  .admin-account-avatar {
+    width: 38px; height: 38px; display: grid; place-items: center; flex: none;
+    border-radius: 50%; background: var(--form-soft); color: var(--form-dark);
+    font: 700 11px/1 var(--form-font);
+  }
+  .admin-account-row.selected .admin-account-avatar,.admin-account-detail-head .admin-account-avatar { background: var(--form-mint); }
+  .admin-account-row.selected .admin-account-avatar { background: #c1e5da; }
+  .admin-account-row-copy { display: grid; min-width: 0; gap: 3px; overflow-wrap: anywhere; }
+  .admin-account-row-copy strong { font-size: 14px; }
+  .admin-account-row-copy small { font-size: 11px; color: var(--form-muted); }
+  .admin-account-status.badge { font-size: 10px; padding: 4px 8px; color: var(--form-accent); background: var(--form-mint); min-width: 0; }
+  .admin-account-status.badge-cancelled { color: var(--form-danger); background: #fbe9e5; }
+  .admin-account-status::before { content: ''; display: inline-block; flex: none; width: 5px; height: 5px; margin-inline-end: 1px; border-radius: 50%; background: currentColor; }
+  .admin-account-detail-head { display: flex; align-items: center; gap: 16px; margin: 13px 0 20px; }
+  .admin-account-detail-head .admin-account-avatar { width: 56px; height: 56px; font-size: 17px; }
+  .admin-account-detail-identity { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .admin-account-detail-identity .card-title { font-size: clamp(22px,2vw,29px); line-height: 1.2; }
+  .admin-account-detail-head p { color: var(--form-muted); margin: 2px 0 0; }
+  .admin-account-subsection { border-top: 1px solid var(--form-line); padding: 17px 0; }
+  .admin-account-subsection h3 { margin: 0 0 12px; font-size: 16px; }
+  .admin-account-facts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin: 0; }
+  .admin-account-facts dt { font-size: 12px; color: var(--form-muted); }
+  .admin-account-facts dd { margin: 5px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+  .admin-assignment-current { color: var(--form-accent); background: var(--form-mint); margin: 0 0 14px; padding: 10px 13px; border-radius: 8px; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+  .admin-account-detail .form-actions { margin: 0; }
+  .admin-account-detail-actions { justify-content: flex-start; border-top: 1px solid var(--form-line); padding-top: 16px; }
+  .admin-account-list .pagination,.admin-template-catalog .pagination { border-top: 1px solid var(--form-line); margin-top: 16px; }
+  .admin-role-matrix .table-wrap { margin: 15px 0 10px; border: 0; border-radius: 8px; }
+  .admin-role-matrix .data-table { min-width: 580px; font-size: 13px; }
+  .admin-role-matrix .data-table thead th { background: var(--form-soft); font-size: 11px; text-transform: uppercase; }
+  .admin-role-matrix .data-table tbody th { text-align: start; text-transform: none; background: var(--form-surface); color: var(--form-ink); border-bottom: 1px solid var(--form-line); }
+  .admin-role-matrix .data-table tbody th small { display: block; margin-top: 3px; font-weight: 400; color: var(--form-muted); }
+  .admin-role-matrix .data-table :is(td,thead th:not(:first-child)) { text-align: center; }
+  .admin-matrix-tick { display: inline-grid; place-items: center; width: 27px; height: 27px; border-radius: 8px; background: var(--form-mint); }
+  .admin-role-management { align-items: start; }
+  .admin-template-search { margin: 11px 0 15px; max-width: 520px; }
+  .admin-template-catalog .admin-template-card {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    padding: 13px 15px; border: 0; border-radius: 11px; background: var(--form-soft); min-width: 0;
+  }
+  .admin-template-card h3 { font-size: 17px; margin: 0 0 5px; }
+  .admin-template-card-copy { min-width: 0; overflow-wrap: anywhere; }
+  .admin-template-card .muted,.admin-template-card .field-help { margin: 0 0 5px; font-size: 12px; }
+  .admin-template-badges { display: flex; flex-wrap: wrap; gap: 5px; }
+  #app-shell.is-admin ~ #dialog-root .modal-card:has(#eu-name) { max-width: 632px; }
+  @media(max-width: 840px) {
+    .admin-account-directory { grid-template-columns: 1fr; }
+  }
+  @media(max-width: 600px) {
+    .admin-account-directory { gap: 14px; }
+    .admin-account-rows .admin-account-row { grid-template-columns: 38px minmax(0,1fr) 16px; }
+    .admin-account-row .admin-account-status { display: none; }
+    .admin-account-mobile-arrow { display: block; }
+    .admin-account-filter > .field:not(.admin-account-query) { min-width: 0; }
+    .admin-account-detail-head { gap: 11px; }
+    .admin-account-detail-head .admin-account-avatar { width: 42px; height: 42px; font-size: 13px; }
+    .admin-template-catalog .admin-template-card { align-items: stretch; flex-direction: column; }
+    .admin-template-card .btn { align-self: start; }
+    #app-shell.is-admin ~ #dialog-root .modal-card:has(#eu-name) .modal-header { border-bottom: 1px solid var(--form-line); margin-bottom: 15px; }
+    #app-shell.is-admin ~ #dialog-root .modal-card:has(#eu-name) .modal-footer .btn { flex: 1; }
+  }
+}

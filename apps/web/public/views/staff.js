@@ -1,6 +1,7 @@
 import {bindSearchInput, createLiveSearch, matchesSearch, preserveSearchFocus, searchSpinner} from '../live-search.js';
 import {bindDateRange,dateInRange,dateRangeError,dateRangeMarkup} from '../date-range.js';
 import {doctorDisplay} from './doctor-label.js';
+import {formatMilestone} from './record-timeline.js';
 import { attachListPagination, examDetails, followUpBadge, listPage, listPageControls, patientDemographics } from './patient.js';
 import {
   apiRequest,
@@ -21,6 +22,18 @@ import {
   clearDirtyGuard,
   focusHeadingOrMain,
 } from '../router.js';
+
+const staffSearchIcon = new URL('../figma-ui/staff-search.svg', import.meta.url).href;
+const staffArrowIcon = new URL('../figma-ui/staff-arrow.svg', import.meta.url).href;
+const staffCalendarIcon = new URL('../figma-ui/staff-calendar.svg', import.meta.url).href;
+const staffSearchControl = input => `<span class="md-staff-search-control"><img src="${staffSearchIcon}" alt="">${input}</span>`;
+const staffArrow = `<img src="${staffArrowIcon}" alt="">`;
+const staffLastExam = value => {
+  if (!value) return '—';
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
+  if (match) return `${match[3]}/${match[2]}/${match[1]}`;
+  return formatMilestone(value);
+};
 
 // =========================================================================
 // 1. Staff Queue (ĐD, BS, QT · GET /api/medical_records/all)
@@ -62,7 +75,9 @@ export async function renderStaffQueueView(root) {
       }
       data=res.data || {items:[],total:0,page:1};
       cache.page=Number(data.page||page);
+      const activeChip=root.contains(document.activeElement) ? document.activeElement.dataset.staffQueueStatus : null;
       preserveSearchFocus(root,()=>render(false));
+      if(activeChip) root.querySelector(`[data-staff-queue-status="${CSS.escape(activeChip)}"]`)?.focus({preventScroll:true});
       return true;
     },
   });
@@ -77,8 +92,10 @@ export async function renderStaffQueueView(root) {
     const currentStatusLabel = statusOptions.find((o) => o.val === cache.status)?.label || cache.status;
 
     root.innerHTML = `
-      <div class="page-header">
+      <section class="md-staff-view md-staff-queue">
+      <div class="page-header md-staff-page-heading">
         <div class="page-header-left">
+          <p class="md-staff-eyebrow">Điều phối khám</p>
           <h1 class="page-title">Hàng đợi khám</h1>
           <p class="page-subtitle">
             ${
@@ -97,9 +114,15 @@ export async function renderStaffQueueView(root) {
         </div>
       </div>
 
-      <!-- Desktop Filter Bar -->
-      <div class="card">
+      <div class="md-staff-state-chips" aria-label="Lọc theo trạng thái">
+        ${statusOptions.slice(0,4).map(o => `<button type="button" class="md-staff-state-chip" data-staff-queue-status="${o.val}" aria-pressed="${cache.status === o.val}"><span aria-hidden="true"></span>${o.val==='active'?'Tất cả':escapeHtml(o.label)}</button>`).join('')}
+      </div>
+      <div class="card md-staff-filter">
         <form class="filter-bar live-search-filter" role="search" id="q-filter-form" aria-label="Bộ lọc hàng đợi khám" aria-describedby="q-filter-help">
+          <div class="field md-staff-keyword">
+            <label for="q-filter-patient">Tìm bệnh nhân</label>
+            ${staffSearchControl(`<input id="q-filter-patient" type="search" maxlength="100" autocomplete="off" value="${escapeHtml(cache.keyword||'')}" placeholder="Tên bệnh nhân, bác sĩ, mã hồ sơ hoặc mẫu phiếu" />`)}
+          </div>
           <div class="field">
             <label for="q-filter-status">Trạng thái</label>
             <select id="q-filter-status">
@@ -108,28 +131,16 @@ export async function renderStaffQueueView(root) {
                 .join('')}
             </select>
           </div>
-          <div class="field">
-            <label for="q-filter-patient">Tên bệnh nhân, bác sĩ, mã hồ sơ hoặc mẫu phiếu</label>
-            <input id="q-filter-patient" type="search" maxlength="100" autocomplete="off" value="${escapeHtml(cache.keyword||'')}" placeholder="VD: Nguyễn An, HS-217" />
-          </div>
           <button type="button" id="btn-q-clear" class="btn btn-outline btn-sm">Xóa bộ lọc</button>
         </form>
         <p class="muted filter-context-help" id="q-filter-help">Kết quả tự cập nhật theo từ khóa và trạng thái.</p>
       </div>
 
       <div id="q-results">
-      ${items.length ? `<section class="care-panel" aria-label="Tóm tắt trang hàng đợi">
-        <span class="care-kicker">Bàn giao ca khám</span><h2>Trong ${items.length} hồ sơ trên trang này</h2>
-        <div class="care-strip">
-          <span class="care-chip"><b>${items.filter(r=>r.status==='pending').length}</b> chờ tiếp nhận</span>
-          <span class="care-chip"><b>${items.filter(r=>r.status==='in_progress').length}</b> đang khám</span>
-          <span class="care-chip"><b>${items.filter(r=>r.status==='pending' && !r.assigned_doctor_id).length}</b> đang chờ phân công</span>
-        </div>
-      </section>` : ''}
-      <div class="card">
+      <div class="card md-staff-table-card">
         <div class="card-header">
-          <h2 class="card-title">Danh sách hồ sơ · ${total} kết quả</h2>
-          <span class="muted">Đang lọc: <strong>${escapeHtml(currentStatusLabel)}</strong></span>
+          <h2 class="card-title">Danh sách tiếp nhận</h2>
+          <span class="muted">${total} hồ sơ · ${escapeHtml(currentStatusLabel)}</span>
         </div>
 
         ${
@@ -141,13 +152,12 @@ export async function renderStaffQueueView(root) {
             <table class="data-table">
               <thead>
                 <tr>
-                  <th>Mã hồ sơ</th>
-                  <th>Bệnh nhân</th>
-                  <th>Mẫu phiếu</th>
-                  <th>Lần khám và tái khám</th>
-                  <th>Trạng thái</th>
-                  <th>Phân công</th>
-                  <th></th>
+                  <th scope="col">Bệnh nhân</th>
+                  <th scope="col">Mã hồ sơ</th>
+                  <th scope="col">Gửi phiếu</th>
+                  <th scope="col">Lượt khám</th>
+                  <th scope="col">Trạng thái</th>
+                  <th scope="col"><span class="sr-only">Thao tác</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -155,17 +165,18 @@ export async function renderStaffQueueView(root) {
                   .map(
                     (r) => `
                   <tr class="clickable" data-open-record="${escapeHtml(r.medical_record_id)}">
-                    <td><strong class="mono">${escapeHtml(formatRecordCode(r.medical_record_id))}</strong></td>
                     <td><strong>${escapeHtml(r.patient_name)}</strong> <span class="muted">(#${escapeHtml(r.patient_id)})</span>
                       <div class="muted">${escapeHtml(patientDemographics(r))}</div>
                     </td>
-                    <td class="mono">${escapeHtml(r.template_id || '—')}</td>
-                    <td><div>${escapeHtml(examDetails(r))}</div><div>${followUpBadge(r)}</div></td>
-                    <td><span class="badge badge-${escapeHtml(r.status)}">${escapeHtml(statusLabel(r.status))}</span></td>
-                    <td>${escapeHtml(doctorDisplay(r))}</td>
+                    <td><strong class="mono">${escapeHtml(formatRecordCode(r.medical_record_id))}</strong>
+                      ${r.template_id ? `<small class="md-staff-table-line muted">${escapeHtml(r.template_id)}</small>` : ''}</td>
+                    <td>${escapeHtml(staffLastExam(r.intake_submitted_at))}</td>
+                    <td><div>${escapeHtml(examDetails({...r,intake_submitted_at:null}))}</div><div>${followUpBadge(r)}</div></td>
+                    <td><span class="badge badge-${escapeHtml(r.status)}">${escapeHtml(statusLabel(r.status))}</span>
+                      <small class="md-staff-table-line muted">${escapeHtml(doctorDisplay(r))}</small></td>
                     <td><div class="queue-record-actions">
-                      <button type="button" class="btn btn-outline btn-sm" data-preview-visit="${escapeHtml(r.medical_record_id)}">Xem nhanh</button>
-                      <button type="button" class="btn btn-outline btn-sm queue-row-open" data-open-record-btn="${escapeHtml(r.medical_record_id)}">Mở hồ sơ</button>
+                      <button type="button" class="btn btn-ghost btn-sm" data-preview-visit="${escapeHtml(r.medical_record_id)}">Xem nhanh</button>
+                      <button type="button" class="btn btn-ghost btn-sm md-staff-row-arrow queue-row-open" data-open-record-btn="${escapeHtml(r.medical_record_id)}" aria-label="Mở hồ sơ">${staffArrow}</button>
                     </div></td>
                   </tr>
                 `
@@ -210,9 +221,16 @@ export async function renderStaffQueueView(root) {
         </div>
       </div>
       </div>
+      </section>
     `;
 
     if(moveFocus) focusHeadingOrMain();
+    root.querySelectorAll('[data-staff-queue-status]').forEach(btn=>btn.addEventListener('click',()=>{
+      const select=root.querySelector('#q-filter-status');
+      if (select.value === btn.dataset.staffQueueStatus) return;
+      select.value=btn.dataset.staffQueueStatus;
+      select.dispatchEvent(new Event('change'));
+    }));
     if (cache.scrollY) {
       window.scrollTo(0, cache.scrollY);
       cache.scrollY = 0;
@@ -266,7 +284,11 @@ export async function renderStaffQueueView(root) {
     });
 
     root.querySelectorAll('tr[data-open-record]').forEach((tr) => {
-      tr.addEventListener('click', () => openRecord(tr.dataset.openRecord));
+      tr.addEventListener('click', () => {
+        const preview=tr.querySelector('[data-preview-visit]');
+        if (isDoctor && preview) preview.click();
+        else openRecord(tr.dataset.openRecord);
+      });
     });
 
     root.querySelector('#btn-queue-reload').addEventListener('click', async () => {
@@ -463,25 +485,27 @@ export async function renderPatientSearchView(root, { forceReadback = false } = 
     }
 
     root.innerHTML = `
+      <section class="md-staff-view md-staff-patients">
       <div class="back-bar">
         <button type="button" id="btn-ps-back-queue" class="btn btn-outline btn-sm">← Quay lại hàng đợi</button>
         ${fixture ? '<span class="badge badge-warn">Dữ liệu thử nghiệm</span>' : ''}
       </div>
 
-      <div class="page-header">
+      <div class="page-header md-staff-page-heading">
         <div class="page-header-left">
+          <p class="md-staff-eyebrow">Hồ sơ bệnh nhân</p>
           <h1 class="page-title">Tìm bệnh nhân</h1>
           <p class="page-subtitle">Tìm bệnh nhân đã khám tại chi nhánh hoặc nhập đầy đủ số điện thoại của bệnh nhân mới.</p>
         </div>
       </div>
 
-      <div class="card">
+      <div class="card md-staff-filter">
         <div id="ps-err" class="inline-notice notice-danger" role="alert" style="margin-bottom:10px;" hidden></div>
         <form id="ps-form" class="form-stack" role="search" aria-label="Tìm bệnh nhân" novalidate>
-          <div class="two-col-grid">
+          <div class="two-col-grid md-staff-patient-main-fields">
             <div class="field">
-              <label for="ps-keyword">Họ tên, số điện thoại, mã bệnh nhân hoặc mã HIS</label>
-              <input id="ps-keyword" type="search" maxlength="100" autocomplete="off" value="${escapeHtml(cache.keyword)}" placeholder="VD: Nguyễn Mẫu An" />
+              <label for="ps-keyword">Từ khóa</label>
+              ${staffSearchControl(`<input id="ps-keyword" type="search" maxlength="100" autocomplete="off" value="${escapeHtml(cache.keyword)}" placeholder="Tên, số điện thoại, mã bệnh nhân hoặc mã HIS" />`)}
             </div>
             <div class="field">
               <label for="ps-gender">Giới tính (tùy chọn)</label>
@@ -527,7 +551,7 @@ export async function renderPatientSearchView(root, { forceReadback = false } = 
       ${
         cache.hasSearched && cache.results
           ? `
-        <div class="card">
+        <div class="card md-staff-table-card">
           <div class="card-header">
             <h2 class="card-title" id="ps-results-heading" tabindex="-1">Kết quả tìm kiếm (${cache.results.total})</h2>
             ${fixture ? '<span class="badge badge-warn">Dữ liệu thử nghiệm</span>' : ''}
@@ -546,21 +570,16 @@ export async function renderPatientSearchView(root, { forceReadback = false } = 
                 ? `<div class="inline-notice notice-info" style="margin-bottom:10px;">Khi có nhiều người trùng tên, đối chiếu 4 số cuối điện thoại che trước khi mở lịch sử.</div>`
                 : ''
             }
-            <div class="card-list">
-              ${cache.results.items
-                .map(
-                  (p) => `
-                <div class="list-card">
-                  <div class="list-card-row">
-                    <strong>${escapeHtml(p.full_name)} · <span class="mono">${escapeHtml(p.phone_masked || 'Chưa cập nhật SĐT')}</span></strong>
-                    <button type="button" class="btn btn-primary btn-sm" data-open-pat-history="${escapeHtml(p.patient_id)}">Mở lịch sử bệnh nhân</button>
-                  </div>
-                  <div class="muted">${escapeHtml(patientDemographics(p))} · Mã BN #${escapeHtml(p.patient_id)}</div>
-                  ${p.exam_date || p.exam_started_at || p.follow_up_date ? `<div>${escapeHtml(examDetails(p))} · ${followUpBadge(p)}</div>` : ''}
-                </div>
-              `
-                )
-                .join('')}
+            <div class="table-wrap md-staff-responsive-table">
+              <table class="data-table md-staff-patient-table">
+                <thead><tr><th scope="col">Bệnh nhân</th><th scope="col">Mã bệnh nhân</th><th scope="col">Điện thoại</th><th scope="col"><span class="sr-only">Thao tác</span></th></tr></thead>
+                <tbody>${cache.results.items.map(p=>`<tr>
+                  <td><strong>${escapeHtml(p.full_name)}</strong><span class="md-staff-table-line muted">${escapeHtml(patientDemographics(p))}</span></td>
+                  <td class="mono">#${escapeHtml(p.patient_id)}${p.his_id ? `<span class="md-staff-table-line">HIS ${escapeHtml(p.his_id)}</span>` : ''}</td>
+                  <td>${escapeHtml(p.phone_masked || 'Chưa cập nhật SĐT')}${p.exam_started_at || p.exam_date || p.follow_up_date ? `<span class="md-staff-table-line muted">${escapeHtml(examDetails(p))}${p.follow_up_date ? followUpBadge(p) : ''}</span>` : ''}</td>
+                  <td class="md-staff-align-end"><button type="button" class="btn btn-ghost btn-sm md-staff-row-arrow" data-open-pat-history="${escapeHtml(p.patient_id)}" aria-label="Mở lịch sử bệnh nhân: ${escapeHtml(p.full_name)}">${staffArrow}</button></td>
+                </tr>`).join('')}</tbody>
+              </table>
             </div>
             <div class="pagination">
               <span>Trang ${cache.results.page}/${cache.results.total_pages} (Tổng ${cache.results.total})</span>
@@ -576,6 +595,7 @@ export async function renderPatientSearchView(root, { forceReadback = false } = 
           : ''
       }
       </div>
+      </section>
     `;
 
     if(moveFocus) focusHeadingOrMain();
@@ -698,10 +718,18 @@ export async function renderPatientHistoryView(root, patientId) {
   const items = Array.isArray(res.data) ? res.data : [];
   const matchedPatient = appState.viewCache.patientSearch.results?.items.find(p => String(p.patient_id)===String(patientId));
   const patientName = items[0]?.patient_name || matchedPatient?.full_name || `Bệnh nhân #${patientId}`;
+  const doctorHistory = appState.user.role === 'doctor';
+  const latestRecord = items[0];
+  const historyInitials = patientName.trim().split(/\s+/).slice(-2).map(x=>Array.from(x)[0]||'').join('').toLocaleUpperCase('vi');
   const cache = appState.viewCache.patientSearch;
   if (cache.history?.patientId !== patientId) cache.history = {patientId,page:1};
   cache.history.dateRange??={};
   let historyBox;
+  let showPatientOverview = false;
+  let patientDetails = null;
+  let patientDetailsPending = false;
+  let patientDetailsError = '';
+  const historyUser = appState.user;
   const historySearch=createLiveSearch({
     pending(){historyBox=root.querySelector('#ph-results');historyBox.setAttribute('aria-busy','true');historyBox.innerHTML=searchSpinner();},
     run(_,{isCurrent}){if(isCurrent() && historyBox?.isConnected) preserveSearchFocus(root,()=>render(false));},
@@ -710,14 +738,33 @@ export async function renderPatientHistoryView(root, patientId) {
     const filtered=items.filter(r=>dateInRange(r.exam_date||r.exam_started_at,cache.history.dateRange)&&matchesSearch(cache.history.keyword,formatRecordCode(r.medical_record_id),r.medical_record_id,r.template_id,r.assigned_doctor_name,statusLabel(r.status),examDetails(r)));
     const page = listPage(filtered,cache.history.page,6);
     cache.history.page = page.current;
+    const profile = patientDetails?.patient_profile || {};
+    const profileRows = [
+      ['Họ và tên',patientName],
+      ['Mã bệnh nhân',`#${patientId}`],
+      ['Ngày sinh',profile.date_of_birth ? staffLastExam(profile.date_of_birth) : null],
+      ['Giới tính',({'Nam':'Nam','Nu':'Nữ','female':'Nữ','male':'Nam','Khac':'Khác','other':'Khác'})[latestRecord?.patient_gender||matchedPatient?.gender]],
+      ['Điện thoại',profile.phone ? maskPhone(profile.phone) : matchedPatient?.phone_masked],
+      ['Địa chỉ liên hệ',[profile.hamlet_address,profile.commune_address,profile.city_address].filter(Boolean).join(', ')],
+    ];
+    const chartRows = [
+      ['Hồ sơ',latestRecord?.medical_record_id == null ? null : formatRecordCode(latestRecord.medical_record_id)],
+      ['Mẫu khám',latestRecord?.template_id],
+      ['Bác sĩ phụ trách',latestRecord ? doctorDisplay(latestRecord) : null],
+      ['Trạng thái',latestRecord ? statusLabel(latestRecord.status) : null],
+    ];
+    const patientFacts = rows => `<dl class="md-staff-patient-facts">${rows.filter(([,value])=>value!=null&&String(value).trim()!=='').map(([label,value])=>`<div><dt>${label}</dt><dd>${escapeHtml(value)}</dd></div>`).join('')}</dl>`;
     root.innerHTML = `
+      ${doctorHistory?'<section class="md-staff-view md-staff-history">':''}
       <div class="back-bar">
         <button type="button" id="btn-ph-back" class="btn btn-outline btn-sm">← ${escapeHtml(origin.label)}</button>
       </div>
 
-      <div class="page-header">
+      <div class="page-header ${doctorHistory?'md-staff-history-heading':''}">
+        ${doctorHistory?`<div class="md-staff-history-avatar" aria-hidden="true">${escapeHtml(historyInitials||'BN')}</div>`:''}
         <div class="page-header-left">
-          <h1 class="page-title">Lịch sử bệnh nhân · ${escapeHtml(patientName)}</h1>
+          ${doctorHistory?'<p class="md-staff-eyebrow">Hồ sơ bệnh nhân</p>':''}
+          <h1 class="page-title">${doctorHistory?'':'Lịch sử bệnh nhân · '}${escapeHtml(patientName)}</h1>
           <p class="page-subtitle">Mã tài khoản: <code class="mono">#${escapeHtml(patientId)}</code> · ${escapeHtml(patientDemographics({...matchedPatient,...items[0]}))}</p>
         </div>
         <div class="page-actions">
@@ -729,7 +776,26 @@ export async function renderPatientHistoryView(root, patientId) {
         </div>
       </div>
 
-      <div class="card">
+      ${doctorHistory ? `<div class="md-staff-state-chips" aria-label="Hiển thị hồ sơ bệnh nhân">
+        <button type="button" class="md-staff-state-chip" data-staff-history-pane="overview" aria-pressed="${showPatientOverview}" aria-controls="ph-overview"><span aria-hidden="true"></span>Tổng quan</button>
+        <button type="button" class="md-staff-state-chip" data-staff-history-pane="history" aria-pressed="${!showPatientOverview}" aria-controls="ph-history"><span aria-hidden="true"></span>Lịch sử khám</button>
+      </div>
+      <div id="ph-overview" class="md-staff-history-overview" ${showPatientOverview?'':'hidden'}>
+        <section class="card"><h2 class="card-title">Thông tin cá nhân</h2>
+          ${patientDetailsPending ? '<p class="muted" role="status">Đang tải thông tin được phép xem…</p>' : ''}
+          ${patientDetailsError ? `<p class="muted">${escapeHtml(patientDetailsError)}</p>` : ''}
+          ${patientFacts(profileRows)}
+        </section>
+        <section class="card"><h2 class="card-title">Tóm tắt lâm sàng</h2>
+          ${latestRecord ? patientFacts(chartRows) : '<p class="muted">Chưa có hồ sơ trong phạm vi được phép xem.</p>'}
+        </section>
+      </div>` : ''}
+      ${doctorHistory && latestRecord ? `<section class="card md-staff-history-recent">
+        <img src="${staffCalendarIcon}" alt=""><div><h2 class="card-title">Hồ sơ gần nhất</h2>
+        <p class="muted">${escapeHtml(formatRecordCode(latestRecord.medical_record_id))} · ${escapeHtml(examDetails(latestRecord))}</p></div>
+        <button type="button" class="btn btn-outline btn-sm" data-open-recent-rec="${escapeHtml(latestRecord.medical_record_id)}">Mở hồ sơ gần nhất</button>
+      </section>` : ''}
+      <div class="card md-staff-table-card" id="ph-history" ${showPatientOverview?'hidden':''}>
         <div class="field" role="search" style="margin-bottom:12px"><label for="ph-search">Tìm trong lịch sử khám</label><input id="ph-search" type="search" maxlength="100" autocomplete="off" value="${escapeHtml(cache.history.keyword||'')}" placeholder="Mã hồ sơ, bác sĩ, mẫu phiếu, ngày hoặc trạng thái"></div>
         ${dateRangeMarkup('ph-date',cache.history.dateRange,'Ngày khám')}
         <div id="ph-results">
@@ -737,7 +803,18 @@ export async function renderPatientHistoryView(root, patientId) {
         ${
           filtered.length === 0
             ? `<div class="empty-state">${items.length?'Không tìm thấy hồ sơ phù hợp.':'Bệnh nhân chưa có hồ sơ khám nào.'}</div>`
-            : `<div class="card-list">
+            : `${doctorHistory ? `<div class="table-wrap md-staff-responsive-table">
+                <table class="data-table md-staff-history-table">
+                  <thead><tr><th scope="col">Ngày khám</th><th scope="col">Hồ sơ</th><th scope="col">Bác sĩ</th><th scope="col">Trạng thái</th><th scope="col"><span class="sr-only">Thao tác</span></th></tr></thead>
+                  <tbody>${page.items.map(r=>`<tr>
+                    <td><strong>${escapeHtml(staffLastExam(r.exam_started_at||r.exam_date))}</strong></td>
+                    <td><strong class="mono">${escapeHtml(formatRecordCode(r.medical_record_id))}</strong><span class="md-staff-table-line muted">${escapeHtml(r.template_id||'Phiếu khám')}</span>${followUpBadge(r)}</td>
+                    <td>${escapeHtml(doctorDisplay(r))}</td>
+                    <td><span class="badge badge-${escapeHtml(r.status)}">${escapeHtml(statusLabel(r.status))}</span></td>
+                    <td class="md-staff-align-end"><button type="button" class="btn btn-ghost btn-sm md-staff-row-arrow" data-open-hist-rec="${escapeHtml(r.medical_record_id)}" aria-label="Mở tổng quan ${escapeHtml(formatRecordCode(r.medical_record_id))}">${staffArrow}</button></td>
+                  </tr>`).join('')}</tbody>
+                </table>
+              </div>` : `<div class="card-list">
                 ${page.items
                   .map(
                     (r) => `
@@ -755,14 +832,35 @@ export async function renderPatientHistoryView(root, patientId) {
                 `
                   )
                   .join('')}
-              </div>`
+              </div>`}`
         }
         ${listPageControls(page,'ph-page','Phân trang lịch sử khám')}
         </div>
       </div>
+      ${doctorHistory?'</section>':''}
     `;
 
     if(moveFocus) focusHeadingOrMain();
+    root.querySelectorAll('[data-staff-history-pane]').forEach(btn=>btn.addEventListener('click',async()=>{
+      const pane=btn.dataset.staffHistoryPane;
+      if ((pane==='overview')===showPatientOverview) return;
+      // Cancel any delayed filter read before rebuilding its result container.
+      historySearch.cancel();
+      showPatientOverview=pane==='overview';
+      const focusPane=()=>root.querySelector(`[data-staff-history-pane="${pane}"]`)?.focus({preventScroll:true});
+      if (!showPatientOverview || !latestRecord || patientDetailsPending || patientDetails) {render(false);focusPane();return;}
+      patientDetailsPending=true;
+      patientDetailsError='';
+      render(false);
+      focusPane();
+      let detail;
+      try {detail=await apiRequest(`/api/medical_records/${encodeURIComponent(latestRecord.medical_record_id)}`);} catch {}
+      patientDetailsPending=false;
+      if (!root.querySelector('#ph-overview')?.isConnected || appState.user!==historyUser || location.pathname!==`/staff/patients/${encodeURIComponent(patientId)}`) return;
+      if (detail?.ok && String(detail.data?.patient_id)===String(patientId)) patientDetails=detail.data;
+      else patientDetailsError='Chưa tải được chi tiết từ hồ sơ gần nhất.';
+      if (showPatientOverview) {render(false);focusPane();}
+    }));
     bindSearchInput(root.querySelector('#ph-search'),value=>{
       cache.history.keyword=value;cache.history.page=1;
       if(!dateRangeError(cache.history.dateRange))void historySearch.schedule(value);
@@ -806,9 +904,9 @@ export async function renderPatientHistoryView(root, patientId) {
       });
     });
 
-    root.querySelectorAll('[data-open-hist-rec]').forEach((btn) => {
+    root.querySelectorAll('[data-open-hist-rec], [data-open-recent-rec]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        navigate(`/records/${encodeURIComponent(btn.dataset.openHistRec)}`, {
+        navigate(`/records/${encodeURIComponent(btn.dataset.openHistRec || btn.dataset.openRecentRec)}`, {
           origin: {
             type: 'patient-history',
             label: 'Quay lại lịch sử bệnh nhân',

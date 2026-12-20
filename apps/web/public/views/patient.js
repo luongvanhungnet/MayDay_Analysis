@@ -12,7 +12,6 @@ import {
   formatTime,
   formatRecordCode,
   todayIsoDate,
-  formatDateOffset,
   statusLabel,
   genderLabel,
   milestoneLabel,
@@ -33,7 +32,7 @@ import {
   focusHeadingOrMain,
 } from '../router.js';
 import {bindSearchInput,createLiveSearch,matchesSearch,preserveSearchFocus,searchSpinner} from '../live-search.js';
-import {bindDateRange,dateInRange,dateRangeError,dateRangeMarkup} from '../date-range.js';
+import {bindDateRange,clinicDay,dateInRange,dateRangeError,dateRangeMarkup} from '../date-range.js';
 import {matchesCareRecord} from './care-search.js';
 import { evaluateShowIf } from './admin.js';
 import { renderNativeIntake } from './native-intake.js';
@@ -181,6 +180,64 @@ export function buildUas7WeekModel(startDate, weekApiData) {
   return { startDate, endDate, days, completedDays, missingDays, weekScore, isCompleteWeek, summaryBanner };
 }
 
+// A missing entry is not a zero: only display a weekly clinical total once all seven days are present.
+function calendarMonday(day) {
+  const dow = new Date(day+'T12:00:00Z').getUTCDay();
+  return addDaysIso(day,-((dow+6)%7));
+}
+function weekSummary(week,title,chart=false) {
+  const dateLabel=day=>displayDate(day);
+  const days=week.days.map(d=>{
+    const dow=new Date(d.date+'T12:00:00Z').getUTCDay();
+    const score=d.recorded && Number.isFinite(d.total) ? d.total : null;
+    const label=dateLabel(d.date)+': '+(score===null?'chưa ghi':score+' điểm');
+    return `<li class="ps-week-day" data-recorded="${score!==null}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">
+      ${chart?`<span class="ps-bar-stage" aria-hidden="true">${score===null?'—':`<i style="--score:${Math.max(0,Math.min(6,score))}"></i>`}</span>`:''}
+      <span>${dow===0?'CN':'T'+(dow+1)}</span></li>`;
+  }).join('');
+  return `<section class="ps-week ps-panel" aria-label="${escapeHtml(title)}"><h2>${escapeHtml(title)}</h2>
+    <p>${dateLabel(week.startDate)} – ${dateLabel(week.endDate)}</p>
+    <div class="ps-score">${week.completedDays>0?`<strong>${week.weekScore}</strong> <small>${week.isCompleteWeek?'/ 42 điểm UAS7':'điểm đã ghi'}</small>`:'<strong>—</strong> <small>Chưa có điểm</small>'}</div>
+    <ul class="ps-week-strip ${chart?'ps-chart':''}">${days}</ul><small>Đã ghi ${week.completedDays}/7 ngày${week.completedDays&&!week.isCompleteWeek?' · Chưa đủ dữ liệu tuần':''}</small></section>`;
+}
+const recordTitle=r=>r.template_name || r.template_id || 'Phiếu khám';
+function recordTime(r) {
+  return [r.updated_at,r.completed_at,r.exam_started_at,r.exam_date,r.intake_submitted_at,r.created_at]
+    .map(clinicDay).filter(Boolean).sort().at(-1)||'';
+}
+const overviewRoutes={records:'/patient/records',lesions:'/patient/tracking/lesions',intake:'/patient/intake',uas:'/patient/tracking/uas7'};
+export async function renderPatientOverviewView(root) {
+  clearDirtyGuard();
+  const owner=appState.user, today=clinicDateKey(), monday=calendarMonday(today), previous=addDaysIso(monday,-7);
+  root.innerHTML='<div data-ps-loading>'+renderSkeleton('Đang tải tổng quan bệnh nhân...')+'</div>';
+  const marker=root.firstElementChild;
+  const [recordsResult,weekResult]=await Promise.all([
+    apiRequest('/api/medical_records/patients/'+encodeURIComponent(owner.id)),
+    apiRequest('/api/uas7-scores/week/'+encodeURIComponent(owner.id)+'?start_date='+encodeURIComponent(previous)),
+  ]);
+  if (!marker.isConnected || owner!==appState.user) return;
+  const records=recordsResult.ok && Array.isArray(recordsResult.data)?[...recordsResult.data].sort((a,b)=>recordTime(b).localeCompare(recordTime(a))):null;
+  const week=weekResult.ok && weekResult.data && !Array.isArray(weekResult.data)?buildUas7WeekModel(previous,weekResult.data):null;
+  const shortcuts=[['records','record','Hồ sơ của tôi','Xem lần khám, đơn thuốc và dặn dò.'],['lesions','photos','Theo dõi tổn thương','Ghi lại thay đổi trên da bằng ảnh.'],['intake','plus','Gửi phiếu khám','Gửi thông tin trước khi được tiếp nhận.']];
+  const retry='<button type="button" class="btn btn-outline btn-sm" data-ps-retry>Thử lại</button>';
+  root.innerHTML=`<div class="ps-dashboard"><header class="ps-page-heading"><p class="ps-kicker">${escapeHtml(new Intl.DateTimeFormat('vi-VN',{weekday:'long',day:'numeric',month:'long',timeZone:'Asia/Ho_Chi_Minh'}).format(new Date()))}</p>
+    <h1 class="page-title">Chào ${escapeHtml(owner.name || 'bạn')}!</h1><p>Xem tiến độ điều trị và ghi lại triệu chứng mỗi ngày.</p></header>
+    <div class="ps-lead-grid"><section class="ps-hero"><div><span class="ps-kicker">Nhật ký mề đay</span><h2>Ghi nhận triệu chứng hôm nay</h2>
+      <p>Tuần ${displayDate(monday)} – ${displayDate(addDaysIso(monday,6))}</p><button type="button" class="btn" data-ps-route="uas">Mở nhật ký</button></div>
+      <div class="ps-orbit" aria-hidden="true"><img alt="" src="/figma-ui/orbit-1.svg"><img alt="" src="/figma-ui/orbit-2.svg"><img alt="" src="/figma-ui/orbit-3.svg"><img alt="" src="/figma-ui/orbit-4.svg"><img alt="" src="/figma-ui/orbit-5.svg"><i></i></div></section>
+    ${week?weekSummary(week,'Nhật ký tuần trước'):`<section class="ps-week ps-panel"><h2>Nhật ký tuần trước</h2><p role="status">Chưa tải được nhật ký tuần trước.</p>${retry}</section>`}</div>
+    <div class="ps-shortcuts">${shortcuts.map(([route,glyph,label,sub])=>`<button type="button" data-ps-route="${route}" class="ps-shortcut"><span class="ps-tile-icon">${icon(glyph)}</span>${icon('arrow')}<strong>${label}</strong><small>${sub}</small></button>`).join('')}</div>
+    <section class="ps-panel ps-recent"><header><h2>Hồ sơ gần đây</h2><button type="button" class="btn btn-outline btn-sm" data-ps-route="records">Xem tất cả</button></header>
+      ${records?.length?`<div class="ps-table-wrap"><table><thead><tr><th>Hồ sơ</th><th>Bác sĩ phụ trách</th><th>Cập nhật</th><th>Trạng thái</th><th><span class="sr-only">Thao tác</span></th></tr></thead>
+      <tbody>${records.slice(0,3).map(r=>`<tr><th scope="row">${escapeHtml(recordTitle(r))}<small>${escapeHtml(formatRecordCode(r.medical_record_id))}</small></th><td data-label="Bác sĩ">${escapeHtml(doctorDisplay(r))}</td><td data-label="Cập nhật">${escapeHtml(recordTime(r)?displayDate(recordTime(r)):'Chưa ghi nhận')}</td>
+      <td><span class="badge badge-${escapeHtml(r.status)}">${escapeHtml(statusLabel(r.status))}</span></td><td><button type="button" class="ps-open" data-ps-record="${escapeHtml(r.medical_record_id)}" aria-label="Mở ${escapeHtml(formatRecordCode(r.medical_record_id))}">${icon('arrow')}</button></td></tr>`).join('')}</tbody></table></div>`:records?'<p class="empty-state">Chưa có hồ sơ khám.</p>':`<p role="status">Chưa tải được hồ sơ.</p>${retry}`}
+    </section></div>`;
+  root.querySelectorAll('[data-ps-route]').forEach(b=>b.onclick=()=>{if(b.dataset.psRoute==='intake')appState.drafts.intake=null;return navigate(overviewRoutes[b.dataset.psRoute],{origin:{type:'caller',label:'Quay lại tổng quan',path:'/patient/overview'}});});
+  root.querySelectorAll('[data-ps-record]').forEach(b=>b.onclick=()=>navigate('/records/'+encodeURIComponent(b.dataset.psRecord),{origin:{type:'caller',label:'Quay lại tổng quan',path:'/patient/overview'}}));
+  root.querySelectorAll('[data-ps-retry]').forEach(b=>b.onclick=()=>renderPatientOverviewView(root));
+  focusHeadingOrMain();
+}
+
 export function openAuthImageViewer(attachmentId, label, opener = null) {
   openDialog({
     title: `Trình xem ảnh · ${label || `#${attachmentId}`}`,
@@ -215,7 +272,7 @@ export async function renderPatientRecordsView(root) {
   const PAGE_LIMIT = 6;
   let allRecords = [];
   const owner = appState.user;
-  let keyword = '';
+  let keyword = '', statusFilter='all';
   cache.dateRange??={};
   const load = async () => {
     root.innerHTML = '<div data-records-loading>'+renderSkeleton('Đang tải hồ sơ của tôi...')+'</div>';
@@ -247,39 +304,15 @@ export async function renderPatientRecordsView(root) {
       .filter(({record,followUp}) => record.status === 'completed' && followUp.date >= today)
       .sort((a,b) => a.followUp.date.localeCompare(b.followUp.date))[0];
     root.innerHTML = `
-      <div class="page-header">
-        <div class="page-header-left">
-          <h1 class="page-title">Hồ sơ của tôi</h1>
-          <p class="page-subtitle">Xin chào ${escapeHtml(appState.user.name)}. Bạn muốn làm gì hôm nay?</p>
-        </div>
+      <header class="page-header ps-record-header"><div class="page-header-left"><span class="ps-kicker">Hồ sơ sức khỏe</span>
+        <h1 class="page-title">Hồ sơ của tôi</h1><p class="page-subtitle">Theo dõi các phiếu đã gửi, lần khám và thông tin điều trị.</p></div>
+        <button type="button" id="btn-create-intake" class="btn btn-primary">${icon('plus')} Gửi phiếu khám</button></header>
+      <div class="ps-status-tabs" role="group" aria-label="Lọc trạng thái hồ sơ">
+        ${[['all','Tất cả hồ sơ'],['in_progress','Đang theo dõi'],['completed','Đã hoàn tất']].map(([key,label])=>`<button type="button" data-ps-status="${key}" aria-pressed="${statusFilter===key}">${label}</button>`).join('')}
       </div>
-
-      <section class="care-grid" aria-label="Thao tác nhanh">
-        <div class="intake-tile">
-          <div class="tile-copy">
-            <p class="eyebrow"><span></span> Tiếp nhận</p>
-            <h2>Bắt đầu một<br>phiếu khám mới</h2>
-            <p>Điền thông tin cho lần khám tiếp theo.</p>
-            <button type="button" id="btn-create-intake" class="btn btn-primary">Tạo phiếu khám ${icon('arrow')}</button>
-          </div>
-          <img class="intake-art" src="/folio.svg" width="360" height="215" alt="" />
-        </div>
-        <div class="track-tiles">
-          <button type="button" id="btn-go-tracking" class="track-tile">
-            <span class="track-icon">${icon('chart')}</span>
-            <span class="track-copy"><strong>Theo dõi UAS7</strong><small>Mở nhật ký và xem điểm theo tuần</small></span>
-            ${icon('arrow')}
-          </button>
-          <button type="button" id="btn-go-lesions" class="track-tile">
-            <span class="track-icon mint">${icon('layers')}</span>
-            <span class="track-copy"><strong>Theo dõi tổn thương</strong><small>Xem từng đợt và dòng thời gian ảnh</small></span>
-            ${icon('arrow')}
-          </button>
-        </div>
-      </section>
       ${nextRecord ? `<section class="care-panel care-reminder" aria-label="Lời nhắc về hồ sơ">
-        <span class="care-kicker">Lời nhắc của bạn</span><h2>${pendingRecord ? 'Phiếu của bạn đang chờ tiếp nhận' : 'Bạn có một lượt khám đang diễn ra'}</h2>
-        <p>${pendingRecord ? 'Theo dõi phiếu đã gửi trước khi tạo phiếu mới.' : 'Mở hồ sơ hiện tại để xem những thông tin đã được cập nhật.'}</p>
+        <span class="ps-tile-icon">${icon('record')}</span><span class="care-kicker">${pendingRecord ? 'Phiếu đang chờ tiếp nhận' : 'Hồ sơ đang theo dõi'}</span><h2>${escapeHtml(recordTitle(nextRecord))}</h2>
+        <p>${escapeHtml(formatRecordCode(nextRecord.medical_record_id))} · ${escapeHtml(doctorDisplay(nextRecord))}</p>
         <button class="btn btn-outline btn-sm" type="button" data-open-rec-btn="${escapeHtml(nextRecord.medical_record_id)}">Xem ${escapeHtml(formatRecordCode(nextRecord.medical_record_id))}</button>
       </section>` : ''}
       ${nextFollowUp ? `<section class="care-panel care-reminder" aria-label="Lịch hẹn tái khám">
@@ -287,13 +320,17 @@ export async function renderPatientRecordsView(root) {
         <p>Lịch hẹn đã ghi trong hồ sơ ${escapeHtml(formatRecordCode(nextFollowUp.record.medical_record_id))}.</p>
         <button class="btn btn-outline btn-sm" type="button" data-open-rec-btn="${escapeHtml(nextFollowUp.record.medical_record_id)}">Xem hồ sơ liên quan</button>
       </section>` : ''}
-      <section class="card history-card">
+      <section class="card history-card ps-record-list">
         <div class="card-header"><h2 class="card-title">Lịch sử khám</h2><span class="badge badge-neutral" id="pr-count"></span></div>
         <div class="field"><label for="pr-search">Tìm trong lịch sử khám</label>
           <input id="pr-search" type="search" maxlength="100" placeholder="Mã hồ sơ, bác sĩ, mẫu khám, trạng thái hoặc ngày" aria-controls="pr-matches"></div>
         ${dateRangeMarkup('pr-date',cache.dateRange,'Ngày khám')}
         <div id="pr-matches" aria-live="polite"></div>
       </section>
+      <div class="ps-more-links" aria-label="Chăm sóc và theo dõi">
+        <button type="button" id="btn-go-tracking" class="btn btn-outline">${icon('chart')} Nhật ký UAS7</button>
+        <button type="button" id="btn-go-lesions" class="btn btn-outline">${icon('photos')} Theo dõi tổn thương</button>
+      </div>
     `;
 
     focusHeadingOrMain();
@@ -324,40 +361,23 @@ export async function renderPatientRecordsView(root) {
     const output = root.querySelector('#pr-matches'), count = root.querySelector('#pr-count');
     const input = root.querySelector('#pr-search');
     function paintMatches() {
-      const filtered = allRecords.filter(r => dateInRange(r.exam_date||r.exam_started_at,cache.dateRange)&&matchesCareRecord(r, keyword));
+      const filtered = allRecords.filter(r => (statusFilter==='all'||r.status===statusFilter) && dateInRange(r.exam_date||r.exam_started_at,cache.dateRange)&&matchesCareRecord(r, keyword));
       const total = filtered.length, totalPages = Math.max(1, Math.ceil(total / PAGE_LIMIT));
       cache.page = Math.max(1, Math.min(cache.page, totalPages));
       const pageItems = filtered.slice((cache.page - 1) * PAGE_LIMIT, cache.page * PAGE_LIMIT);
       count.textContent = total+' hồ sơ';
       output.innerHTML = pageItems.length === 0
-            ? `<div class="empty-state">${keyword || cache.dateRange.from || cache.dateRange.to ? 'Không có hồ sơ khớp bộ lọc.' : 'Chưa có hồ sơ khám nào. Bấm <strong>Tạo phiếu khám</strong> để bắt đầu sàng lọc.'}</div>`
+            ? `<div class="empty-state">${keyword || statusFilter!=='all' || cache.dateRange.from || cache.dateRange.to ? 'Không có hồ sơ khớp bộ lọc.' : 'Chưa có hồ sơ khám nào. Bấm <strong>Tạo phiếu khám</strong> để bắt đầu sàng lọc.'}</div>`
             : `
-          <div class="card-list">
-            ${pageItems
-              .map(
-                (r) => `
-              <div class="list-card" data-rec-card="${escapeHtml(r.medical_record_id)}">
-                <div class="list-card-row">
-                  <div>
-                    <strong class="mono">${escapeHtml(formatRecordCode(r.medical_record_id))}</strong> · ${escapeHtml(r.template_id || 'Phiếu khám')}
-                  </div>
-                  <span class="badge badge-${escapeHtml(r.status)}">${escapeHtml(statusLabel(r.status))}</span>
-                </div>
-                <div class="muted">
-                  ${escapeHtml(examDetails(r))}
-                  · ${escapeHtml(doctorDisplay(r))}
-                </div>
-                <div class="muted">${escapeHtml(patientDemographics(r))}</div>
-                <div>${followUpBadge(r)}</div>
-                <div class="page-actions" style="margin-top:4px;">
-                  <button type="button" class="btn btn-outline btn-sm" data-preview-rec="${escapeHtml(r.medical_record_id)}">Xem tóm tắt</button>
-                  <button type="button" class="btn btn-outline btn-sm" data-open-rec-btn="${escapeHtml(r.medical_record_id)}">Mở tổng quan</button>
-                </div>
-              </div>
-            `
-              )
-              .join('')}
-          </div>
+          <div class="ps-table-wrap"><table><thead><tr><th scope="col">Hồ sơ</th><th scope="col">Lần khám</th><th scope="col">Trạng thái</th><th scope="col"><span class="sr-only">Thao tác</span></th></tr></thead><tbody>
+            ${pageItems.map(r=>`<tr data-rec-card="${escapeHtml(r.medical_record_id)}">
+                <th scope="row">${escapeHtml(recordTitle(r))}<small>${escapeHtml(formatRecordCode(r.medical_record_id))} · ${escapeHtml(doctorDisplay(r))}</small><small>${escapeHtml(patientDemographics(r))}</small></th>
+                <td data-label="Lần khám">${escapeHtml(examDetails(r))}<small>${followUpBadge(r)}</small></td>
+                <td><span class="badge badge-${escapeHtml(r.status)}">${escapeHtml(statusLabel(r.status))}</span></td>
+                <td><div class="ps-row-actions"><button type="button" class="btn btn-outline btn-sm" data-preview-rec="${escapeHtml(r.medical_record_id)}">Xem tóm tắt</button>
+                <button type="button" class="ps-open" data-open-rec-btn="${escapeHtml(r.medical_record_id)}" aria-label="Mở tổng quan ${escapeHtml(formatRecordCode(r.medical_record_id))}">${icon('arrow')}</button></div></td>
+              </tr>`).join('')}
+          </tbody></table></div>
           <div class="pagination">
             <span>Trang ${cache.page}/${totalPages} (Tổng ${total} hồ sơ)</span>
             <div class="pagination-controls">
@@ -377,6 +397,11 @@ export async function renderPatientRecordsView(root) {
         keyword = value; cache.page = 1; paintMatches();
       }
     });
+    for(const tab of root.querySelectorAll('[data-ps-status]'))tab.onclick=()=>{
+      statusFilter=tab.dataset.psStatus;
+      for(const b of root.querySelectorAll('[data-ps-status]'))b.setAttribute('aria-pressed',String(b===tab));
+      if(!dateRangeError(cache.dateRange))void live.schedule(input.value,{immediate:true});
+    };
     bindSearchInput(input,value=>{
       keyword=value;
       if(!dateRangeError(cache.dateRange))void live.schedule(value);
@@ -1773,7 +1798,7 @@ function mountLocalListSearch(root,{prefix,updateRange,updateKeyword,render,keyw
 export async function renderPatientUas7View(root) {
   clearDirtyGuard();
   const cache = appState.viewCache.uas7;
-  if (!cache.startDate) cache.startDate = formatDateOffset(-3);
+  if (!cache.startDate) cache.startDate = calendarMonday(clinicDateKey());
   cache.historyRange??={};
 
   let eligibility = { eligible: 'false', medical_record_id: null };
@@ -1784,12 +1809,14 @@ export async function renderPatientUas7View(root) {
   let formError = '';
 
   const load = async () => {
-    root.innerHTML = renderSkeleton('Đang tải dữ liệu UAS7...');
+    root.innerHTML = '<div>'+renderSkeleton('Đang tải dữ liệu UAS7...')+'</div>';
+    const loading=root.firstElementChild, owner=appState.user;
     const [elRes, histRes, weekRes] = await Promise.all([
       apiRequest('/api/uas7-scores/eligibility'),
       apiRequest(`/api/uas7-scores/patient/${encodeURIComponent(appState.user.id)}`),
       apiRequest(`/api/uas7-scores/week/${encodeURIComponent(appState.user.id)}?start_date=${encodeURIComponent(cache.startDate)}`),
     ]);
+    if(!loading.isConnected||appState.user!==owner)return;
     if (!histRes.ok || !weekRes.ok) {
       root.innerHTML = `<div class="inline-notice notice-danger" role="alert">${escapeHtml(histRes.message || weekRes.message)}</div>`;
       return;
@@ -1850,7 +1877,7 @@ export async function renderPatientUas7View(root) {
     const filteredHistory=history.filter(row=>dateInRange(row.score_date,cache.historyRange));
     const historyPage = listPage(filteredHistory,cache.historyPage,14);
     cache.historyPage = historyPage.current;
-    const today = todayIsoDate();
+    const today = clinicDateKey();
     const isEligible = String(eligibility.eligible) === 'true' && Boolean(eligibility.medical_record_id);
 
     if (mode === 'log') {
@@ -1861,19 +1888,19 @@ export async function renderPatientUas7View(root) {
         </div>
         <div class="page-header">
           <div class="page-header-left">
-            <h1 class="page-title">Ghi điểm UAS7 hôm nay</h1>
-            <p class="page-subtitle">Điểm ngứa (ISS7) và Điểm sẩn phù (HSS7) từ 0–3; chặn ngày tương lai và trùng ngày.</p>
+            <span class="ps-kicker">Theo dõi triệu chứng</span><h1 class="page-title">Nhật ký UAS7</h1>
+            <p class="page-subtitle">Chọn mức độ ngứa và số lượng sẩn phù trong 24 giờ qua.</p>
           </div>
         </div>
-        <div class="card">
+        <div class="ps-journal"><div class="ps-panel"><h2>Ghi nhận hôm nay</h2>
           <div id="uas-err" class="inline-notice notice-danger" role="alert" style="margin-bottom:10px;" ${formError ? '' : 'hidden'}>${escapeHtml(formError)}</div>
           <form id="uas-form" class="form-stack" novalidate>
             <div class="field">
               <label for="uas-date">Ngày ghi điểm <span class="req-mark">*</span></label>
               <input id="uas-date" type="date" data-quick-date="history" data-quick-date-anchor="max" max="${escapeHtml(today)}" value="${escapeHtml(today)}" required />
-              <span class="field-help">Hôm nay: ${escapeHtml(today)}. Không cho phép ngày tương lai.</span>
+              <span class="field-help">Chọn hôm nay hoặc một ngày trước đó.</span>
             </div>
-            <div class="two-col-grid">
+            <div class="ps-levels">
               <div class="field">
                 <label for="uas-iss">Điểm ngứa (ISS7 · 0–3) <span class="req-mark">*</span></label>
                 <select id="uas-iss" required>
@@ -1898,20 +1925,24 @@ export async function renderPatientUas7View(root) {
             <div class="field">
               ${appState.nativeSchema ? '' : '<label for="uas-note">Ghi chú tùy chọn</label><textarea id="uas-note" placeholder="Ghi chú theo dõi triệu chứng..."></textarea>'}
             </div>
+            <div class="ps-daily-score"><span>Điểm ngày đã chọn</span><strong id="ps-daily-total" aria-live="polite">— / 6</strong></div>
             <div class="form-actions">
               <button type="button" id="btn-uas-cancel" class="btn btn-outline">Hủy</button>
-              <button type="submit" id="btn-uas-save" class="btn btn-primary">Lưu</button>
+              <button type="submit" id="btn-uas-save" class="btn btn-primary">Lưu ghi nhận</button>
             </div>
-          </form>
-        </div>
+          </form></div><aside>${weekSummary(buildUas7WeekModel(cache.startDate,weekApi),'Tuần đang xem',true)}
+          <div class="ps-tip"><h2>Khi nào nên ghi nhật ký?</h2><p>Chọn cùng một thời điểm mỗi ngày để dễ đối chiếu các lần ghi.</p></div></aside></div>
       `;
 
       focusHeadingOrMain();
       const form = root.querySelector('#uas-form');
       mountQuickInputs(form, '#uas-date,#uas-iss,#uas-hss');
-      form.addEventListener('input', () => {
-        dirty = true;
-      });
+      function updateScore(){
+        const iss=form.querySelector('#uas-iss').value, hss=form.querySelector('#uas-hss').value;
+        form.querySelector('#ps-daily-total').textContent=iss!==''&&hss!==''?(Number(iss)+Number(hss))+' / 6':'— / 6';
+      }
+      form.addEventListener('input', () => {dirty=true;updateScore();});
+      form.addEventListener('change', updateScore);
 
       const cancelToWeek = async () => {
         if (dirty) {
@@ -1968,7 +1999,7 @@ export async function renderPatientUas7View(root) {
           },
         });
         btn.disabled = false;
-        btn.textContent = 'Lưu';
+        btn.textContent = 'Lưu ghi nhận';
 
         if (!res.ok) {
           formError = res.code === 1010 ? `Ngày ${score_date} đã được ghi điểm trước đó (Mã 1010). Lịch sử đã được tải lại.` : res.message;
@@ -1999,12 +2030,12 @@ export async function renderPatientUas7View(root) {
       </div>
       <div class="page-header">
         <div class="page-header-left">
-          <h1 class="page-title">Theo dõi UAS7</h1>
+          <span class="ps-kicker">Theo dõi triệu chứng</span><h1 class="page-title">Nhật ký UAS7</h1>
           <p class="page-subtitle">
             ${
               isEligible
                 ? `Đủ điều kiện ghi điểm theo hồ sơ đang khám ${escapeHtml(formatRecordCode(eligibility.medical_record_id))}.`
-                : 'Hiện không có hồ sơ đang khám — chỉ đọc lịch sử và bảng tuần (ghi mới đang khóa).'
+                : 'Bạn có thể xem lịch sử. Ghi nhật ký mới cần một hồ sơ đủ điều kiện.'
             }
           </p>
         </div>
@@ -2131,12 +2162,15 @@ export async function renderPatientLesionsView(root) {
   let previewedEpisodeId = null;
 
   const load = async () => {
-    root.innerHTML = renderSkeleton('Đang tải theo dõi tổn thương...');
+    root.innerHTML = '<div>'+renderSkeleton('Đang tải theo dõi tổn thương...')+'</div>';
+    const loading=root.firstElementChild, owner=appState.user;
+    const stillHere=()=>loading.isConnected&&appState.user===owner;
     const [epRes, recRes, imgRes] = await Promise.all([
       apiRequest('/api/lesion-episodes/my'),
       apiRequest(`/api/medical_records/patients/${encodeURIComponent(appState.user.id)}`),
       apiRequest(`/api/image-attachments/user/${encodeURIComponent(appState.user.id)}`),
     ]);
+    if(!stillHere())return;
     if (!epRes.ok) {
       root.innerHTML = `<div class="inline-notice notice-danger" role="alert">${escapeHtml(epRes.message)}</div>`;
       return;
@@ -2153,6 +2187,7 @@ export async function renderPatientLesionsView(root) {
         apiRequest(`/api/lesion-episodes/${encodeURIComponent(cache.episodeId)}`),
         apiRequest(`/api/lesion-locations/episode/${encodeURIComponent(cache.episodeId)}`),
       ]);
+      if(!stillHere())return;
       if (detRes.ok) {
         selectedEpDetail = detRes.data;
         if (locsRes.ok && Array.isArray(locsRes.data)) {
@@ -2165,6 +2200,7 @@ export async function renderPatientLesionsView(root) {
     }
     if (selectedEpDetail && cache.locationId) {
       const phRes = await apiRequest(`/api/lesion-photos/location/${encodeURIComponent(cache.locationId)}`);
+      if(!stillHere())return;
       selectedLocPhotos = phRes.ok && Array.isArray(phRes.data) ? phRes.data : [];
     }
     render();
@@ -2202,7 +2238,7 @@ export async function renderPatientLesionsView(root) {
         </div>
         <div class="page-header">
           <div class="page-header-left">
-            <h1 class="page-title">${escapeHtml(selectedEpDetail.name)} → ${escapeHtml(selectedLoc.body_part)}</h1>
+            <h1 class="page-title">${escapeHtml(selectedEpDetail.name)} · ${escapeHtml(selectedLoc.body_part)}</h1>
             <p class="page-subtitle">Dòng thời gian ảnh tổn thương · Hồ sơ ${escapeHtml(formatRecordCode(selectedEpDetail.medical_record_id))}</p>
           </div>
           ${
@@ -2218,7 +2254,7 @@ export async function renderPatientLesionsView(root) {
         ${
           canWrite
             ? `
-          <div class="card">
+          <div class="card ps-lesion-panel">
             <div class="card-header"><h2 class="card-title">Thêm ảnh vào dòng thời gian</h2><button type="button" id="btn-go-lib" class="btn btn-outline btn-sm">Mở thư viện ảnh</button></div>
             ${
               libraryImages.length === 0
@@ -2262,7 +2298,7 @@ export async function renderPatientLesionsView(root) {
             : `<div class="inline-notice">Hồ sơ ${escapeHtml(formatRecordCode(selectedEpDetail.medical_record_id))} đã đóng — dòng thời gian ở chế độ chỉ đọc.</div>`
         }
 
-        <div class="card">
+        <div class="card ps-lesion-panel">
           <h2 class="card-title" style="margin-bottom:10px;">Dòng thời gian ảnh</h2>
           ${dateRangeMarkup('les-photo',photoRange,'Ngày chụp')}
           <div id="les-photo-results"><p class="muted">${photos.length} ảnh</p>
@@ -2480,7 +2516,7 @@ export async function renderPatientLesionsView(root) {
         ${
           canWrite
             ? `
-          <div class="card">
+          <div class="card ps-lesion-panel">
             <h2 class="card-title" style="margin-bottom:10px;">Thêm vị trí cơ thể</h2>
             <form id="add-loc-form" class="filter-bar">
               <div class="field">
@@ -2495,7 +2531,7 @@ export async function renderPatientLesionsView(root) {
             : `<div class="inline-notice">Hồ sơ đã đóng — chỉ xem vị trí và dòng thời gian ảnh.</div>`
         }
 
-        <div class="card">
+        <div class="card ps-lesion-panel">
           <h2 class="card-title" style="margin-bottom:10px;">Vị trí trong đợt</h2>
           <div class="field"><label for="les-location-keyword">Tìm theo vùng cơ thể hoặc mô tả</label><input type="search" id="les-location-keyword" maxlength="100" value="${escapeHtml(locationKeyword)}"></div>
           ${dateRangeMarkup('les-location',locationRange,'Ngày thêm vị trí')}
@@ -2511,7 +2547,7 @@ export async function renderPatientLesionsView(root) {
                       <div class="list-card-row">
                         <strong>${escapeHtml(loc.body_part)}</strong>
                         <button type="button" class="btn btn-primary btn-sm" data-open-loc="${escapeHtml(loc.lesion_location_id)}">
-                          Mở dòng thời gian (${(loc.photos || []).length} ảnh)
+                          Mở dòng thời gian${Array.isArray(loc.photos)?` (${loc.photos.length} ảnh)`:''}
                         </button>
                       </div>
                       <div class="muted">${escapeHtml(loc.description || '—')}</div>
@@ -2633,7 +2669,7 @@ export async function renderPatientLesionsView(root) {
       </div>
       <div class="page-header">
         <div class="page-header-left">
-          <h1 class="page-title">Theo dõi tổn thương</h1>
+          <span class="ps-kicker">Theo dõi triệu chứng</span><h1 class="page-title">Theo dõi tổn thương</h1>
           <p class="page-subtitle">Xem các đợt tổn thương và ảnh theo từng vị trí.</p>
         </div>
         ${openRecs.length ? '<div class="page-actions"><button type="button" id="btn-open-add-ep" class="btn btn-primary">Thêm ghi nhận</button></div>' : ''}
@@ -2651,7 +2687,7 @@ export async function renderPatientLesionsView(root) {
             : `<div class="card-list">
                 ${page.items.map((ep) => `<button type="button" class="lesion-list-item" data-preview-episode="${escapeHtml(ep.episode_id)}"
                     aria-pressed="false" aria-controls="lesion-episode-detail">
-                  <strong>${escapeHtml(ep.name)}</strong><small>${escapeHtml(formatRecordCode(ep.medical_record_id))} · ${escapeHtml(displayDate(dateKey(String(ep.occurred_at || '').slice(0, 10)) || ep.created_at))}</small>
+                  <span class="ps-lesion-icon" aria-hidden="true">${icon('photos')}</span><strong>${escapeHtml(ep.name)}</strong><small>${escapeHtml(formatRecordCode(ep.medical_record_id))} · ${escapeHtml(displayDate(dateKey(String(ep.occurred_at || '').slice(0, 10)) || ep.created_at))}</small>
                 </button>`).join('')}
               </div>`}
           ${listPageControls(page,'les-page','Phân trang đợt tổn thương')}
@@ -2781,7 +2817,7 @@ export async function renderPatientLesionsView(root) {
           ['Ghi chú', episode.description || 'Chưa có ghi chú'],
         ])}
         <div class="page-actions"><button type="button" class="btn btn-primary" data-open-ep="${escapeHtml(episode.episode_id)}">Mở vị trí</button></div>`
-        : '<p>Chi tiết sẽ hiển thị tại đây khi có ghi nhận.</p>';
+        : '<div class="ps-empty-selection"><span class="ps-tile-icon">'+icon('photos')+'</span><h2>Chọn một ghi nhận</h2><p>Chi tiết sẽ hiển thị tại đây khi có ghi nhận.</p></div>';
       detail.querySelector('[data-open-ep]')?.addEventListener('click', async () => {
         cache.episodeId = previewedEpisodeId;
         locationPage = 1;

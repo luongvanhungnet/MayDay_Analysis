@@ -28,10 +28,15 @@ test('legacy forms can show existing and missing fields without inventing entrie
   assert.equal(renderRecordProgress(recordQuestionProgress([],[],true),true),'');
 });
 
-test('when four fields apply, 51 conditional fields stay inspectable without falsely marking them blank',()=>{
+test('when four fields apply, progress omits 51 hidden questions without counting them as blank',()=>{
   const roots=['A','B','C','D'].map(id=>q(id));
   const children=Array.from({length:51},(_,i)=>q('C'+i,{parent_question_id:'A',visibility:{gia_tri:['true']}}));
   const m=recordQuestionProgress([section(roots),section(children)],[],true);
   assert.deepEqual([m.total,m.missing,m.conditional],[4,4,51]);
-  assert.equal(m.conditionalRows.length,51);assert.match(renderRecordProgress(m,true),/Vì sao 51 câu chưa áp dụng/);
+  const html=renderRecordProgress(m,true);
+  assert.doesNotMatch(html,/chưa áp dụng|Phụ thuộc:|Có điều kiện/i);
+  assert.match(html,/4<\/strong> câu đã điền/);
+  assert.match(html,/Chưa điền \(4\)/);
+  assert.doesNotMatch(html,/data-edit-question="C0"/);
+  assert.doesNotMatch(html,/Vì sao|Những câu này|Mở từng phần|Còn 4/);
 });

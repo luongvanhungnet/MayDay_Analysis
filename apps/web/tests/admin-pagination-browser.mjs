@@ -40,7 +40,7 @@ async function session(width,role,native){
     else if(path.startsWith('/api/role_permissions/role/'))data=rows(17,i=>({permission_id:i,name:'Quyền '+i}));
     if(req.method()!=='GET'&&path!=='/api/auth/login')writes.push([req.method(),path]);
     queries.push(path+url.search);
-    await route.fulfill({json:{code:'1000',message:'OK',data}});
+    await route.fulfill({json:{code:'1000',message:'OK',data,sort_applied:path==='/api/templates/all'?url.searchParams.get('sort')||undefined:undefined}});
   });
   await page.goto('http://127.0.0.1:'+server.address().port+'/login');
   await page.fill('#login-phone',user.phone);await page.fill('#login-password','Example@123');await page.click('#btn-login-submit');
@@ -62,9 +62,26 @@ try{
       await page.waitForFunction(()=>[...document.querySelectorAll('img.admin-nav-icon')]
         .every((img)=>img.complete&&img.naturalWidth>0&&img.src.includes('/mayday-assets/')));
       if(process.env.MAYDAY_FACILITY_SCREENSHOT)await page.screenshot({path:`${process.env.MAYDAY_FACILITY_SCREENSHOT}-${width}.png`,animations:'disabled'});
+      const facilitySearch=page.locator('#search-fold-admin-facilities-toggle');
+      const facilitySearchPanel=page.locator('#search-fold-admin-facilities-panel');
+      assert(await facilitySearchPanel.isHidden());
+      assert.equal(await facilitySearch.getAttribute('aria-expanded'),'false');
+      await facilitySearch.click();
+      await page.selectOption('#admin-facilities-sort','name_desc');
+      assert.equal(await page.locator('[data-select-branch]').first().getAttribute('data-select-branch'),'17');
+      await page.click('#fac-br-next');
+      assert.equal(await page.locator('[data-select-branch]').first().getAttribute('data-select-branch'),'9');
       const directory=page.getByRole('searchbox',{name:/Tìm chi nhánh/});await directory.fill('phong 17');
       await page.locator('[data-search-results] .live-search-progress').waitFor();
       assert.equal(await page.locator('[data-select-branch]:visible').count(),0);
+      await directory.press('Escape');assert(await facilitySearchPanel.isHidden());
+      await page.locator('[data-result]').filter({hasText:'Phòng 17'}).waitFor();
+      await facilitySearch.click();assert.equal(await directory.inputValue(),'phong 17');
+      await page.click('#admin-facilities-reset');
+      assert.equal(await directory.inputValue(),'');assert.equal(await page.inputValue('#admin-facilities-sort'),'');
+      assert.equal(await page.locator('[data-select-branch]').first().getAttribute('data-select-branch'),'1');
+      await directory.fill('phong 17');
+      await facilitySearch.click();
       await page.locator('[data-result]').filter({hasText:'Phòng 17'}).click();
       await page.locator('.selected [data-select-room="17"]').waitFor();
       assert(queries.includes('/api/departments?branch_id=17'));
@@ -89,8 +106,23 @@ try{
       await matrix.locator('#ar-matrix-next').click();
       assert.match(await matrix.locator('tbody tr:first-child').innerText(),/Quyền 7/);
       await matrix.locator('#ar-matrix-prev').click();
+      const roleSearchFold=page.locator('#search-fold-admin-roles-toggle');
+      const roleSearchPanel=page.locator('#search-fold-admin-roles-panel');
+      assert(await roleSearchPanel.isHidden());
+      await roleSearchFold.click();
+      await page.selectOption('#admin-roles-sort','name_desc');
+      assert.match(await matrix.locator('tbody tr:first-child').innerText(),/Quyền 25/);
       const roleSearch=page.getByRole('searchbox',{name:/Tìm vai trò/});await roleSearch.fill('quyen 25');
       await page.locator('[data-result]').filter({hasText:'Quyền 25'}).waitFor();
+      await page.click('#admin-roles-reset');
+      assert.equal(await roleSearch.inputValue(),'');assert.equal(await page.inputValue('#admin-roles-sort'),'');
+      assert.match(await matrix.locator('tbody tr:first-child').innerText(),/Quyền 1\b/);
+      await roleSearch.fill('quyen 25');
+      await page.locator('[data-result]').filter({hasText:'Quyền 25'}).waitFor();
+      await roleSearchFold.click();assert(await roleSearchPanel.isHidden());
+      assert(await page.locator('[data-result]').filter({hasText:'Quyền 25'}).isVisible());
+      await roleSearchFold.click();assert.equal(await roleSearch.inputValue(),'quyen 25');
+      await roleSearch.press('Escape');assert(await roleSearchPanel.isHidden());
       await page.locator('[data-result]').filter({hasText:'Quyền 25'}).click();
       assert.equal(await page.locator('#ar-tab-catalog').getAttribute('aria-selected'),'true');
       assert.equal(await page.locator('[data-edit-perm="25"]').evaluate(b=>b===document.activeElement),true);
@@ -117,6 +149,13 @@ try{
       await page.locator('#tpl-list-results').getByText('Không tìm thấy mẫu phù hợp.').waitFor();
       await page.fill('#tpl-search','QA_TEMPLATE');await page.locator('[data-open-tpl="QA_TEMPLATE"]').waitFor();
       assert.equal(await page.evaluate(()=>document.activeElement.id),'tpl-search');
+      await page.selectOption('#tpl-search-sort','newest');
+      await page.locator('[data-open-tpl="QA_TEMPLATE"]').waitFor();
+      assert(queries.some(q=>q.startsWith('/api/templates/all')&&q.includes('sort=newest')));
+      await page.click('#tpl-search-reset');await page.locator('[data-open-tpl="QA_TEMPLATE"]').waitFor();
+      assert.equal(await page.inputValue('#tpl-search'),'');
+      assert.equal(await page.inputValue('#tpl-search-sort'),'');
+      assert(!queries.filter(q=>q.startsWith('/api/templates/all')).at(-1).includes('sort='));
       await page.getByRole('dialog').getByRole('button',{name:'Đóng hộp thoại'}).click();
       await go('/admin/templates/QA_TEMPLATE');await page.fill('[data-pv-q="Q_1_1"]','Réponse de test');
       const geometry=await page.evaluate(()=>{
@@ -144,18 +183,36 @@ try{
     }
     {
       const {page,go,end}=await session(width,1,true);
-      let allowAdminDraft=false, saved=null; const ids=new Set([1]), audit=[];
+      let allowAdminDraft=false, saved=null, holdGrant=null; const ids=new Set([1]), audit=[];
       await page.route('**/api/role_permissions**',async route=>{
         const r=route.request(), path=new URL(r.url()).pathname;
-        if(path==='/api/role_permissions'&&r.method()==='POST'){ids.add(r.postDataJSON().permissions[0]);audit.push('grant');}
-        if(path==='/api/role_permissions/role/1/permission/24'&&r.method()==='DELETE'){ids.delete(24);audit.push('revoke');}
+        if(path==='/api/role_permissions'&&r.method()==='POST'){if(holdGrant)await holdGrant;ids.add(r.postDataJSON().permissions[0]);audit.push('grant');}
+        if(path==='/api/role_permissions/role/1/permission/2'&&r.method()==='DELETE'){ids.delete(2);audit.push('revoke');}
         await route.fulfill({json:{code:'1000',data:[...ids].map(n=>({permission_id:n,name:'Quyền '+n}))}});
       });
       await go('/admin/roles');await page.click('#ar-tab-assignment');await page.click('[data-pick-role="1"]');
-      let dlg=page.getByRole('dialog');await dlg.locator('#grant-perm-sel').selectOption('24');await dlg.locator('#btn-grant-perm').click();
-      await dlg.locator('[data-revoke="24"]').click();await dlg.getByRole('button',{name:'Xác nhận thu hồi'}).click();
+      let dlg=page.getByRole('dialog');await dlg.locator('#grant-perm-sel').selectOption('2');await dlg.locator('#btn-grant-perm').click();
+      await dlg.locator('[data-revoke="2"]').waitFor();
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('[data-pick-role="1"]').evaluate(b=>b===document.activeElement),true);
+      const matrixCell=page.locator('.admin-role-matrix tbody tr').nth(1).locator('td').first();
+      await page.click('#ar-tab-matrix');
+      assert.equal((await matrixCell.innerText()).trim(),'Đã cấp');
+      await page.click('#ar-tab-assignment');await page.click('[data-pick-role="1"]');
+      await dlg.locator('[data-revoke="2"]').click();await dlg.getByRole('button',{name:'Xác nhận thu hồi'}).click();
       await dlg.getByRole('heading',{name:'Đã cấp (1)'}).waitFor();await page.keyboard.press('Escape');
       assert.deepEqual(audit,['grant','revoke']);assert.equal(await page.locator('[data-pick-role="1"]').evaluate(b=>b===document.activeElement),true);
+      await page.click('#ar-tab-matrix');
+      assert.match(await matrixCell.innerText(),/Chưa cấp/);
+      // The user may close the dialog after clicking Save but before the readback.
+      let releaseGrant;
+      holdGrant=new Promise(resolve=>releaseGrant=resolve);
+      await page.click('#ar-tab-assignment');await page.click('[data-pick-role="1"]');
+      await dlg.locator('#grant-perm-sel').selectOption('2');
+      const posted=page.waitForRequest(req=>new URL(req.url()).pathname==='/api/role_permissions'&&req.method()==='POST');
+      await dlg.locator('#btn-grant-perm').click();await posted;await page.keyboard.press('Escape');
+      await page.click('#ar-tab-matrix');releaseGrant();
+      await matrixCell.getByText('Đã cấp',{exact:true}).waitFor({state:'attached'});
       await page.route('**/api/templates/studio**',async route=>{
         const r=route.request(), path=new URL(r.url()).pathname;
         if(r.method()==='POST'){
@@ -170,7 +227,19 @@ try{
       assert.equal(await dlg.locator('[name=name]').inputValue(),'Mẫu quản trị');await page.keyboard.press('Escape');
       await page.click('#btn-create-tpl');assert.equal(await dlg.locator('[name=code]').inputValue(),'ADMIN_NEW');allowAdminDraft=true;
       await dlg.getByRole('button',{name:'Tạo mẫu',exact:true}).click();await page.getByRole('heading',{name:'Mẫu quản trị'}).waitFor();
-      assert.equal(saved.code,'ADMIN_NEW');await page.click('#studio-back');await page.locator('#btn-create-tpl').waitFor();await end();
+      assert.equal(saved.code,'ADMIN_NEW');await page.click('#studio-back');await page.locator('#btn-create-tpl').waitFor();
+      // A late response from the template must not replace another admin route.
+      let hold, started;
+      const ready=new Promise(resolve=>started=resolve), release=new Promise(resolve=>hold=resolve);
+      await page.route('**/api/templates/QA_TEMPLATE',async route=>{
+        started();await release;await route.fulfill({json:{code:'1000',message:'OK',data:template}});
+      });
+      const stale=go('/admin/templates/QA_TEMPLATE');await ready;
+      await go('/admin/overview');hold();await stale;
+      assert.equal(new URL(page.url()).pathname,'/admin/overview');
+      await page.getByRole('heading',{name:'Tổng quan vận hành',exact:true}).waitFor();
+      assert.equal(await page.locator('[data-pv-q="Q_1_1"]').count(),0);
+      await end();
     }
     {
       const {page,go,end}=await session(width,1,false);

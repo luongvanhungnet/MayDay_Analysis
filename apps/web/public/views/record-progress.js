@@ -22,39 +22,32 @@ export function recordQuestionProgress(sections, answers, native) {
     const items = (s.questions || []).filter(q => applicableCodes.has(q.question_id));
     return {title:s.title, items, missing:items.filter(q => !hasSaved(q.question_id)).length};
   }).filter(s => s.items.length);
-  const hiddenQuestions = questions.filter(q => !applicableCodes.has(q.question_id));
-  const byCode = new Map(questions.map(q=>[q.question_id,q]));
-  const conditionalRows = hiddenQuestions.map(q=>{
-    const parents=q.visibility?.conditions?.map(([code])=>code) ?? (q.parent_question_id ? [q.parent_question_id] : []);
-    return {question:q.question_text || q.question_id, parents:parents.map(code=>byCode.get(code)?.question_text || code)};
-  });
+  const conditional=questions.length-applicable.length;
   const total = applicable.length;
-  return {saved, hasSaved, groups, total, missing:groups.reduce((sum,s) => sum+s.missing,0), conditional:conditionalRows.length, conditionalRows};
+  return {saved, hasSaved, groups, total, missing:groups.reduce((sum,s) => sum+s.missing,0), conditional};
 }
 
 export function renderRecordProgress(model, editable, canJump=()=>editable) {
   const {groups, total, missing, conditional, hasSaved} = model;
   if (!total && !conditional) return '';
   return `<section class="care-panel rec-questions" aria-label="Tiến độ bệnh án">
-    <span class="care-kicker">Phiếu khám · Theo mẫu của hồ sơ</span><h2>Tiến độ bệnh án</h2>
-    <p data-progress-count><strong>${total-missing}/${total} câu đã điền</strong> · Còn ${missing} câu chưa điền.</p>
-    ${conditional ? `<p class="muted">${conditional} câu có điều kiện chưa áp dụng, không tính vào tiến độ.</p>` : ''}
-    ${groups.length ? `<p>Mở từng phần để xem danh sách câu hỏi.${editable ? ' Chọn câu có liên kết để đến đúng ô trên phiếu khám.' : ''}</p>
-    <div class="care-strip">
-      ${missing ? `<button type="button" class="btn btn-outline btn-sm" data-question-view="missing" aria-pressed="false">Xem ${missing} câu chưa điền</button>` : ''}
-      <button type="button" class="btn btn-outline btn-sm" data-question-view="all" aria-pressed="false">Hiện tất cả ${total} câu</button>
+    <header class="rec-progress-header"><h2>Tiến độ bệnh án</h2>
+      <p class="care-chip rec-progress-count" data-progress-count>${total ? `<strong>${total-missing}/${total}</strong> câu đã điền` : 'Chưa có câu áp dụng'}</p>
+    </header>
+    ${groups.length ? `<div class="care-strip rec-progress-actions" role="group" aria-label="Lọc câu hỏi">
+      ${missing ? `<button type="button" class="btn btn-outline btn-sm" data-question-view="missing" aria-pressed="false">Chưa điền (${missing})</button>` : ''}
+      <button type="button" class="btn btn-outline btn-sm" data-question-view="all" aria-pressed="false">Tất cả</button>
       <button type="button" class="btn btn-outline btn-sm" data-question-view="compact" hidden>Thu gọn</button>
     </div>` : ''}
     ${groups.map(({title,items,missing:blanks},index) => `<details class="care-detail" data-progress-section data-missing="${blanks}">
-      <summary>Phần ${index+1}: ${escapeHtml(title)} <span class="care-chip">${items.length-blanks}/${items.length} đã điền</span></summary>
+      <summary><span class="rec-progress-section-label"><span>Phần ${index+1}: ${escapeHtml(title)}</span>
+        <span class="care-chip rec-progress-section-count">${items.length-blanks}/${items.length} đã điền</span></span></summary>
       <ul class="care-checklist">${items.map(q => {
         const text = escapeHtml(q.question_text || q.question_id), done = hasSaved(q.question_id);
         return `<li data-progress-row data-done="${done}">${canJump(q.question_id) ? `<button type="button" class="care-checklink" data-edit-question="${escapeHtml(q.question_id)}">${text}</button>` : `<span>${text}</span>`}
           <span class="care-check-state" data-done="${done}">${done?'✓ Đã lưu':'Chưa điền'}</span></li>`;
       }).join('')}</ul></details>`).join('')}
-    ${conditional ? `<details class="care-detail"><summary>Vì sao ${conditional} câu chưa áp dụng?</summary>
-      <p>Những câu này chỉ hiện khi câu trả lời trước đó thỏa điều kiện của mẫu. Không cần điền khi chưa áp dụng.</p>
-      <ul>${model.conditionalRows.map(r=>`<li>${escapeHtml(r.question)}${r.parents.length ? ` · Phụ thuộc: ${escapeHtml(r.parents.join('; '))}` : ''}</li>`).join('')}</ul></details>` : ''}</section>`;
+    </section>`;
 }
 
 export function bindRecordProgress(panel, goToQuestion) {

@@ -123,7 +123,7 @@ export function setupShell(navigate) {
     if(e.key==='Enter'&&!results.hidden){e.preventDefault();options.children[Math.max(0,activeTool)]?.click();}
   });
   document.addEventListener('keydown',e=>{
-    if(e.defaultPrevented || !current || dialog.open || document.querySelector('#dialog-root:not([hidden])') || el('app-header').inert) return;
+    if(e.defaultPrevented || !current || document.querySelector('dialog[open]') || document.querySelector('#dialog-root:not([hidden])') || el('app-header').inert) return;
     if(e.key==='/' && !e.ctrlKey&&!e.metaKey&&!e.altKey && !e.target.closest('input,textarea,select,[contenteditable]')){e.preventDefault();openToolSearch();}
   });
   panel.addEventListener('focusout',e=>{if(e.relatedTarget&&e.relatedTarget!==trigger&&!panel.contains(e.relatedTarget))closeToolSearch();});

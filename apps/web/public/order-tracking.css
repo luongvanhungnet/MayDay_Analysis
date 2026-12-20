@@ -54,3 +54,26 @@
 .ot-filter-dialog .md-dialog-head{margin-bottom:1rem}
 .ot-filter-dialog [data-feedback]{font-size:.86rem;margin-block:.8rem}
 .ot-filter-dialog [data-close]:last-child{min-height:40px}
+.ot-filter-summary {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:.25rem .65rem;
+  margin:0 0 .75rem;
+  padding:.25rem .45rem .25rem .65rem;
+  border:1px solid #c6dedb;
+  border-radius:9px;
+  background:#edf7f6;
+  color:#154a47;
+  font-size:.875rem;
+}
+.ot-filter-summary[hidden] {display:none}
+.ot-filter-summary button {min-height:36px;flex:none;color:#154a47}
+.ot-filter-dialog :is(input,select) {min-height:40px;font:inherit}
+.ot-filter-dialog select {border:1px solid #c6d8df;border-radius:8px;color:#153944;padding:6px 8px}
+.ot-feed {margin-top:1rem}
+.ot-orders {display:grid;gap:.75rem;align-items:start}
+.ot-filter-dialog .ot-panel-actions {margin-top:.25rem;display:flex;justify-content:flex-end;gap:.6rem}
+#ot-count {font-size:.85rem}
+#ot-order-dialog input[type=search]{width:100%;min-height:42px}

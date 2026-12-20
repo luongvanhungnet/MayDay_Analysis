@@ -336,6 +336,7 @@ export async function apiRequest(
     message: ok ? (json.message || 'Thành công') : message,
     data: json.data,
     total: json.total,
+    sortApplied: json.sort_applied,
     status: res.status,
   };
 }
@@ -473,7 +474,7 @@ export function closeDialog() {
   }
 }
 
-const dialogSizes = { lg: 'modal-lg', compact: 'modal-compact', preview: 'modal-preview', lesion: 'modal-lesion' };
+const dialogSizes = { lg: 'modal-lg', compact: 'modal-compact', preview: 'modal-preview', lesion: 'modal-lesion', image: 'modal-image-viewer' };
 const dialogFocusable = 'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]';
 
 export function dialogDetails(rows) {
@@ -483,7 +484,7 @@ export function dialogDetails(rows) {
 
 export function openDialog({
   title, description = '', kicker = '', bodyHtml = '', footerButtons = [], size = '',
-  onMount = null, opener = null, dismissOnBackdrop = false, initialFocus = null,
+  onMount = null, opener = null, dismissOnBackdrop = false, initialFocus = null, onClose = null,
 }) {
   closeDialog();
   const root = document.getElementById('dialog-root');
@@ -545,6 +546,7 @@ export function openDialog({
     root.innerHTML = '';
     background.forEach((node, index) => { node.inert = previousInert[index]; });
     document.body.classList.remove('has-open-dialog');
+    try { onClose?.(); } catch { /* Restoring focus must not depend on optional cleanup. */ }
     if (previousFocus instanceof HTMLElement && previousFocus.isConnected && previousFocus.getClientRects().length) {
       previousFocus.focus();
     } else {

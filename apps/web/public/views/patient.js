@@ -1,3 +1,5 @@
+import {openAuthImageViewer} from './image-viewer.js';
+import {searchFoldButton,searchFoldPanel,bindSearchFold} from '../search-fold.js';
 import {bindPageJump, pageJumpMarkup} from '../page-jump.js';
 import { explicitVisitTypeLabel } from './visit-type.js';
 import { publicTemplateLabel } from './intake-template-label.js';
@@ -35,6 +37,7 @@ import {bindDateRange,clinicDay,dateInRange,dateRangeError,dateRangeMarkup} from
 import {matchesCareRecord} from './care-search.js';
 import { evaluateShowIf } from './admin.js';
 import { renderNativeIntake } from './native-intake.js';
+export {openAuthImageViewer};
 
 const ALLOWED_IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/webp'];
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -199,7 +202,7 @@ function weekSummary(week,title,chart=false) {
     const dow=new Date(d.date+'T12:00:00Z').getUTCDay();
     const score=d.recorded && Number.isFinite(d.total) ? d.total : null;
     const label=dateLabel(d.date)+': '+(score===null?'chưa ghi':score+' điểm');
-    return `<li class="ps-week-day" data-recorded="${score!==null}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">
+    return `<li class="ps-week-day" data-date="${escapeHtml(d.date)}" data-recorded="${score!==null}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">
       ${chart?`<span class="ps-bar-stage" aria-hidden="true">${score===null?'—':`<i style="--score:${Math.max(0,Math.min(6,score))}"></i>`}</span>`:''}
       ${chart?`<b class="ps-chart-score" aria-hidden="true">${score===null?'—':score}</b>`:''}<span>${dow===0?'CN':'T'+(dow+1)}</span></li>`;
   }).join('');
@@ -216,24 +219,25 @@ function recordTime(r) {
 const overviewRoutes={records:'/patient/records',lesions:'/patient/tracking/lesions',intake:'/patient/intake',uas:'/patient/tracking/uas7'};
 export async function renderPatientOverviewView(root) {
   clearDirtyGuard();
-  const owner=appState.user, today=clinicDateKey(), monday=calendarMonday(today), previous=addDaysIso(monday,-7);
+  const owner=appState.user, today=clinicDateKey(), startDate=addDaysIso(today,-6);
+  const chartTitle='Biểu đồ nhật ký UAS7 · 7 ngày gần nhất';
   root.innerHTML='<div data-ps-loading>'+renderSkeleton('Đang tải tổng quan bệnh nhân...')+'</div>';
   const marker=root.firstElementChild;
   const [recordsResult,weekResult]=await Promise.all([
     apiRequest('/api/medical_records/patients/'+encodeURIComponent(owner.id)),
-    apiRequest('/api/uas7-scores/week/'+encodeURIComponent(owner.id)+'?start_date='+encodeURIComponent(previous)),
+    apiRequest('/api/uas7-scores/week/'+encodeURIComponent(owner.id)+'?start_date='+encodeURIComponent(startDate)),
   ]);
   if (!marker.isConnected || owner!==appState.user) return;
   const records=recordsResult.ok && Array.isArray(recordsResult.data)?[...recordsResult.data].sort((a,b)=>recordTime(b).localeCompare(recordTime(a))):null;
-  const week=weekResult.ok && weekResult.data && !Array.isArray(weekResult.data)?buildUas7WeekModel(previous,weekResult.data):null;
+  const week=weekResult.ok && weekResult.data && !Array.isArray(weekResult.data)?buildUas7WeekModel(startDate,weekResult.data):null;
   const shortcuts=[['records','record','Hồ sơ của tôi','Xem lần khám, đơn thuốc và dặn dò.'],['lesions','photos','Theo dõi tổn thương','Ghi lại thay đổi trên da bằng ảnh.'],['intake','plus','Gửi phiếu khám','Gửi thông tin trước khi được tiếp nhận.']];
   const retry='<button type="button" class="btn btn-outline btn-sm" data-ps-retry>Thử lại</button>';
   root.innerHTML=`<div class="ps-dashboard"><header class="ps-page-heading"><p class="ps-kicker">${escapeHtml(new Intl.DateTimeFormat('vi-VN',{weekday:'long',day:'numeric',month:'long',timeZone:'Asia/Ho_Chi_Minh'}).format(new Date()))}</p>
     <h1 class="page-title">Chào ${escapeHtml(owner.name || 'bạn')}!</h1><p>Xem tiến độ điều trị và ghi lại triệu chứng mỗi ngày.</p></header>
     <div class="ps-lead-grid"><section class="ps-hero"><div><span class="ps-kicker">Nhật ký mề đay</span><h2>Ghi nhận triệu chứng hôm nay</h2>
-      <p>Tuần ${displayDate(monday)} – ${displayDate(addDaysIso(monday,6))}</p><button type="button" class="btn" data-ps-route="uas">Mở nhật ký</button></div>
+      <p>Hôm nay · ${displayDate(today)}</p><button type="button" class="btn" data-ps-route="uas">Mở nhật ký</button></div>
       <div class="ps-orbit" aria-hidden="true"><img alt="" src="/figma-ui/orbit-1.svg"><img alt="" src="/figma-ui/orbit-2.svg"><img alt="" src="/figma-ui/orbit-3.svg"><img alt="" src="/figma-ui/orbit-4.svg"><img alt="" src="/figma-ui/orbit-5.svg"><i></i></div></section>
-    ${week?weekSummary(week,'Biểu đồ nhật ký UAS7 · Tuần trước',true):`<section class="ps-week ps-panel"><h2>Biểu đồ nhật ký UAS7 · Tuần trước</h2><p role="status">Chưa tải được nhật ký tuần trước.</p>${retry}</section>`}</div>
+    ${week?weekSummary(week,chartTitle,true):`<section class="ps-week ps-panel"><h2>${chartTitle}</h2><p role="status">Chưa tải được nhật ký 7 ngày gần nhất.</p>${retry}</section>`}</div>
     <div class="ps-shortcuts">${shortcuts.map(([route,glyph,label,sub])=>`<button type="button" data-ps-route="${route}" class="ps-shortcut"><span class="ps-tile-icon">${icon(glyph)}</span>${icon('arrow')}<strong>${label}</strong><small>${sub}</small></button>`).join('')}</div>
     <section class="ps-panel ps-recent"><header><h2>Hồ sơ gần đây</h2><button type="button" class="btn btn-outline btn-sm" data-ps-route="records">Xem tất cả</button></header>
       ${records?.length?`<div class="ps-table-wrap"><table><thead><tr><th>Hồ sơ</th><th>Bác sĩ phụ trách</th><th>Cập nhật</th><th>Trạng thái</th><th><span class="sr-only">Thao tác</span></th></tr></thead>
@@ -246,29 +250,43 @@ export async function renderPatientOverviewView(root) {
   focusHeadingOrMain();
 }
 
-export function openAuthImageViewer(attachmentId, label, opener = null) {
-  openDialog({
-    title: `Trình xem ảnh · ${label || `#${attachmentId}`}`,
-    size: 'lg',
-    opener,
-    bodyHtml: `
-      <div id="img-viewer-box" style="text-align:center;">
-        <div class="muted">Đang tải ảnh xác thực...</div>
-      </div>
-      <div class="muted">ID tệp: <code class="mono">${escapeHtml(attachmentId)}</code> · ${escapeHtml(label || '')}</div>
-    `,
-    onMount: async (dlg, { registerBlobUrl }) => {
-      const box = dlg.querySelector('#img-viewer-box');
-      try {
-        const blobUrl = await fetchAuthorizedImageBlobUrl(attachmentId);
-        registerBlobUrl(blobUrl);
-        box.innerHTML = `<img src="${blobUrl}" alt="${escapeHtml(label || `Ảnh #${attachmentId}`)}" style="max-width:100%; border-radius:8px; border:1px solid var(--color-border);" />`;
-      } catch (err) {
-        box.innerHTML = `<div class="inline-notice notice-danger" role="alert">${escapeHtml(err.message)}</div>`;
-      }
-    },
-    footerButtons: [{ label: 'Đóng ảnh', variant: 'btn-primary' }],
-  });
+// Patient list sorting applies to all already-authorized rows before pagination.
+// The original order is retained for ties and restored by reset; dates without a
+// value always stay below valid dates, in either direction.
+const patientNameOrder=new Intl.Collator('vi',{numeric:true,sensitivity:'base'});
+function patientSortTime(value) {
+  if(typeof value!=='string'||!value)return null;
+  let stamp=value.trim().replace(' ','T');
+  if(/^\d{4}-\d{2}-\d{2}$/.test(stamp))stamp+='T00:00:00+07:00';
+  else if(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(stamp))stamp+='+07:00';
+  const time=Date.parse(stamp);
+  return Number.isFinite(time)?time:null;
+}
+export function sortPatientRows(rows,mode,date,name) {
+  if(mode==='default')return rows;
+  if((mode==='name-asc'||mode==='name-desc')&&name){
+    return [...rows].sort((a,b)=>patientNameOrder.compare(name(a)||'',name(b)||'')*(mode==='name-asc'?1:-1));
+  }
+  if(mode!=='newest'&&mode!=='oldest')return rows;
+  const dir=mode==='newest'?-1:1;
+  return rows.map(row=>({row,stamp:patientSortTime(date(row))})).sort((a,b)=>
+    a.stamp===null ? (b.stamp===null?0:1) : b.stamp===null ? -1 : (a.stamp-b.stamp)*dir
+  ).map(({row})=>row);
+}
+function patientQuickReset(prefix) {
+  return `<button type="button" class="btn btn-outline btn-sm" id="${escapeHtml(prefix)}-reset">Đặt lại bộ lọc</button>`;
+}
+export function patientSortMarkup(prefix,mode,{dateLabel='Ngày',names=false}={}) {
+  const choices=[['default','Mặc định'],['newest',dateLabel+' · mới nhất'],['oldest',dateLabel+' · cũ nhất']];
+  if(names)choices.push(['name-asc','Tên · A → Z'],['name-desc','Tên · Z → A']);
+  return `<div class="ps-filter-actions"><div class="field"><label for="${escapeHtml(prefix)}-sort">Sắp xếp</label>
+    <select id="${escapeHtml(prefix)}-sort">${choices.map(([value,label])=>`<option value="${value}"${mode===value?' selected':''}>${escapeHtml(label)}</option>`).join('')}</select></div>
+    ${patientQuickReset(prefix)}</div>`;
+}
+export function resetPatientKeyword(input) {
+  if(!input)return;
+  input.value='';
+  input.dispatchEvent(new Event('live-search-reset'));
 }
 
 // =========================================================================
@@ -280,7 +298,8 @@ export async function renderPatientRecordsView(root) {
   const PAGE_LIMIT = 6;
   let allRecords = [];
   const owner = appState.user;
-  let keyword = '', statusFilter='all';
+  // Navigation within the same session returns to the same filtered list.
+  let keyword=cache.keyword||'',statusFilter=cache.statusFilter||'all',sortBy=cache.sortBy||'default';
   cache.dateRange??={};
   const load = async () => {
     root.innerHTML = '<div data-records-loading>'+renderSkeleton('Đang tải hồ sơ của tôi...')+'</div>';
@@ -315,24 +334,24 @@ export async function renderPatientRecordsView(root) {
       <header class="page-header ps-record-header"><div class="page-header-left"><span class="ps-kicker">Hồ sơ sức khỏe</span>
         <h1 class="page-title">Hồ sơ của tôi</h1><p class="page-subtitle">Theo dõi các phiếu đã gửi, lần khám và thông tin điều trị.</p></div>
         <button type="button" id="btn-create-intake" class="btn btn-primary">${icon('plus')} Gửi phiếu khám</button></header>
-      <div class="ps-status-tabs" role="group" aria-label="Lọc trạng thái hồ sơ">
-        ${[['all','Tất cả hồ sơ'],['in_progress','Đang theo dõi'],['completed','Đã hoàn tất']].map(([key,label])=>`<button type="button" data-ps-status="${key}" aria-pressed="${statusFilter===key}">${label}</button>`).join('')}
-      </div>
-      ${nextRecord ? `<section class="care-panel care-reminder" aria-label="Lời nhắc về hồ sơ">
-        <span class="ps-tile-icon">${icon('record')}</span><span class="care-kicker">${pendingRecord ? 'Phiếu đang chờ tiếp nhận' : 'Hồ sơ đang theo dõi'}</span><h2>${escapeHtml(recordTitle(nextRecord))}</h2>
-        <p>${escapeHtml(formatRecordCode(nextRecord.medical_record_id))} · ${escapeHtml(doctorDisplay(nextRecord))}</p>
+      ${nextRecord ? `<section class="care-panel care-reminder ps-record-reminder" aria-label="Lời nhắc về hồ sơ">
+        <span class="ps-tile-icon">${icon('record')}</span><div class="ps-reminder-copy"><span class="care-kicker">${pendingRecord ? 'Phiếu đang chờ tiếp nhận' : 'Hồ sơ đang theo dõi'}</span><h2>${escapeHtml(recordTitle(nextRecord))}</h2>
+        <p>${escapeHtml(formatRecordCode(nextRecord.medical_record_id))} · ${escapeHtml(doctorDisplay(nextRecord))}</p></div>
         <button class="btn btn-outline btn-sm" type="button" data-open-rec-btn="${escapeHtml(nextRecord.medical_record_id)}">Xem ${escapeHtml(formatRecordCode(nextRecord.medical_record_id))}</button>
       </section>` : ''}
-      ${nextFollowUp ? `<section class="care-panel care-reminder" aria-label="Lịch hẹn tái khám">
-        <span class="care-kicker">Hẹn tái khám</span><h2>${escapeHtml(nextFollowUp.followUp.label)}</h2>
-        <p>Lịch hẹn đã ghi trong hồ sơ ${escapeHtml(formatRecordCode(nextFollowUp.record.medical_record_id))}.</p>
+      ${nextFollowUp ? `<section class="care-panel care-reminder ps-record-reminder ps-followup" aria-label="Lịch hẹn tái khám">
+        <div class="ps-reminder-copy"><span class="care-kicker">Hẹn tái khám</span><h2>${escapeHtml(nextFollowUp.followUp.label)}</h2>
+        <p>Lịch hẹn đã ghi trong hồ sơ ${escapeHtml(formatRecordCode(nextFollowUp.record.medical_record_id))}.</p></div>
         <button class="btn btn-outline btn-sm" type="button" data-open-rec-btn="${escapeHtml(nextFollowUp.record.medical_record_id)}">Xem hồ sơ liên quan</button>
       </section>` : ''}
       <section class="card history-card ps-record-list">
-        <div class="card-header"><h2 class="card-title">Lịch sử khám</h2><span class="badge badge-neutral" id="pr-count"></span></div>
-        <div class="field"><label for="pr-search">Tìm trong lịch sử khám</label>
-          <input id="pr-search" type="search" maxlength="100" placeholder="Mã hồ sơ, bác sĩ, mẫu khám, trạng thái hoặc ngày" aria-controls="pr-matches"></div>
-        ${dateRangeMarkup('pr-date',cache.dateRange,'Ngày khám')}
+        <div class="card-header ps-search-heading"><h2 class="card-title">Lịch sử khám</h2><div class="ps-search-actions"><span class="badge badge-neutral" id="pr-count"></span>${searchFoldButton('pr','Tìm và lọc hồ sơ khám')}</div></div>
+        ${searchFoldPanel('pr',`<div class="ps-record-filters"><div class="field"><label for="pr-search">Tìm trong lịch sử khám</label>
+          <input id="pr-search" type="search" maxlength="100" placeholder="Mã hồ sơ, bác sĩ, mẫu khám, trạng thái hoặc ngày" value="${escapeHtml(keyword)}" aria-controls="pr-matches"></div>
+        <div class="ps-status-tabs" role="group" aria-label="Lọc trạng thái hồ sơ">
+        ${[['all','Tất cả hồ sơ'],['pending','Chờ tiếp nhận'],['in_progress','Đang theo dõi'],['completed','Đã hoàn tất']].map(([key,label])=>`<button type="button" data-ps-status="${key}" aria-pressed="${statusFilter===key}">${label}</button>`).join('')}
+        </div></div>
+        ${dateRangeMarkup('pr-date',cache.dateRange,'Ngày khám')}${patientSortMarkup('pr',sortBy,{dateLabel:'Ngày khám',names:true})}`)}
         <div id="pr-matches" aria-live="polite"></div>
       </section>
     `;
@@ -352,52 +371,71 @@ export async function renderPatientRecordsView(root) {
 
     const output = root.querySelector('#pr-matches'), count = root.querySelector('#pr-count');
     const input = root.querySelector('#pr-search');
+    bindSearchFold(root,'pr');
     function paintMatches() {
-      const filtered = allRecords.filter(r => (statusFilter==='all'||r.status===statusFilter) && dateInRange(r.exam_date||r.exam_started_at,cache.dateRange)&&matchesCareRecord(r, keyword));
+      const date=r=>r.exam_date||r.exam_started_at;
+      const filtered = sortPatientRows(allRecords.filter(r => (statusFilter==='all'||r.status===statusFilter) && dateInRange(date(r),cache.dateRange)&&matchesCareRecord(r, keyword)),sortBy,date,recordTitle);
       const total = filtered.length, totalPages = Math.max(1, Math.ceil(total / PAGE_LIMIT));
       cache.page = Math.max(1, Math.min(cache.page, totalPages));
       const pageItems = filtered.slice((cache.page - 1) * PAGE_LIMIT, cache.page * PAGE_LIMIT);
       count.textContent = total+' hồ sơ';
       output.innerHTML = pageItems.length === 0
-            ? `<div class="empty-state">${keyword || statusFilter!=='all' || cache.dateRange.from || cache.dateRange.to ? 'Không có hồ sơ khớp bộ lọc.' : 'Chưa có hồ sơ khám nào. Bấm <strong>Tạo phiếu khám</strong> để bắt đầu sàng lọc.'}</div>`
+            ? `<div class="empty-state">${keyword || statusFilter!=='all' || cache.dateRange.from || cache.dateRange.to ? 'Không có hồ sơ khớp bộ lọc.' : 'Chưa có hồ sơ khám nào. Bấm <strong>Gửi phiếu khám</strong> để bắt đầu sàng lọc.'}</div>`
             : `
-          <div class="ps-table-wrap"><table><thead><tr><th scope="col">Hồ sơ</th><th scope="col">Lần khám</th><th scope="col">Trạng thái</th><th scope="col"><span class="sr-only">Thao tác</span></th></tr></thead><tbody>
-            ${pageItems.map(r=>`<tr data-rec-card="${escapeHtml(r.medical_record_id)}">
-                <th scope="row">${escapeHtml(recordTitle(r))}<small>${escapeHtml(formatRecordCode(r.medical_record_id))} · ${escapeHtml(doctorDisplay(r))}</small><small>${escapeHtml(patientDemographics(r))}</small></th>
-                <td data-label="Lần khám">${escapeHtml(examDetails(r))}<small>${followUpBadge(r)}</small></td>
-                <td><span class="badge badge-${escapeHtml(r.status)}">${escapeHtml(statusLabel(r.status))}</span></td>
-                <td><div class="ps-row-actions"><button type="button" class="btn btn-outline btn-sm" data-preview-rec="${escapeHtml(r.medical_record_id)}">Xem tóm tắt</button>
-                <button type="button" class="ps-open" data-open-rec-btn="${escapeHtml(r.medical_record_id)}" aria-label="Mở tổng quan ${escapeHtml(formatRecordCode(r.medical_record_id))}">${icon('arrow')}</button></div></td>
-              </tr>`).join('')}
-          </tbody></table></div>
           <nav class="pagination patient-records-pager" aria-label="Phân trang hồ sơ của tôi">
-            <span>Trang ${cache.page}/${totalPages} (Tổng ${total} hồ sơ)</span>
+            <span class="ps-results-range">${(cache.page-1)*PAGE_LIMIT+1}–${(cache.page-1)*PAGE_LIMIT+pageItems.length} / ${total} hồ sơ · Trang ${cache.page}/${totalPages}</span>
             <div class="pagination-controls">
               ${pageJumpMarkup('pr', cache.page, totalPages)}
               <button type="button" class="btn btn-outline btn-sm" id="pr-prev" ${cache.page <= 1 ? 'disabled' : ''}>Trang trước</button>
               <button type="button" class="btn btn-outline btn-sm" id="pr-next" ${cache.page >= totalPages ? 'disabled' : ''}>Trang sau</button>
             </div>
           </nav>
+          <div class="ps-table-wrap"><table><thead><tr><th scope="col">Hồ sơ</th><th scope="col">Lần khám</th><th scope="col">Trạng thái</th><th scope="col"><span class="sr-only">Thao tác</span></th></tr></thead><tbody>
+            ${pageItems.map(r=>`<tr data-rec-card="${escapeHtml(r.medical_record_id)}">
+                <th scope="row">${escapeHtml(recordTitle(r))}<small>${escapeHtml(formatRecordCode(r.medical_record_id))} · ${escapeHtml(doctorDisplay(r))}</small><small>${escapeHtml(patientDemographics(r))}</small></th>
+                <td data-label="Lần khám">${escapeHtml(examDetails(r))}<small>${followUpBadge(r)}</small></td>
+                <td><span class="badge badge-${escapeHtml(r.status)}">${escapeHtml(statusLabel(r.status))}</span></td>
+                <td><div class="ps-row-actions"><button type="button" class="btn btn-outline btn-sm" data-preview-rec="${escapeHtml(r.medical_record_id)}">Xem tóm tắt</button>
+                <button type="button" class="ps-open ps-open-detail" data-open-rec-btn="${escapeHtml(r.medical_record_id)}" aria-label="Chi tiết ${escapeHtml(formatRecordCode(r.medical_record_id))}"><span>Chi tiết</span>${icon('arrow')}</button></div></td>
+              </tr>`).join('')}
+          </tbody></table></div>
         `;
       output.setAttribute('aria-busy','false');
       bindPageJump(output,'pr',page=>{cache.page=page; paintMatches(); output.querySelector('#pr-page-number')?.focus();});
-      output.querySelector('#pr-prev')?.addEventListener('click', () => {cache.page--; paintMatches();});
-      output.querySelector('#pr-next')?.addEventListener('click', () => {cache.page++; paintMatches();});
+      function turnPage(delta,id) {
+        cache.page+=delta;paintMatches();
+        (output.querySelector('#'+id+':enabled') || output.querySelector('#pr-page-number'))?.focus({preventScroll:true});
+      }
+      output.querySelector('#pr-prev')?.addEventListener('click', () => turnPage(-1,'pr-prev'));
+      output.querySelector('#pr-next')?.addEventListener('click', () => turnPage(1,'pr-next'));
     }
     const live = createLiveSearch({
       pending() {count.textContent = ''; output.setAttribute('aria-busy','true'); output.innerHTML = searchSpinner();},
       run(value,{isCurrent}) {
         if (!isCurrent() || !input.isConnected || appState.user !== owner) return;
-        keyword = value; cache.page = 1; paintMatches();
+        keyword = cache.keyword = value; cache.page = 1; paintMatches();
       }
     });
+    const sort=root.querySelector('#pr-sort');
+    sort.addEventListener('change',()=>{
+      sortBy=cache.sortBy=sort.value;
+      if(!dateRangeError(cache.dateRange))void live.schedule(input.value,{immediate:true});
+    });
+    root.querySelector('#pr-reset').onclick=()=>{
+      resetPatientKeyword(input);
+      keyword=cache.keyword='';
+      statusFilter=cache.statusFilter='all';
+      sortBy=cache.sortBy=sort.value='default';
+      for(const tab of root.querySelectorAll('[data-ps-status]'))tab.setAttribute('aria-pressed',String(tab.dataset.psStatus==='all'));
+      root.querySelector('#pr-date-clear').click();
+    };
     for(const tab of root.querySelectorAll('[data-ps-status]'))tab.onclick=()=>{
-      statusFilter=tab.dataset.psStatus;
+      statusFilter=cache.statusFilter=tab.dataset.psStatus;
       for(const b of root.querySelectorAll('[data-ps-status]'))b.setAttribute('aria-pressed',String(b===tab));
       if(!dateRangeError(cache.dateRange))void live.schedule(input.value,{immediate:true});
     };
     bindSearchInput(input,value=>{
-      keyword=value;
+      keyword=cache.keyword=value;
       if(!dateRangeError(cache.dateRange))void live.schedule(value);
     });
     bindDateRange(root,'pr-date',(range,error)=>{
@@ -1577,14 +1615,14 @@ export async function renderImageLibraryView(root) {
       </div>
 
       <div class="card">
-        <h2 class="card-title" style="margin-bottom:10px;">Tải ảnh lên thư viện</h2>
+        <div class="card-header ps-search-heading"><h2 class="card-title">Tải ảnh lên thư viện</h2>${staffRecordPicker()?searchFoldButton('lib-record','Tìm và lọc hồ sơ để tải ảnh'):''}</div>
         <div id="lib-err" class="inline-notice notice-danger" role="alert" style="margin-bottom:10px;" hidden></div>
         <form id="lib-upload-form" class="filter-bar">
           ${appState.nativeSchema ? `<div class="field">
-            ${staffRecordPicker()?`<label for="lib-record-status">Trạng thái hồ sơ</label><select id="lib-record-status">
+            ${staffRecordPicker()?searchFoldPanel('lib-record',`<label for="lib-record-status">Trạng thái hồ sơ</label><select id="lib-record-status">
               <option value="in_progress" ${recordStatus==='in_progress'?'selected':''}>Đang khám</option>
               <option value="pending" ${recordStatus==='pending'?'selected':''}>Chờ tiếp nhận</option>
-            </select><label for="lib-record-search">Tìm theo mã hồ sơ hoặc tên bệnh nhân</label><input type="search" id="lib-record-search" maxlength="100" autocomplete="off" value="${escapeHtml(recordKeyword)}">`:''}
+            </select><label for="lib-record-search">Tìm theo mã hồ sơ hoặc tên bệnh nhân</label><input type="search" id="lib-record-search" maxlength="100" autocomplete="off" value="${escapeHtml(recordKeyword)}">${patientQuickReset('lib-record')}`):''}
             <label for="lib-record">Hồ sơ khám</label><select id="lib-record" required>${recordOptions()}</select>
             ${staffRecordPicker()?`<div id="lib-record-pager">${recordControls()}</div><div id="lib-record-message" class="field-help" role="status">${escapeHtml(recordPageError)}</div>
               <button type="button" id="lib-record-retry" class="btn btn-outline btn-sm" ${recordPageError?'':'hidden'}>Tải lại hồ sơ</button>`:''}
@@ -1635,6 +1673,7 @@ export async function renderImageLibraryView(root) {
 
     const staffStatus=root.querySelector('#lib-record-status');
     if(staffStatus){
+      bindSearchFold(root,'lib-record',{initialFocus:'#lib-record-search'});
       const picker=root.querySelector('#lib-record');
       const pager=root.querySelector('#lib-record-pager');
       const message=root.querySelector('#lib-record-message');
@@ -1680,6 +1719,11 @@ export async function renderImageLibraryView(root) {
       });
 
       bindRecordJump();
+      root.querySelector('#lib-record-reset').onclick=()=>{
+        resetPatientKeyword(keyword);
+        staffStatus.value='in_progress';
+        void pickPage('in_progress',1,true);
+      };
       keyword.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing)e.preventDefault();});
       bindSearchInput(keyword,()=>void pickPage(staffStatus.value,1));
       staffStatus.addEventListener('change',()=>void pickPage(staffStatus.value,1));
@@ -1873,11 +1917,29 @@ export async function renderPatientUas7View(root) {
     },
   });
 
-  const render = (moveFocus=true) => {
+  function paintUasHistory() {
+    const box=root.querySelector('#uas-history-results');
+    if(!box)return;
+    const filteredHistory=sortPatientRows(history.filter(row=>dateInRange(row.score_date,cache.historyRange)),cache.historySort||'default',row=>row.score_date);
+    const historyPage=listPage(filteredHistory,cache.historyPage,14);
+    cache.historyPage=historyPage.current;
+    box.removeAttribute('aria-busy');
+    box.innerHTML=`
+      ${filteredHistory.length===0
+          ? `<div class="empty-state">${history.length?'Không có điểm trong khoảng ngày đã chọn.':'Chưa có ngày nào được ghi điểm.'}</div>`
+          : `<div class="card-list">${historyPage.items.map(h=>`
+            <div class="list-card">
+              <div class="list-card-row">
+                <strong class="mono">${escapeHtml(h.score_date)}</strong>
+                <span class="badge badge-info">Tổng ${escapeHtml(h.daily_score)} điểm</span>
+              </div>
+              <div class="muted">Điểm ngứa (ISS): ${escapeHtml(h.iss7)} · Điểm sẩn phù (HSS): ${escapeHtml(h.hss7)} · Hồ sơ ${escapeHtml(formatRecordCode(h.medical_record_id))}</div>
+            </div>`).join('')}</div>`}
+      ${listPageControls(historyPage,'uas-page','Phân trang lịch sử UAS7')}`;
+    attachListPagination(box,'uas-page',delta=>{cache.historyPage+=delta},paintUasHistory);
+  }
 
-    const filteredHistory=history.filter(row=>dateInRange(row.score_date,cache.historyRange));
-    const historyPage = listPage(filteredHistory,cache.historyPage,14);
-    cache.historyPage = historyPage.current;
+  const render = (moveFocus=true) => {
     const today = clinicDateKey();
     const isEligible = String(eligibility.eligible) === 'true' && Boolean(eligibility.medical_record_id);
 
@@ -2003,37 +2065,30 @@ export async function renderPatientUas7View(root) {
       `
           : `
         <div class="card">
-          ${dateRangeMarkup('uas-history',cache.historyRange,'Ngày ghi điểm')}
-          <div id="uas-history-results">
-          ${
-            filteredHistory.length === 0
-              ? `<div class="empty-state">${history.length?'Không có điểm trong khoảng ngày đã chọn.':'Chưa có ngày nào được ghi điểm.'}</div>`
-              : `<div class="card-list">
-                  ${historyPage.items
-                    .map(
-                      (h) => `
-                    <div class="list-card">
-                      <div class="list-card-row">
-                        <strong class="mono">${escapeHtml(h.score_date)}</strong>
-                        <span class="badge badge-info">Tổng ${escapeHtml(h.daily_score)} điểm</span>
-                      </div>
-                      <div class="muted">Điểm ngứa (ISS): ${escapeHtml(h.iss7)} · Điểm sẩn phù (HSS): ${escapeHtml(h.hss7)} · Hồ sơ ${escapeHtml(formatRecordCode(h.medical_record_id))}</div>
-                    </div>
-                  `
-                    )
-                    .join('')}
-                </div>`
-          }
-          ${listPageControls(historyPage,'uas-page','Phân trang lịch sử UAS7')}
-          </div>
+          <div class="card-header ps-search-heading"><h2 class="card-title">Lịch sử ghi điểm</h2>${searchFoldButton('uas-history','Lọc lịch sử UAS7')}</div>
+          ${searchFoldPanel('uas-history',dateRangeMarkup('uas-history',cache.historyRange,'Ngày ghi điểm')+patientSortMarkup('uas-history',cache.historySort||'default',{dateLabel:'Ngày ghi điểm'}))}
+          <div id="uas-history-results" aria-live="polite">          </div>
         </div>
       `
       }
     `;
 
     if(moveFocus)focusHeadingOrMain();
-    mountLocalListSearch(root,{prefix:'uas-history',updateRange:range=>{cache.historyRange=range;cache.historyPage=1;},render:()=>render(false)});
-    attachListPagination(root,'uas-page',delta=>{cache.historyPage+=delta},()=>render());
+    if(cache.tab==='history'){
+      bindSearchFold(root,'uas-history');
+      mountLocalListSearch(root,{prefix:'uas-history',updateRange:range=>{cache.historyRange=range;cache.historyPage=1;},render:paintUasHistory});
+      const sort=root.querySelector('#uas-history-sort');
+      sort.addEventListener('change',()=>{
+        cache.historySort=sort.value;
+        cache.historyPage=1;
+        if(!dateRangeError(cache.historyRange))paintUasHistory();
+      });
+      root.querySelector('#uas-history-reset').onclick=()=>{
+        sort.value=cache.historySort='default';
+        root.querySelector('#uas-history-clear').click();
+      };
+      paintUasHistory();
+    }
     root.querySelector('#btn-uas-log-today')?.addEventListener('click', event=>openEntry(event.currentTarget));
     root.querySelectorAll('[data-uas-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {

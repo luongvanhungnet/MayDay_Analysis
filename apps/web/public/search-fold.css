@@ -1,0 +1,7 @@
+.search-fold-toggle {display:inline-grid;place-items:center;flex:none;inline-size:42px;block-size:42px;padding:0;vertical-align:middle}
+.search-fold-toggle .ui-icon {inline-size:18px;block-size:18px;display:block}
+.search-fold-toggle[aria-expanded="false"] .search-fold-close,
+.search-fold-toggle[aria-expanded="true"] .search-fold-open,
+.search-fold-panel[hidden] {display:none!important}
+.search-fold-toggle[aria-expanded="true"] {color:var(--form-accent,#105d68);background:var(--form-soft,#edf7f6)}
+.search-fold-toggle:focus-visible {outline:2px solid var(--form-accent,#105d68);outline-offset:2px}

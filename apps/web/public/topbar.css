@@ -77,3 +77,9 @@ button.md-notification-item:hover,button.md-notification-item[aria-busy="true"]{
 .md-notification-popup:not([hidden]){display:flex;flex-direction:column;overflow:hidden}
 #md-notification-preview{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 #md-notification-popup .md-popover-heading,#btn-open-notification-inbox{flex:none}
+
+button.md-notification-item[data-read-state="unread"] {background:#edf8f6}
+button.md-notification-item[data-read-state="unread"] .md-notification-label strong {font-weight:750;color:#173e45}
+button.md-notification-item[data-read-state="read"] {background:#f8fafb}
+button.md-notification-item[data-read-state="read"] :is(.md-notification-label strong,.md-notification-message) {font-weight:600;color:#49616d}
+button.md-notification-item[data-read-state]:is(:hover,:focus-visible) {background:#deeeeb}

@@ -24,14 +24,20 @@ for (const width of [1440,390]) {
       if(hold){const started=hold;hold=null;await new Promise(r=>{reply=r;started()});}
       if(nextFailure){nextFailure=false;return route.fulfill({json:{code:'1004',message:'Lỗi thử nghiệm'}}).catch(()=>{});}
       const total=params.status==='completed'?0:13;
-      const items=Array.from({length:Math.min(6,Math.max(0,total-(Number(params.page)-1)*6))},(_,i)=>({...fixture,medical_record_id:1+i+(Number(params.page)-1)*6}));
-      data={items,total,page:Number(params.page),limit:6,...(!missingSupport&&(params.submitted_from||params.submitted_to)?{submitted_range_applied:true}:{})};
+      const items=Array.from({length:total},(_,i)=>({...fixture,medical_record_id:i+1}));
+      if (params.sort==='oldest') items.reverse();
+      const offset=(Number(params.page)-1)*6;
+      data={items:items.slice(offset,offset+6),total,page:Number(params.page),limit:6,
+        ...(params.sort?{sort_applied:params.sort}:{}),...(!missingSupport&&(params.submitted_from||params.submitted_to)?{submitted_range_applied:true}:{})};
     } else if(path==='/api/medical_records/13') data={...fixture,medical_record_id:13,patient_profile:{}};
     await route.fulfill({json:{code:'1000',data}}).catch(()=>{});
   });
   const ready=()=>page.getByRole('heading',{name:'Danh sách tiếp nhận'}).waitFor();
   await page.goto(base+'/login');await page.fill('#login-phone','0900000002');await page.fill('#login-password','Fixture!123');
   await page.click('#btn-login-submit');await ready();
+  const fold=page.locator('#search-fold-queue-toggle');
+  assert.equal(await fold.getAttribute('aria-expanded'),'false');
+  await fold.click();
   const status=page.getByRole('combobox',{name:'Trạng thái'}),dates=page.getByRole('group',{name:'Ngày gửi phiếu'});
   const from=dates.getByLabel('Từ ngày'),to=dates.getByLabel('Đến ngày');
   assert.equal(await status.count(),1);assert.equal(await status.locator('option').count(),6);
@@ -48,6 +54,8 @@ for (const width of [1440,390]) {
   assert.deepEqual(queries.at(-1),{...params,page:'3'});
   await page.locator('[data-open-record-btn="13"]:visible').click();await page.waitForURL('**/records/13');
   await page.getByRole('button',{name:/Quay lại hàng đợi/}).first().click();await ready();
+  assert.equal(await fold.getAttribute('aria-expanded'),'false');
+  await fold.click();
   assert.equal(await status.inputValue(),'pending');assert.equal(await from.inputValue(),'2026-12-16');
   assert.equal(await to.inputValue(),'2026-12-17');assert.deepEqual(queries.at(-1),{...params,page:'3'});
   // The previous request may arrive after validation has hidden it.
@@ -60,7 +68,14 @@ for (const width of [1440,390]) {
   await dates.getByRole('button',{name:'Xóa khoảng ngày'}).click();await ready();
   assert.deepEqual(queries.at(-1),{page:'1',limit:'6',status:'pending',keyword:'mới'});
   await from.fill('2026-12-16');await ready();assert.equal(queries.at(-1).submitted_from,'2026-12-16');assert.ok(!('submitted_to' in queries.at(-1)));
+  await page.locator('#q-filter-sort').selectOption('oldest');await ready();
+  assert.equal(queries.at(-1).sort,'oldest');assert.equal(queries.at(-1).page,'1');
+  assert.equal(await page.locator('[data-open-record-btn="13"]:visible').count(),1);
+  await fold.click();
+  assert.equal(await fold.getAttribute('aria-expanded'),'false');assert.equal(await page.locator('[data-open-record-btn="13"]:visible').count(),1);
+  await fold.click();assert.equal(await page.inputValue('#q-filter-sort'),'oldest');
   await page.locator('#btn-q-clear').click();await ready();assert.deepEqual(queries.at(-1),{page:'1',limit:'6'});
+  assert.equal(await page.inputValue('#q-filter-sort'),'newest');assert.equal(await from.inputValue(),'');
   await to.fill('2026-12-17');await ready();assert.equal(queries.at(-1).submitted_to,'2026-12-17');assert.ok(!('submitted_from' in queries.at(-1)));
   missingSupport=true;await page.locator('#btn-queue-reload').click();
   await page.getByRole('alert').filter({hasText:'Máy chủ chưa hỗ trợ lọc theo ngày gửi phiếu'}).waitFor();

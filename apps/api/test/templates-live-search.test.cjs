@@ -6,7 +6,7 @@ test('template search filters authorized latest versions before paging; hidden t
   pool.query=(...a)=>db.query(...a);
   const get=async(query,actor={role:'doctor',person:12})=>{
     const c={method:'GET',parts:['templates','all'],actor,query,extra:{}};
-    return {rows:await templates(c),total:c.extra.total};
+    return {rows:await templates(c),total:c.extra.total,sort:c.extra.sort_applied};
   };
   try{
     await db.exec(`CREATE TABLE maubieu(ma_mau bigint,ma_code text,ten_mau text,mo_ta text,phien_ban integer,
@@ -24,5 +24,21 @@ test('template search filters authorized latest versions before paging; hidden t
     assert.equal((await get({keyword:'tạm ẩn'})).total,1);
     await assert.rejects(get({keyword:['bad']}),{code:1004});
     await assert.rejects(get({keyword:'x'.repeat(101)}),{code:1004});
+    await db.exec(`update maubieu set ten_mau='A - Mẫu da liễu',thoi_diem_cap_nhat='2026-08-01' where ma_mau=2;
+      update maubieu set thoi_diem_cap_nhat='2026-09-01' where ma_mau=1;`);
+    const byName=await get({sort:'name_asc',keyword:'da lieu',limit:1});
+    assert.equal(byName.sort,'name_asc');assert.equal(byName.total,2);
+    assert.equal(byName.rows[0].code_template,'SKIN_B');
+    assert.equal((await get({sort:'name_asc',keyword:'da lieu',limit:1,page:2})).rows[0].code_template,'SKIN_A');
+    assert.equal((await get({sort:'name_desc',limit:1})).rows[0].code_template,'SKIN_A');
+    assert.equal((await get({sort:'newest',limit:1})).rows[0].code_template,'SKIN_A');
+    assert.equal((await get({sort:'oldest',limit:1})).rows[0].code_template,'SKIN_B');
+    assert.deepEqual((await get({sort:'name_asc'})).rows.map(row=>row.code_template),['SKIN_B','SKIN_A']);
+    await assert.rejects(get({sort:'unsupported'}),{code:1004});
+    await assert.rejects(get({sort:['oldest','newest']}),{code:1004});
+    await db.exec(`CREATE TABLE templates(code_template text,name text,description text,version text,record_type text,is_active text,created_at timestamp,updated_at timestamp);
+      insert into templates values ('B','A Name',null,'1','MAN','1','2026-01-02','2026-01-02'),('A','Z Name',null,'1','MAN','1','2026-01-01','2026-01-01');`);
+    assert.equal((await get({sort:'name_asc',limit:1})).rows[0].code_template,'B');
+    assert.equal((await get({sort:'oldest',limit:1})).rows[0].code_template,'A');
   }finally{pool.query=orig;await db.close();}
 });

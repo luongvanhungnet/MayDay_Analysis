@@ -346,7 +346,15 @@ export function createWebServer(options = {}) {
           return sendJson(res, { code: '1003', message: 'Parameter type is invalid', data: {} });
         }
 
-        const keyword = String(body.keyword || '').trim().toLowerCase();
+        const sort = body.sort??'newest';
+        if (sort !== undefined && !['name_asc','name_desc','newest','oldest'].includes(sort)) {
+          return sendJson(res, {code:'1004',message:'Sắp xếp không hợp lệ',data:{}});
+        }
+        const normalize = v => String(v??'').normalize('NFD').replace(/\p{M}/gu,'').replace(/[đĐ]/g,'d').toLowerCase().trim();
+        const raw = String(body.keyword??'').trim();
+        const keyword = normalize(raw);
+        const terms = keyword.split(/\s+/).filter(Boolean);
+        const digits = /^[0-9 +().-]+$/.test(raw) ? raw.replace(/[^0-9]/g,'') : '';
         const gender = body.gender && body.gender !== 'all' ? String(body.gender) : null;
         const minYear = body.min_year != null && body.min_year !== '' ? Number(body.min_year) : null;
         const maxYear = body.max_year != null && body.max_year !== '' ? Number(body.max_year) : null;
@@ -359,9 +367,10 @@ export function createWebServer(options = {}) {
 
         const filtered = fixtures.patients.filter((p) => {
           if (keyword) {
-            const matchName = p.full_name.toLowerCase().includes(keyword);
-            const matchPhone = p.phone.includes(keyword);
-            if (!matchName && !matchPhone) return false;
+            const matchName = terms.every(term=>normalize(p.full_name).includes(term) || normalize(p.his_id).includes(term));
+            const matchPhone = digits && p.phone.includes(digits);
+            const matchId = String(p.patient_id)===keyword.replace(/^(bn[- #]*|#)/,'').replace(/^0+/,'');
+            if (!matchName && !matchPhone && !matchId) return false;
           }
           if (gender && p.gender !== gender) return false;
           if (minYear != null && maxYear == null && p.year_of_birth !== minYear) return false;
@@ -369,6 +378,11 @@ export function createWebServer(options = {}) {
           return true;
         });
 
+        // Synthetic patients don't carry registration timestamps; IDs follow creation order.
+        const byId = (a,b) => Number(a.patient_id)-Number(b.patient_id);
+        const byName = (a,b) => a.full_name.localeCompare(b.full_name,'vi') || byId(a,b);
+        filtered.sort(sort==='newest' ? (a,b)=>byId(b,a) : sort==='oldest' ? byId
+          : sort==='name_desc' ? (a,b)=>byName(b,a) : byName);
         const total = filtered.length;
         const start = (page - 1) * limit;
         const items = filtered.slice(start, start + limit).map((p) => ({
@@ -390,6 +404,7 @@ export function createWebServer(options = {}) {
             page,
             limit,
             total_pages: Math.max(1, Math.ceil(total / limit)),
+            sort_applied:sort,
             source: 'fixture',
           },
         });

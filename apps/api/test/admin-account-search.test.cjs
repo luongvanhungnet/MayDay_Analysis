@@ -7,7 +7,7 @@ test('admin account search: whole authorized list, exact counts, literal text an
   pool.query=(...args)=>db.query(...args);
   const get=async(query={},role='admin')=>{
     const c={actor:{role},method:'GET',path:'/admin/users',parts:['admin','users'],query,extra:{}};
-    return {rows:await accounts(c),total:Number(c.extra.total)};
+    return {rows:await accounts(c),total:Number(c.extra.total),sort:c.extra.sort_applied};
   };
   try{
     // Disposable test fixtures only: never open a production connection.
@@ -33,5 +33,17 @@ test('admin account search: whole authorized list, exact counts, literal text an
     await assert.rejects(get({keyword:'a'.repeat(101)}),{code:1004});
     await assert.rejects(get({keyword:['a','b']}),{code:1003});
     await assert.rejects(get({keyword:'0019'},'nurse'),{code:1009});
+    await db.exec(`update nguoi set ho_ten='An test' where ma_nguoi=19;
+      update taikhoan set thoi_diem_tao=timestamp '2000-01-01'+ma_tai_khoan*interval '1 day';`);
+    const byName=await get({sort:'name_asc',limit:2});
+    assert.equal(byName.sort,'name_asc');
+    assert.deepEqual(byName.rows.map(r=>Number(r.user_id)),[19,9]);
+    const byNameSecond=await get({sort:'name_asc',limit:2,page:2});
+    assert.deepEqual(byNameSecond.rows.map(r=>Number(r.user_id)),[10,11]); // Tie order is stable across LIMIT.
+    assert.equal((await get({sort:'name_desc',limit:1})).rows[0].user_id,1);
+    assert.equal((await get({sort:'newest',limit:1})).rows[0].user_id,19);
+    assert.equal((await get({sort:'oldest',limit:1})).rows[0].user_id,1);
+    await assert.rejects(get({sort:'unsupported'}),{code:1004});
+    await assert.rejects(get({sort:['oldest','newest']}),{code:1004});
   } finally {pool.query=orig;await db.close();}
 });

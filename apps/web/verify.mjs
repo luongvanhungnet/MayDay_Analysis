@@ -211,11 +211,20 @@ function createUiSmokeHarness() {
         },
       });
     }
-    if (p === '/medical_records/all' && m === 'GET') {
-      return send(res, { code: '1000', message: 'OK', data: { items: [{ medical_record_id: 1, patient_id: 8, patient_name: 'Nguyễn Mẫu An', template_id: 'MAU_DA_LIEU', status: 'in_progress', assigned_doctor_id: 3, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }], total: 1, page: 1, limit: 6 } });
+    if (p === '/medical_records/care-orders' && m === 'GET') {
+      const kind=u.searchParams.get('kind'), status=u.searchParams.get('status');
+      const page=Number(u.searchParams.get('page')||1), limit=Number(u.searchParams.get('limit')||8);
+      const items=kind==='prescriptions'?
+        [{prescription_id:12,medical_record_id:1,prescribed_on:'2026-12-18',items:[{medicine_name:'Thuốc mẫu A'}]},
+         {prescription_id:3,medical_record_id:2,prescribed_on:'2026-12-17',items:[{medicine_name:'Thuốc mẫu B'}]}]:
+        [{id:12,medical_record_id:1,lab_request_id:2,test_name:'XN Đã trả',result_value:0,unit:'đv',ordered_on:'2026-12-18'},
+         {id:13,medical_record_id:2,lab_request_id:3,test_name:'XN Mẫu',result_value:null,ordered_on:'2026-12-16'}].filter(x=>!status || (x.result_value!=null)===(status==='ready'));
+      return send(res,{code:'1000',message:'OK',data:{items:items.slice((page-1)*limit,page*limit),total:items.length,page,limit,has_more:items.length>page*limit}});
     }
-    if (p.startsWith('/medical_records/patients/') && m === 'GET') {
-      return send(res, { code: '1000', message: 'OK', data: [{ medical_record_id: 1, patient_id: 8, patient_name: 'Nguyễn Mẫu An', template_id: 'MAU_DA_LIEU', status: 'in_progress', assigned_doctor_id: 3, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }] });
+    if (m === 'GET' && (p === '/medical_records/all' || p.startsWith('/medical_records/patients/'))) {
+      const items = [{ medical_record_id: 1, patient_id: 8, patient_name: 'Nguyễn Mẫu An', template_id: 'MAU_DA_LIEU', status: 'in_progress', assigned_doctor_id: 3, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }];
+      const data = p === '/medical_records/all' ? {items,total:1,page:1,limit:6} : items;
+      return send(res, {code:'1000',message:'OK',data});
     }
     if ((p === '/medical_records/1' || p === '/medical_records/1/summary') && m === 'GET') {
       return send(res, { code: '1000', message: 'OK', data: { medical_record_id: 1, patient_id: 8, patient_name: 'Nguyễn Mẫu An', template_id: 'MAU_DA_LIEU', status: 'in_progress', assigned_doctor_id: 3, created_at: new Date().toISOString(), updated_at: '2026-12-17T17:05:07Z', instructions: null } });
@@ -577,7 +586,8 @@ async function main() {
     assert(focusedImg === '1', 'Closing Image Viewer must restore focus to thumbnail button');
 
     // Test Doctor Patient Search (isolated fixture) keeps PII out of URL
-    await dPage.locator('#nav-links .nav-item', { hasText: 'Danh sách bệnh nhân' }).click();
+    await dPage.locator('#nav-links [data-nav-path="/staff/patients"]').click();
+    await dPage.click('#search-fold-patient-directory-toggle');
     await dPage.waitForSelector('#ps-keyword');
     await dPage.fill('#ps-keyword', 'Nguyễn Mẫu An');
     await dPage.waitForSelector('[data-open-pat-history]');
@@ -587,10 +597,8 @@ async function main() {
     assert(await dPage.locator('[data-nav-path="/library"]').count() === 0, 'Library must leave the header');
     await dPage.locator('[data-nav-path="/care/prescriptions"]').click();
     await dPage.getByText('Thuốc mẫu A',{ exact:true }).waitFor();
-    await dPage.click('#ot-rx-next');
     await dPage.getByText('Thuốc mẫu B',{ exact:true }).waitFor();
-    await dPage.click('#ot-rx-prev');
-    await dPage.getByText('Thuốc mẫu A',{ exact:true }).waitFor();
+    assert(await dPage.locator('[data-ot-record],#ot-record-list').count()===0, 'Direct prescriptions must not show a chart picker');
     await dPage.locator('[data-nav-path="/care/labs"]').click();
     await dPage.getByText('XN Đã trả',{ exact:true }).waitFor();
     assert(await dPage.locator('#ot-order-dialog').isHidden(), 'Order filters start closed');
@@ -602,9 +610,10 @@ async function main() {
     await dPage.keyboard.press('Escape');
     await dPage.locator('#ot-order-dialog').waitFor({state:'hidden'});
     await dPage.getByText('0 đv',{ exact:true }).waitFor();
-    await dPage.click('#ot-open-record');
-    await dPage.waitForSelector('#record-tab-content[data-active-tab="labs"]');
-    await dPage.click('[data-rec-tab="overview"]');
+    assert(await dPage.locator('[data-ot-record],#ot-record-list').count()===0, 'Direct lab results must not show a chart picker');
+    await dPage.locator('[data-nav-path="/staff/queue"]').click();
+    await dPage.locator('[data-open-record-btn="1"]:visible').first().click();
+    await dPage.locator('[data-rec-tab="overview"]').click();
     await dPage.locator('.rec-milestones').getByText('18/12/2026 00:05:07',{exact:true}).waitFor();
 
     // Header popovers preserve the current route, and close by focus/Escape/outside click.

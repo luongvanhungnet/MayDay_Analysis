@@ -26,7 +26,16 @@ try {
     await page.goto('http://127.0.0.1:'+web.address().port+'/staff/templates');
     await page.fill('#login-phone',user.phone); await page.fill('#login-password','LocalExample!123'); await page.click('#btn-login-submit');
     if(!await page.locator('#studio-open-create').isVisible())await page.click('[data-nav-path="/staff/templates"]');
-    await page.click('#studio-search-open');await page.fill('#studio-search','MAU_41'); await page.waitForFunction(()=>document.querySelectorAll('.tws-catalog-row').length===1);
+    await page.click('#studio-search-open');
+    await page.selectOption('#studio-search-sort','name_desc');
+    await page.waitForFunction(()=>document.querySelector('.tws-catalog-row')?.dataset.studioOpen==='42');
+    await page.fill('#studio-search','MAU_42');
+    await page.waitForFunction(()=>document.querySelectorAll('.tws-catalog-row').length===1);
+    await page.click('#studio-search-reset');
+    await page.waitForFunction(()=>document.querySelectorAll('.tws-catalog-row').length===2);
+    assert.equal(await page.locator('.tws-catalog-row').first().getAttribute('data-studio-open'),'41');
+    assert.equal(await page.inputValue('#studio-search-sort'),'');
+    await page.fill('#studio-search','MAU_41'); await page.waitForFunction(()=>document.querySelectorAll('.tws-catalog-row').length===1);
     await page.keyboard.press('Escape');await page.click('[data-studio-open="41"]');
     await page.getByRole('heading',{name:'Mẫu 41',exact:true}).waitFor();
     assert.equal(await page.locator('.tws-badge').innerText(),'Đang dùng');

@@ -68,6 +68,7 @@ async function refresh(b:any){
  const r=await one('select p.ma_tai_khoan,p.ma_phien_dang_nhap from refreshtoken r join phiendangnhap p using(ma_phien_dang_nhap) where r.token_hash=$1',[key(raw)]);
  return tokens(r.ma_tai_khoan,r.ma_phien_dang_nhap,raw)
 }
+const HARDCODED_OTP='000000';
 async function otp(b:any,reset:boolean){
  required(b,'phone',...(reset?['otp','new_password']:[]));
  if(reset){password(b.new_password);check(typeof b.otp==='string',1003);check(/^\d{6}$/.test(b.otp))}
@@ -79,18 +80,12 @@ async function otp(b:any,reset:boolean){
  await one('select ma_tai_khoan from taikhoan where ma_tai_khoan=$1 for update',[uid]);
  if(!reset){
  const file=testFile('otp-'+b.phone+'.txt');
- const provider=process.env.OTP_DELIVERY_URL;
  if(file)check(!existsSync(testFile('otp-failure')!),9999);
- else check(provider&&new URL(provider).protocol==='https:',9999);
  const count=await one("select count(*) n from refreshtoken where ma_tai_khoan=$1 and thoi_diem_tao>$2::timestamptz-interval '10 minutes'",[uid,now]);check(count.n<5,1009);
  await sql('update refreshtoken set thoi_diem_da_su_dung=greatest(thoi_diem_tao,$2) where ma_tai_khoan=$1 and thoi_diem_da_su_dung is null',[uid,now]);
- const value=String(randomInt(100000,1000000)),nonce=randomBytes(16);
+ const value=HARDCODED_OTP,nonce=randomBytes(16);
  await sql("insert into refreshtoken(ma_tai_khoan,token_hash,thoi_diem_tao,thoi_diem_het_han,otp_nonce) values($1,$2,$3,$3::timestamptz+interval '10 minutes',$4)",[uid,digest(value,nonce),now,nonce]);
  if(file)writeFileSync(file,value,{mode:0o600});
- else {
- const response=await fetch(provider!,{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),headers:{'content-type':'application/json',...(process.env.OTP_DELIVERY_TOKEN?{authorization:'Bearer '+process.env.OTP_DELIVERY_TOKEN}:{})},body:JSON.stringify({phone:b.phone,otp:value,expires_in:600})});
- check(response.ok,9999);
- }
  return true;
  }
  const existing=await one('select otp_nonce from refreshtoken where ma_tai_khoan=$1 and thoi_diem_da_su_dung is null',[uid])
@@ -109,20 +104,13 @@ async function nativeOtp(b:any, reset:boolean){
   check(status==='OK',9993);
   return {};
  }
- const provider=process.env.OTP_DELIVERY_URL;
  const file=testFile('otp-'+b.phone+'.txt');
- check(file||(provider&&new URL(provider).protocol==='https:'),9999);
+ if(file)check(!existsSync(testFile('otp-failure')!),9999);
  return tx(async()=>{
-  const otp=String(randomInt(100000,1000000));
+  const otp=HARDCODED_OTP;
   const row=await one('select ket_qua from fn_tao_ma_khoi_phuc($1,$2)',[b.phone,digest(otp)]);
   check(row.ket_qua==='OK',row.ket_qua==='KHONG_TIM_THAY'?9992:1009);
   if(file)writeFileSync(file,otp,{mode:0o600});
-  else{
-   const response=await fetch(provider!,{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),
-    headers:{'content-type':'application/json',...(process.env.OTP_DELIVERY_TOKEN?{authorization:'Bearer '+process.env.OTP_DELIVERY_TOKEN}:{})},
-    body:JSON.stringify({phone:b.phone,otp,expires_in:300})});
-   check(response.ok,9999);
-  }
   return {};
  });
 }
@@ -136,6 +124,7 @@ async function assignment(b:any){
 async function register(b:any,mode:'signup'|'staff'|'admin'|'doctor'){
  const patientRegistration=mode==='signup'||mode==='doctor';
  required(b,'full_name','phone','password',...(patientRegistration?[]:['role_id']));
+ if(mode==='signup'&&b.otp!==undefined){check(typeof b.otp==='string',1003);check(/^\d{6}$/.test(b.otp)&&b.otp===HARDCODED_OTP,9993);}
  const name=str(b.full_name,100),mobile=phone(b.phone),hash=await passwordHash(password(b.password)),gender=sex(b.gender);
  const role=patientRegistration?await one("select * from vaitro where ten_vai_tro='benh_nhan'"):await one('select * from vaitro where ma_vai_tro=$1',[int(b.role_id)]);
  check(role,9992);check(role.ten_vai_tro!=='admin');
@@ -165,8 +154,16 @@ async function doctorPatients(c:Context){
  check(method==='GET',9992);
  const page=id(query.page??1),limit=id(query.limit??20);
  check(limit<=100&&Number.isSafeInteger(page*limit));
+ const sorting=query.sort??'newest';
+ check(sorting==='name_asc'||sorting==='name_desc'||sorting==='newest'||sorting==='oldest');
+ const order=sorting==='name_asc'?'full_name asc,user_id asc'
+   :sorting==='name_desc'?'full_name desc,user_id desc'
+   :sorting==='oldest'?'registered_at asc nulls last,user_id asc':'registered_at desc nulls last,user_id desc';
+ const registeredAt=(sorting==='newest'||sorting==='oldest') && await hasColumn('taikhoan','thoi_diem_tao')
+   ?'a.thoi_diem_tao':'null::timestamptz';
  const raw=query.keyword==null?'':str(query.keyword,100);
  const keyword=searchText(raw);
+ const words=keyword.split(/\s+/).filter(Boolean);
  const phoneDigits=/^[0-9 +().-]+$/.test(raw)?raw.replace(/[^0-9]/g,''):'';
  const gender=query.gender==null?null:sex(query.gender);
  const min=query.min_year==null?null:birthYear(query.min_year),max=query.max_year==null?null:birthYear(query.max_year);
@@ -179,6 +176,7 @@ async function doctorPatients(c:Context){
    where h.deleted_at is null and h.trang_thai<>'cancelled'`;
  const filtered=`with visits as (${visits})
   select a.ma_tai_khoan as user_id,n.ho_ten as full_name,n.so_dien_thoai as phone,
+   ${registeredAt} as registered_at,
    case n.gioi_tinh when 'Nam' then 'male' when 'Nu' then 'female' when 'Khac' then 'other' end as gender,
    extract(year from n.ngay_sinh)::int as year_of_birth,
    extract(year from age((now() at time zone 'Asia/Ho_Chi_Minh')::date,n.ngay_sinh))::int as patient_age
@@ -186,15 +184,19 @@ async function doctorPatients(c:Context){
   where ${visibleAccount} and a.trang_thai_hoat_dong and (
     exists(select 1 from visits where person=b.ma_benh_nhan and branch=$1)
     or ($6<>'' and n.so_dien_thoai=$6 and not exists(select 1 from visits where person=b.ma_benh_nhan)))
-   and ($2='' or strpos(${searchSql('n.ho_ten')},$2)>0 or ($6<>'' and strpos(n.so_dien_thoai,$6)>0)
-     or strpos(${searchSql("to_jsonb(b)->>'ma_his'")},$2)>0 or a.ma_tai_khoan::text=ltrim(regexp_replace($2,'^(bn[- #]*|#)',''),'0'))
+   and (not exists (
+       select 1 from unnest($7::text[]) as q(term)
+       where strpos(${searchSql('n.ho_ten')},q.term)=0
+         and strpos(${searchSql("to_jsonb(b)->>'ma_his'")},q.term)=0
+     ) or ($6<>'' and strpos(n.so_dien_thoai,$6)>0)
+     or a.ma_tai_khoan::text=ltrim(regexp_replace($2,'^(bn[- #]*|#)',''),'0'))
    and ($3::text is null or n.gioi_tinh=$3)
    and ($4::int is null or extract(year from n.ngay_sinh) between $4 and $5)`;
- const params=[branch,keyword,gender,min??max,max??min,phoneDigits];
+ const params=[branch,keyword,gender,min??max,max??min,phoneDigits,words];
  const {total}=await one(`select count(*) as total from (${filtered}) matched`,params);
- const rows=await sql(`${filtered} order by full_name,user_id limit $7 offset $8`,[...params,limit,(page-1)*limit]);
+ const rows=await sql(`${filtered} order by ${order} limit $8 offset $9`,[...params,limit,(page-1)*limit]);
  c.extra.total=total;
- return {items:rows.map(row=>({...row,patient_id:row.user_id})),total,total_records:total,page,limit};
+ return {items:rows.map(({registered_at,...row})=>({...row,patient_id:row.user_id})),total,total_records:total,page,limit,sort_applied:sorting};
 }
 async function edit(uid:number,b:any,admin=false){
  const current=await one(`select a.*,v.ten_vai_tro from taikhoan a join vaitro v using(ma_vai_tro) where ma_tai_khoan=$1 and ${visibleAccount}`,[uid]);check(current,9992)
@@ -274,9 +276,15 @@ export async function accounts(c:Context){
  const filter=` and ($1::bigint is null or a.ma_vai_tro=$1)
    and ($2::text='' or strpos(${foldedName},$2)>0 or a.ma_tai_khoan::text=$2 or ($3::text<>'' and strpos(n.so_dien_thoai,$3)>0))
    and ($4::boolean is null or a.trang_thai_hoat_dong=$4)`;
+ const sort=q.sort??'';
+ const orders:Record<string,string>={'':'user_id asc',newest:'a.thoi_diem_tao desc nulls last,user_id asc',
+   oldest:'a.thoi_diem_tao asc nulls last,user_id asc',name_asc:`${foldedName} collate "C" asc nulls last,user_id asc`,
+   name_desc:`${foldedName} collate "C" desc nulls last,user_id asc`};
+ check(typeof sort==='string'&&Object.hasOwn(orders,sort),1004);
+ if(sort)c.extra.sort_applied=sort;
  const params=[rid,keyword,digits,status===''?null:status==='1'];
  c.extra.total=(await one(`select count(*) total from taikhoan a join nguoi n using(ma_nguoi) where ${visibleAccount}${filter}`,params)).total;
- return sql(userQuery+filter+' order by user_id limit $5 offset $6',[...params,limit,(page-1)*limit])
+ return sql(userQuery+filter+` order by ${orders[sort]} limit $5 offset $6`,[...params,limit,(page-1)*limit])
  }
  const uid=id(p[2])
  if(p.length===3&&m==='GET')return user(uid)

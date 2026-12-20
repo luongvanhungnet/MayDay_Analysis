@@ -48,6 +48,7 @@ try{
       const page=+u.searchParams.get('page')||1,limit=+u.searchParams.get('limit')||20;
       const keyword=u.searchParams.get('keyword')||'';
       const read=u.searchParams.get('read')||'all';
+      const sort=u.searchParams.get('sort');
       const from=u.searchParams.get('date_from')||'';
       const to=u.searchParams.get('date_to')||'';
       const dateRange=Boolean(from||to);
@@ -59,9 +60,10 @@ try{
         if(keyword==='sang')await new Promise(r=>setTimeout(r,750));
         filtered=notices.filter(n=>norm(n.title).includes(norm(keyword))&&(read==='all'||(n.is_read==='1')===(read==='read'))&&dateInRange(n.created_at,{from,to}));
       }
+      if(!legacy&&sort==='oldest')filtered=[...filtered].sort((a,b)=>Date.parse(a.created_at)-Date.parse(b.created_at)||b.id-a.id);
       const rows=filtered.slice((page-1)*limit,page*limit);
       if(limit===1)probes.push(page);
-      data=!legacy&&u.searchParams.get('pagination')==='1'?{items:rows,has_more:page*limit<filtered.length,...(keyword||read!=='all'||dateRange?{search_applied:true}:{}),...(dateRange?{date_range_applied:true}:{})}:rows;
+      data=!legacy&&u.searchParams.get('pagination')==='1'?{items:rows,has_more:page*limit<filtered.length,...(keyword||read!=='all'||dateRange?{search_applied:true}:{}),...(dateRange?{date_range_applied:true}:{}),...(sort?{sort_applied:sort}:{})}:rows;
     }else if(p.startsWith('/api/notifications/')&&req.method()==='DELETE'){
       const index=notices.findIndex(n=>n.id===Number(p.split('/').at(-1)));
       if(index>=0)notices.splice(index,1);
@@ -78,6 +80,10 @@ try{
   const go=p=>page.evaluate(async({routerPath,p})=>(await import(routerPath)).navigate(p),{routerPath,p});
   const heading=(n,k)=>page.getByText(`Danh sách (Trang ${n} · ${k} mục)`,{exact:true}).waitFor();
   await go('/notifications');await heading(1,10);
+  const styleOf=selector=>page.locator(selector).evaluate(el=>({weight:Number(getComputedStyle(el.querySelector('strong')).fontWeight),bg:getComputedStyle(el).backgroundColor}));
+  const unreadStyle=await styleOf('[data-noti-select="2"]'),readStyle=await styleOf('[data-noti-select="4"]');
+  assert(unreadStyle.weight>readStyle.weight);
+  assert.notEqual(unreadStyle.bg,readStyle.bg);
   await page.fill('#noti-page-number','2');await page.click('#noti-go-page');await heading(2,10);
   assert(await page.locator('#noti-next').isDisabled());
   if(width===1440&&process.env.MAYDAY_INBOX_SCREENSHOT)await page.screenshot({path:process.env.MAYDAY_INBOX_SCREENSHOT});
@@ -91,6 +97,11 @@ try{
   if(legacy)assert(probes.includes(11)&&probes.includes(21));
   else assert.deepEqual(probes,[]);
   const search=page.locator('#noti-keyword');
+  const inboxSearchToggle=page.locator('#search-fold-inbox-toggle');
+  assert(await search.isHidden());
+  await inboxSearchToggle.click();
+  assert(await search.isVisible());
+  assert.equal(await page.evaluate(()=>document.activeElement?.id),'noti-keyword');
   const initialSearch=legacy?null:page.waitForRequest(req=>new URL(req.url()).searchParams.get('keyword')==='sang');
   await search.fill('sang');
   assert.equal(await page.locator('[data-noti-select]').count(),0);
@@ -114,7 +125,25 @@ try{
     await page.selectOption('#noti-read-filter','read');
     await page.getByText('Không có thông báo phù hợp.').waitFor();
   }
+  await inboxSearchToggle.click();
+  assert(await search.isHidden());
+  assert.equal(await inboxSearchToggle.getAttribute('aria-expanded'),'false');
+  assert.equal((await search.inputValue()),legacy?'sang':'chieu');
+  await inboxSearchToggle.click();
   await page.click('#noti-clear');await heading(1,10);
+  if(!legacy){
+    const request=page.waitForRequest(req=>new URL(req.url()).searchParams.get('sort')==='oldest');
+    await page.selectOption('#noti-sort','oldest');
+    await request;await heading(1,10);
+    assert.equal(await page.locator('[data-noti-select]').first().getAttribute('data-noti-select'),String(Math.max(...notices.map(n=>n.id))));
+    await inboxSearchToggle.click();
+    await page.click('#noti-quick-clear');
+    await heading(1,10);
+    assert.equal(await page.locator('[data-noti-select]').first().getAttribute('data-noti-select'),'1');
+    assert.equal(await page.evaluate(()=>document.activeElement?.id),'search-fold-inbox-toggle');
+    await inboxSearchToggle.click();
+    assert.equal(await page.locator('#noti-sort').inputValue(),'newest');
+  }
   assert.equal(await search.inputValue(),'');
   notices[1].created_at='2026-12-18T16:59:59.999Z';
   notices[7].created_at='2026-12-18T17:00:00Z';
@@ -186,6 +215,9 @@ try{
  assert.equal(await staffPage.locator('#lib-record option[value="620"]').count(),0);
  assert.equal(await staffPage.locator('#lib-file-input').evaluate(el=>el.files.length),1);
  assert.equal(await staffPage.inputValue('#lib-desc'),'Nháp mô tả');
+ assert(await staffPage.locator('#lib-record-search').isHidden());
+ assert(await staffPage.locator('#lib-record').isVisible(),'Required record picker remains available');
+ await staffPage.click('#search-fold-lib-record-toggle');
  await staffPage.fill('#lib-record-search','HS-624');
  await staffPage.locator('#lib-record-message .initial-orbit').waitFor();
  assert.equal(await staffPage.locator('#lib-record option[value="624"]').count(),0);
@@ -195,6 +227,11 @@ try{
  await staffPage.selectOption('#lib-record-status','pending');
  await staffPage.locator('#lib-record option[value="701"]').waitFor({state:'attached'});
  assert(await staffPage.locator('#lib-record-next').isDisabled());
+ await staffPage.click('#lib-record-reset');
+ await staffPage.locator('#lib-record option[value="620"]').waitFor({state:'attached'});
+ assert.equal(await staffPage.inputValue('#lib-record-status'),'in_progress');
+ assert.equal(await staffPage.inputValue('#lib-record-search'),'');
+ assert.equal(await staffPage.locator('#lib-file-input').evaluate(el=>el.files.length),1);
  console.log('PASS staff upload record picker: pages, status filter, keep selected file and draft');
  await staffPage.close();
 }finally{await browser.close();await new Promise(r=>web.close(r));}

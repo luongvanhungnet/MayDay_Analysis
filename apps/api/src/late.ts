@@ -1,3 +1,4 @@
+import {notifyDoctorOfUas7} from './uas7-notify'
 import {nativeLabResultEntry, compatibleLabResultEntry} from './lab-result-entry';
 import {Context,fail,check,id,required,str,sql,one,tx,testFile,withIdempotency,assertRecordScope,assertPatientScope,assertAttachmentScope,isRecordIdInStaffScope,isAttachmentInScope} from './core'
 import {existsSync} from 'node:fs'
@@ -5,6 +6,7 @@ import {join} from 'node:path'
 import {nativeRecord, nativePatientAccess, usesNativeRecords} from './native'
 import {nativeOrders} from './native-orders'
 import {readRecordPrescriptions} from './prescription-history'
+import {compatibleLabSource} from './care-order-source'
 import {nativeLesions} from './native-lesions'
 
 import {checkImageKey,getImage,newImageKey,putImage,removeImage} from './image-storage'
@@ -44,32 +46,35 @@ async function searchNotifications(c:Context, native:boolean, cols:string){
  const q=c.query;
  const raw=q.keyword??'';
  check(typeof raw==='string'&&raw.length<=100,1004);
- const keyword=raw.trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[đĐ]/g,'d').toLowerCase();
+ const keyword=raw.trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[đĐ]/g,'d').toLowerCase().replace(/\s+/g,' ');
+ const sort=q.sort??'newest';
+ check(sort==='newest'||sort==='oldest',1004);
+ const direction=sort==='oldest'?'asc':'desc';
  const state=q.read??'all';
  check(state==='all'||state==='unread'||state==='read',1004);
  const dateFrom=inboxDate(q.date_from),dateTo=inboxDate(q.date_to);
  check(!dateFrom||!dateTo||dateFrom<=dateTo);
  const source=native
-  ? {table:'thongbao',scope:'ma_tai_khoan=$1 and thoi_diem_xoa is null',title:'tieu_de',body:'noi_dung',data:'du_lieu',type:'ma_loai_thong_bao',read:'(thoi_diem_doc is not null)',sent:'thoi_diem_tao',sort:'thoi_diem_tao desc,ma_thong_bao desc'}
-  : {table:'notifications',scope:'user_id=$1',title:'title',body:'body',data:'data',type:'type',read:'is_read',sent:'created_at',sort:'created_at desc,notifications.id desc'};
+  ? {table:'thongbao',scope:'ma_tai_khoan=$1 and thoi_diem_xoa is null',title:'tieu_de',body:'noi_dung',data:'du_lieu',type:'ma_loai_thong_bao',read:'(thoi_diem_doc is not null)',sent:'thoi_diem_tao',id:'ma_thong_bao'}
+  : {table:'notifications',scope:'user_id=$1',title:'title',body:'body',data:'data',type:'type',read:'is_read',sent:'created_at',id:'notifications.id'};
  const displayTitle=`case when ${source.type} in ('prescription','DON_THUOC') then 'toa thuoc'
   when ${source.type} in ('lab_request','KET_QUA_CAN_LAM_SANG') then 'chi dinh xet nghiem' end`;
  const folded=`lower(translate(normalize(concat_ws(' ',${source.title},${source.body},${displayTitle}),NFD),'đĐ\u0300\u0301\u0303\u0309\u0323\u0306\u0302\u031b','dd'))`;
  const record=(keyword.match(/^hs[- ]*(\d+)$/)?.[1]??'').replace(/^0+(?=\d)/,'');
  const related=(keyword.match(/^#?(\d+)$/)?.[1]??'').replace(/^0+(?=\d)/,'');
  const dateRange=Boolean(dateFrom||dateTo);
- const searchMode=Boolean(keyword||state!=='all'||dateRange);
+ const searchMode=Boolean(keyword||state!=='all'||dateRange||q.sort);
  // Compare instants with clinic-local midnight; the end date is inclusive
  // even for records sent just before midnight. Keep the column indexable.
  const page=await notificationPage(q,(limit,offset)=>sql(`select ${cols} from ${source.table} where ${source.scope}
-   and ($4::text='' or strpos(${folded},$4)>0
+   and ($4::text='' or not exists (select 1 from unnest(string_to_array($4,' ')) as token(term) where strpos(${folded},token.term)=0)
     or ($6::text<>'' and ${source.data}->>'medical_record_id'=$6)
     or ($7::text<>'' and $7 in (${source.data}->>'medical_record_id',${source.data}->>'lab_request_id',${source.data}->>'prescription_id')))
    and ($5::text='all' or ${source.read}=($5='read'))
    and ($8::date is null or ${source.sent}>=($8::date::timestamp at time zone 'Asia/Ho_Chi_Minh'))
    and ($9::date is null or ${source.sent}<(($9::date+1)::timestamp at time zone 'Asia/Ho_Chi_Minh'))
-   order by ${source.sort} limit $2 offset $3`,[c.actor.id,limit,offset,keyword,state,record,related,dateFrom,dateTo]));
- return searchMode&&q.pagination==='1'?{...page,search_applied:true,...(dateRange?{date_range_applied:true}:{})}:page;
+   order by ${source.sent} ${direction},${source.id} ${direction} limit $2 offset $3`,[c.actor.id,limit,offset,keyword,state,record,related,dateFrom,dateTo]));
+ return searchMode&&q.pagination==='1'?{...page,search_applied:true,...(dateRange?{date_range_applied:true}:{}),...(q.sort?{sort_applied:sort}:{})}:page;
 }
 async function notifications(c:Context){
  const {actor:a,parts:[,k],body:b,method:m,query:q}=c
@@ -149,7 +154,7 @@ async function orders(c:Context){
  const r=await record(c,k)
  return sql(`select i.id,i.test_name,i.lab_request_id,v.result_value,v.unit,v.reference_range,v.note,
     ((to_jsonb(p)->>'created_at')::timestamptz at time zone 'Asia/Ho_Chi_Minh')::date::text as ordered_on
-    from lab_request_items i join lab_requests p on p.id=i.lab_request_id
+    from ${compatibleLabSource}
       left join lab_results v on v.lab_request_item_id=i.id where p.medical_record_id=$1 order by i.id`,[r.ma_ho_so]);
  }
  check(m==='POST'&&!k&&key!=='lab-results',9992);check(a.role==='doctor',1009)
@@ -195,18 +200,25 @@ async function scores(c:Context){
  if(m==='POST'&&!k)return tx(async()=>{
  check(a.role==='patient'||(native&&a.role==='doctor'),1009)
  required(b,'medical_record_id','score_date','iss7','hss7')
- const r=native?await nativeRecord(a,id(b.medical_record_id),true):await record(c,b.medical_record_id,true)
+ const rid=id(b.medical_record_id)
+ // Serialize with reassignment/closing the chart before reading the
+ // recipient. Do not lock an unrelated patient's chart.
+ if(a.role==='patient')await one('select ma_ho_so from hosobenhan where ma_ho_so=$1 and ma_benh_nhan=$2 for update',[rid,a.person])
+ const r=native?await nativeRecord(a,rid,a.role!=='patient'):await record(c,rid,true)
  if(a.role==='doctor')check(r.assigned_doctor_id===a.id,1009)
  check(r.trang_thai==='in_progress',9994)
  if(native){check(r.loai_benh_an==='MAN',1004);check(!b.note,1004)}
  for(const val of [b.iss7,b.hss7]){
  check(typeof val==='string',1003);check(/^[0-3]$/.test(val))
  }
- const values=[native?r.ma_benh_nhan:a.person,r.loai_benh_an==='MAN'?r.ma_ho_so:null,dateString(b.score_date),b.iss7,b.hss7];
+ const scoreDate=dateString(b.score_date)
+ const values=[native?r.ma_benh_nhan:a.person,r.loai_benh_an==='MAN'?r.ma_ho_so:null,scoreDate,b.iss7,b.hss7];
  const row=native?await one(`insert into nhatkyuashangngay(ma_benh_nhan,ma_ho_so_man,ngay_cham_diem,diem_ngua_iss,diem_san_phu_hss)
    values($1,$2,$3,$4,$5) on conflict do nothing returning ${fields}`,values):
    await one('insert into nhatkyuashangngay(ma_benh_nhan,ma_ho_so_man,ngay_cham_diem,diem_ngua_iss,diem_san_phu_hss,api_details,medical_record_id) values($1,$2,$3,$4,$5,$6,$7) on conflict do nothing returning '+fields,[...values,{medical_record_id:r.ma_ho_so,note:optional(b.note,500)},r.ma_ho_so])
- check(row,1010);return {...row,patient_id:String(native?r.owner:a.id)}
+ check(row,1010)
+ if(a.role==='patient')await notifyDoctorOfUas7(native,r,scoreDate)
+ return {...row,patient_id:String(native?r.owner:a.id)}
  })
  check(m==='GET'&&['week','patient'].includes(k),9992)
  const owner=await one("select ma_nguoi from taikhoan a where ma_tai_khoan=$1 and to_jsonb(a)->>'deleted_at' is null",[id(v)])

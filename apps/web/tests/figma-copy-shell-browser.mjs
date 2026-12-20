@@ -133,6 +133,9 @@ async function test(role,{id,home,routes,excluded},width){
         }
       }
       if(!baseline&&path==='/admin/users'){
+        const searchFold=page.locator('#search-fold-admin-accounts-toggle');
+        assert(await page.locator('#search-fold-admin-accounts-panel').isHidden());
+        await searchFold.click();
         const select=page.locator('#u-filter-role');
         await select.scrollIntoViewIfNeeded();
         const unobstructed=await select.evaluate(el=>{
@@ -140,6 +143,7 @@ async function test(role,{id,home,routes,excluded},width){
           return (hit===el||el.contains(hit))&&r.width>=65;
         });
         assert(unobstructed,'Role dropdown covered by adjacent account-search button');
+        await searchFold.click();
       }
       if(!baseline){
         const layout=await page.locator('#nav-links').evaluate(nav=>{
@@ -178,6 +182,15 @@ async function test(role,{id,home,routes,excluded},width){
         await page.evaluate(async({url,path})=>(await import(url)).navigate(path),{url,path});
         await ready(page);assert.match(await page.locator('#view-root h1').first().innerText(),/Không có quyền truy cập/);
       }
+    }
+    if(!baseline&&width===1440){
+      const home=role==='patient'?'/patient/overview':role==='admin'?'/admin/overview':'/staff/queue';
+      const brand=page.locator('#md-home-link');
+      assert.equal(await brand.getAttribute('href'),home);
+      const priorToken=await page.evaluate(()=>{window.__brandNavigationMarker=1;return window.__brandNavigationMarker;});
+      await brand.locator('strong').click();
+      await page.waitForURL('**'+home);await ready(page);
+      assert.equal(await page.evaluate(()=>window.__brandNavigationMarker),priorToken,'Brand must not reload the document');
     }
     assert.deepEqual(errors,[],'uncaught app error');assert.deepEqual(writes,[],'navigation wrote fixture data');
     assert.deepEqual(external,[],'attempted external network requests');count++;

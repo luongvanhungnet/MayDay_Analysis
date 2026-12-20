@@ -1,3 +1,4 @@
+import {readCareFeed} from './care-feed'
 import {changeNativeRecordKind} from './native-record-kind'
 import {Context,check,fail,hasColumn,id,int,one,required,sql,str,tx,withIdempotency,assertRecordScope,assertPatientScope,configuredClinicBranch,staffBranch} from './core'
 import {nativeRecord, nativeRecordFrom, setNativeClinician, usesNativeRecords} from './native'
@@ -170,10 +171,17 @@ function recordSubmissionFilter(query:Context['query'],params:any[]){
  return filter;
 }
 
+// Choose from fixed clauses only; ordering must apply to the complete scoped result.
+function recordListOrder(sort:Context['query']['sort']){
+ check(sort===undefined||sort==='newest'||sort==='oldest');
+ return sort==='oldest'?'created_at asc nulls last, medical_record_id asc':'created_at desc nulls last, medical_record_id desc';
+}
+
 async function listRecords(c:Context){
  const {query:q,actor:a}=c
  check(['doctor','admin','nurse'].includes(a.role),1009)
  const page=id(q.page??1),limit=id(q.limit??20)
+ const order=recordListOrder(q.sort);
  check(limit<=100)
  if(q.status!==undefined)check(['draft','pending','in_progress','completed','cancelled'].includes(q.status))
  const params:any[]=[q.patient_id===undefined?null:id(q.patient_id),q.status??null]
@@ -196,8 +204,8 @@ async function listRecords(c:Context){
  const matching='select * from ('+filtered+') scoped where true'+recordSearchFilter(q,params)+recordSubmissionFilter(q,params);
  const {total}=await one('select count(*) as total from ('+matching+') records',params)
  const limitIdx=params.length+1, offsetIdx=params.length+2
- const items=await sql(matching+' order by created_at desc, medical_record_id desc'+` limit $${limitIdx} offset $${offsetIdx}`,[...params,limit,(page-1)*limit])
- return {items,total,page,limit,...(q.submitted_from||q.submitted_to?{submitted_range_applied:true}:{})}
+ const items=await sql(matching+` order by ${order} limit $${limitIdx} offset $${offsetIdx}`,[...params,limit,(page-1)*limit])
+ return {items,total,page,limit,...(q.submitted_from||q.submitted_to?{submitted_range_applied:true}:{}),...(q.sort?{sort_applied:q.sort}:{})}
 }
 
 const nativeRecords=(withTimeline=false)=>`select h.ma_ho_so as medical_record_id,a.ma_tai_khoan as patient_id,
@@ -228,6 +236,7 @@ async function readNativeRecords({actor,parts:[,key,action],query,res}:Context){
  if(key==='all'&&!action){
   check(actor.role!=='patient',1009);
   const page=id(query.page??1),limit=id(query.limit??20);check(limit<=100);
+  const order=recordListOrder(query.sort);
   if(query.status!==undefined)check(['draft','pending','in_progress','completed','cancelled'].includes(query.status));
   const params=[query.patient_id===undefined?null:id(query.patient_id),query.status??null,staff,branch,intakeBranch];
   let filtered=`select * from (${nativeRecords()}) records where ($1::bigint is null or patient_id=$1)
@@ -235,8 +244,8 @@ async function readNativeRecords({actor,parts:[,key,action],query,res}:Context){
     and (not $3::boolean or coalesce(branch_id,case when status='pending' then $5::bigint end)=$4::bigint)`;
   filtered+=recordSearchFilter(query,params)+recordSubmissionFilter(query,params);
   const {total}=await one(`select count(*) as total from (${filtered}) counted`,params);
-  const items=await sql(`${filtered} order by created_at desc nulls last, medical_record_id desc limit $${params.length+1} offset $${params.length+2}`,[...params,limit,(page-1)*limit]);
-  return {items:items.map(withoutBranch),total,page,limit,...(query.submitted_from||query.submitted_to?{submitted_range_applied:true}:{})};
+  const items=await sql(`${filtered} order by ${order} limit $${params.length+1} offset $${params.length+2}`,[...params,limit,(page-1)*limit]);
+  return {items:items.map(withoutBranch),total,page,limit,...(query.submitted_from||query.submitted_to?{submitted_range_applied:true}:{}),...(query.sort?{sort_applied:query.sort}:{})};
  }
  if(key==='patients'&&action){
   const patientId=id(action);
@@ -438,6 +447,7 @@ export async function clinical(c:Context):Promise<any>{
  const [,key,action]=parts
  check(parts.length<=3,9992)
  check(['doctor','nurse','admin','patient'].includes(a.role),1009)
+ if(key==='care-orders'&&!action&&m==='GET')return readCareFeed(c)
  if(key==='intake'&&!action&&await usesNativeRecords())return nativeIntake(c);
  if(key&&key!=='classify-questions'&&key!=='classify'&&await usesNativeRecords()){
   if(m==='GET'&&(!action||action==='summary'||key==='patients'))return readNativeRecords(c);
@@ -454,7 +464,7 @@ export async function clinical(c:Context):Promise<any>{
    if(a.role==='doctor'||a.role==='nurse'){
     const actorBr=await staffBranch(a.person)
     const defaultBranch=configuredClinicBranch()
-    return sql(listBase+` and a.ma_tai_khoan=$1 and h.trang_thai<>'cancelled' and (coalesce(
+    const rows=await sql(listBase+` and a.ma_tai_khoan=$1 and h.trang_thai<>'cancelled' and (coalesce(
      (select nv.ma_chi_nhanh from taikhoan td join nhanvien nv on nv.ma_nhan_vien=td.ma_nguoi where td.ma_tai_khoan=h.assigned_doctor_id),
      (select nv.ma_chi_nhanh from taikhoan tc join nhanvien nv on nv.ma_nhan_vien=tc.ma_nguoi where tc.ma_tai_khoan=h.created_by),
      $2::bigint
@@ -463,8 +473,10 @@ export async function clinical(c:Context):Promise<any>{
      (select nv.ma_chi_nhanh from taikhoan tc join nhanvien nv on nv.ma_nhan_vien=tc.ma_nguoi where tc.ma_tai_khoan=h.created_by),
      $2::bigint
     )=$3::bigint))`+ordered,[uid,defaultBranch,actorBr])
+    return rows
    }
-   return sql(listBase+" and a.ma_tai_khoan=$1 and h.trang_thai<>'cancelled'"+ordered,[uid])
+   const rows=await sql(listBase+" and a.ma_tai_khoan=$1 and h.trang_thai<>'cancelled'"+ordered,[uid])
+   return rows
  }
  return tx(async()=>{
   const recordId=id(key)

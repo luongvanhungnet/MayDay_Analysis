@@ -1576,6 +1576,8 @@ Bảng ảnh S2.12 lặp lại đăng nhập. Dùng mô tả S2.13–15 cho yêu
 - Backend chú ý: Dữ liệu lưu vào bảng uas7_scores. BE cần tự động parse các trường iss7, hss7 từ string sang int để tính toán daily_score (tổng điểm trong ngày) trước khi lưu DB. Phải validate ràng buộc UNIQUE(patient_id, score_date) để tránh bệnh nhân ghi trùng điểm trong cùng 1 ngày.
 
 
+**Thông báo cho bác sĩ phụ trách:** Khi bệnh nhân lưu thành công một mục UAS7 mới, chỉ tài khoản bác sĩ đang được phân công trên hồ sơ đang khám và có quyền đọc hồ sơ nhận thông báo trong hộp thư. Gửi trùng hoặc ghi không thành công không sinh thông báo. Nội dung không chứa điểm, tên bệnh nhân hay ghi chú; metadata riêng trong hộp thư chỉ có mã hồ sơ, ngày chọn tuần, `event=uas7_updated` và `tab=uas7`. Cơ sở dùng lược đồ native phải có hộp thư và loại thông báo UAS7 hoặc hệ thống đã đăng ký; nếu chưa có, lần ghi UAS7 vẫn thành công, nhưng không gửi thông báo. Không đổi lược đồ. API hiện chưa có đường dẫn chỉnh sửa điểm đã lưu.
+
 **S6.11 · Các test case cho uas702(Bản cập nhật 14/11)**
 
 - Bệnh nhân gửi điểm số hợp lệ cho ngày hôm nay.

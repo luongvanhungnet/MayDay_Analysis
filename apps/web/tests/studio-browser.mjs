@@ -56,7 +56,8 @@ try {
   const q=page.locator('#studio-new-question-1');
   assert(await q.locator('[name="options"]').isHidden());
   await q.locator('[name="type"]').selectOption('CHON_MOT');
-  await q.locator('[name="code"]').fill('CHON_DAP_AN');await q.locator('[name="text"]').fill('Chọn mục');
+  assert.equal(await q.locator('[name="code"]').count(),0);
+  await q.locator('[name="text"]').fill('Chọn mục');
   await q.locator('[name="options"]').fill('CO: Có');
   await q.getByRole('button',{name:'Thêm câu hỏi',exact:true}).click();
   assert.equal(writes.length,2);
@@ -64,6 +65,7 @@ try {
   await q.locator('[name="options"]').fill('LUA_CHON_1: Có\nLUA_CHON_2: Không');
   await q.getByRole('button',{name:'Thêm câu hỏi',exact:true}).click();
   await q.waitFor({state:'hidden'});
+  assert.equal(Object.hasOwn(writes[2],'code'),false);
   assert.deepEqual(writes[2].options,[{code:'LUA_CHON_1',text:'Có'},{code:'LUA_CHON_2',text:'Không'}]);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
   assert.deepEqual(errors,[]);

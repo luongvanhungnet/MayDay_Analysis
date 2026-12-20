@@ -54,15 +54,25 @@ async function list(c:Context) {
   // tokens across metadata. Never enumerate templates from a different visibility scope.
   const source="concat_ws(' ',code_template,name,description,version,record_type,case when is_active::text='1' then 'Hoạt động' else 'Tạm ẩn' end)";
   const folded=`lower(translate(normalize(${source},NFD),'đĐ\u0300\u0301\u0303\u0309\u0323\u0306\u0302\u031b','dd'))`;
+  const sort=c.query.sort??'';
+  const foldedName=`lower(translate(normalize(name,NFD),'đĐ\u0300\u0301\u0303\u0309\u0323\u0306\u0302\u031b','dd'))`;
+  const codeOrder='code_template COLLATE "C"';
+  const updated='coalesce(updated_at,created_at)';
+  const orders:Record<string,string>={'':codeOrder,
+    newest:`${updated} DESC NULLS LAST,${codeOrder}`,oldest:`${updated} ASC NULLS LAST,${codeOrder}`,
+    name_asc:`${foldedName} COLLATE "C" ASC NULLS LAST,${codeOrder}`,name_desc:`${foldedName} COLLATE "C" DESC NULLS LAST,${codeOrder}`};
+  check(typeof sort==='string'&&Object.hasOwn(orders,sort),1004);
+  const order=orders[sort];
+  if(sort)c.extra.sort_applied=sort;
   const r=await one(`${prefix}, filtered AS (
     SELECT * FROM available WHERE NOT EXISTS (
       SELECT 1 FROM unnest($${idx}::text[]) AS tokens(term) WHERE strpos(${folded},term)=0
     )
   ), page_rows AS (
-    SELECT * FROM filtered ORDER BY code_template COLLATE "C" LIMIT $${idx+1} OFFSET $${idx+2}
+    SELECT * FROM filtered ORDER BY ${order} LIMIT $${idx+1} OFFSET $${idx+2}
   )
   SELECT (SELECT count(*) FROM filtered)::int AS total,
-    coalesce((SELECT json_agg(to_jsonb(page_rows)${legacy?'':" - 'ma_mau'"} ORDER BY code_template COLLATE "C") FROM page_rows),'[]'::json) AS items`,
+    coalesce((SELECT json_agg(to_jsonb(page_rows)${legacy?'':" - 'ma_mau'"} ORDER BY ${order}) FROM page_rows),'[]'::json) AS items`,
     [...params,terms,limit,(page-1)*limit]);
   c.extra.total=r.total;
   return r.items;

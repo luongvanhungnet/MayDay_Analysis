@@ -1,6 +1,7 @@
 import {Context, check, fail, id, one, required, sql, str, tx} from './core';
 import {nativeRecord} from './native';
 import {readRecordPrescriptions} from './prescription-history';
+import {nativeLabSource,nativePrescriptionSource,visibleNativeLab,visiblePrescription} from './care-order-source';
 
 const noteOf=(value:any)=>value==null||value===''?null:str(value,1000);
 
@@ -15,8 +16,8 @@ export async function nativeOrders(c:Context){
         coalesce((select jsonb_agg(jsonb_build_object('medicine_name',coalesce(t.ten_thuoc,i.ten_thuoc_bo_sung),
             'dosage',i.lieu_dung,'duration',i.thoi_gian_dung) order by i.ma_chi_tiet_don_thuoc)
           from chitietdonthuoc i left join thuoc t using(ma_thuoc) where i.ma_don_thuoc=d.ma_don_thuoc),'[]') as items
-        from donthuoc d join phienkham p using(ma_phien_kham) join nguoi n on n.ma_nguoi=p.ma_bac_si
-        where d.ma_ho_so=$1 and ($2::bigint is null or d.ma_don_thuoc=$2) and d.trang_thai_don is distinct from 'HUY'
+        from ${nativePrescriptionSource}
+        where d.ma_ho_so=$1 and ($2::bigint is null or d.ma_don_thuoc=$2) and ${visiblePrescription}
         order by d.ngay_ke_don desc,d.ma_don_thuoc desc`,record.ma_ho_so);
     }
     if(kind==='lab-catalog'){
@@ -39,12 +40,11 @@ export async function nativeOrders(c:Context){
             end as value) m where m.value is not null
         ),'Đã có kết quả') end as result_value,
         coalesce(i.ghi_chu,r.can_lam_sang_khac_ghi_chu,c.ghi_chu) as note
-        from chidinhcanlamsang c join phienkham p using(ma_phien_kham)
-        join chitietchidinhcanlamsang i using(ma_chi_dinh) join danhmuccanlamsang d using(ma_can_lam_sang)
+        from ${nativeLabSource}
         left join ketquacanlamsang r on r.ma_ket_qua_can_lam_sang=i.ma_ket_qua_can_lam_sang
         left join ketquacanlamsangcap cap on cap.ma_ket_qua_can_lam_sang=r.ma_ket_qua_can_lam_sang
         left join ketquacanlamsangman man on man.ma_ket_qua_can_lam_sang=r.ma_ket_qua_can_lam_sang
-        where p.ma_ho_so=$1 and c.trang_thai<>'HUY' and i.trang_thai<>'HUY' order by i.ma_chi_tiet`,[record.ma_ho_so]);
+        where p.ma_ho_so=$1 and ${visibleNativeLab} order by i.ma_chi_tiet`,[record.ma_ho_so]);
     }
     fail(9992);
   }

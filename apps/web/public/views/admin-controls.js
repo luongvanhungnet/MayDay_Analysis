@@ -15,13 +15,37 @@ export function adminIcon(key,size=20) {
   };
   return '<svg class="admin-vector" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'+(strokes[key]||strokes.templates)+'</svg>';
 }
+const names = new Intl.Collator('vi', {numeric:true, sensitivity:'base'});
+export function sortDirectoryRows(rows, sort, label, key=row=>row.id) {
+  if(sort!=='name_asc' && sort!=='name_desc') return rows;
+  return [...rows].sort((a,b)=>(sort==='name_desc'?-1:1)*names.compare(label(a)??'',label(b)??'') ||
+    names.compare(String(key(a)??''),String(key(b)??'')));
+}
+
+export function adminSortField(id, value, {defaultLabel='Mặc định', dates=[]}={}) {
+  const options=[['',defaultLabel],['name_asc','Tên A–Z'],['name_desc','Tên Z–A'],...dates];
+  return `<label class="field" for="${escapeHtml(id)}">Sắp xếp
+    <select id="${escapeHtml(id)}">${options.map(([key,label])=>`<option value="${escapeHtml(key)}"${value===key?' selected':''}>${escapeHtml(label)}</option>`).join('')}</select></label>`;
+}
+
 export const catalogSearchButton=(id,label)=>'<button type="button" id="'+id+'" class="icon-btn admin-catalog-search" aria-haspopup="dialog" title="'+escapeHtml(label)+'" aria-label="'+escapeHtml(label)+'">'+adminIcon('search')+'</button>';
-export function openCatalogSearch(opener,{id,label,value='',change,count}) {
+export function openCatalogSearch(opener,{id,label,value='',sort='',sortOptions,change,count}) {
   openDialog({title:label,opener,size:'compact',initialFocus:'#'+id,dismissOnBackdrop:true,
-    bodyHtml:'<label class="field">Tên, mã, mô tả hoặc trạng thái<input type="search" id="'+id+'" maxlength="100" autocomplete="off" value="'+escapeHtml(value)+'"></label><p id="catalog-match-count" role="status" aria-live="polite"></p>',
+    bodyHtml:`<label class="field">Tên, mã, mô tả hoặc trạng thái<input type="search" id="${escapeHtml(id)}" maxlength="100" autocomplete="off" value="${escapeHtml(value)}"></label>
+      <div class="admin-filter-actions">${adminSortField(id+'-sort',sort,sortOptions)}
+        <button type="button" class="btn btn-outline btn-sm" id="${escapeHtml(id)}-reset">Xóa bộ lọc</button>
+      </div><p id="catalog-match-count" role="status" aria-live="polite"></p>`,
     footerButtons:[{label:'Xem kết quả',variant:'btn-primary'}],onMount:dlg=>{
-      const field=dlg.querySelector('input'),status=dlg.querySelector('#catalog-match-count');
-      status.textContent=count();bindSearchInput(field,()=>{status.textContent='Đang tìm…';change(field.value);});
+      const field=dlg.querySelector('input'),order=dlg.querySelector('select'),status=dlg.querySelector('#catalog-match-count');
+      const update=(immediate=false)=>{status.textContent='Đang tìm…';change(field.value,order.value,{immediate});};
+      status.textContent=count();
+      bindSearchInput(field,()=>update());
+      order.addEventListener('change',()=>update(true));
+      dlg.querySelector('#'+CSS.escape(id)+'-reset').onclick=()=>{
+        field.value='';order.value='';
+        field.dispatchEvent(new Event('live-search-reset'));
+        update(true);field.focus();
+      };
       field.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();dlg.querySelector('[data-dlg-close]').click();}});
     }});
 }

@@ -8,6 +8,7 @@ import { bindLabPicker, catalogIssue, labPickerMarkup, usableCatalog } from './l
 import { formatMilestone } from './record-timeline.js';
 import {bindSearchInput,createLiveSearch,searchSpinner} from '../live-search.js';
 import {bindDateRange,dateInRange,dateRangeMarkup} from '../date-range.js';
+import {searchFoldButton,searchFoldPanel,bindSearchFold} from '../search-fold.js';
 import {mountQuickInputs} from '../quick-inputs.js';
 import {
   apiRequest,
@@ -63,7 +64,7 @@ function newIdempotencyKey(prefix) {
   return `${prefix}:${rand}`;
 }
 
-export async function renderClinicalRecordView(root, recordId) {
+export async function renderClinicalRecordView(root, recordId, isCurrent = () => true) {
   clearDirtyGuard();
   const origin = getCurrentOrigin() || getDefaultFallbackOrigin(appState.user.role);
   const recKey = String(recordId);
@@ -73,6 +74,7 @@ export async function renderClinicalRecordView(root, recordId) {
   if(editEncounterOnOpen)patchCurrentHistoryState({editEncounterOnOpen:null});
   const related = origin?.related?.recordId === recKey ? origin.related : null;
   let relatedFocused = false;
+  let noticeWeekStart = related?.tab==='uas7'?related.weekStart:null;
   const recordPath = '/records/'+encodeURIComponent(recKey);
   const requestedTab = new URLSearchParams(window.location.search).get('tab');
   let activeTab = requestedTab ?? appState.viewCache.recordTabs[recKey] ?? 'overview';
@@ -96,7 +98,7 @@ export async function renderClinicalRecordView(root, recordId) {
   let prescriptionFixture = null;
   let prescriptionSubmittedLocal = null; // In-memory confirmation right after POST /api/prescriptions
   let uas7WeekApi = null;
-  let lesionRange={};
+  let lesionRange={}, lesionSearchOpen=false, lesionSort='default';
   let lesionEpisodes = [];
   let lesionError = '';
   let recordTabDataLoaded = false;
@@ -145,6 +147,7 @@ export async function renderClinicalRecordView(root, recordId) {
   };
 
   const loadRecordCore = async () => {
+    if(!isCurrent())return false;
     root.innerHTML = renderSkeleton(`Đang tải hồ sơ ${formatRecordCode(recordId)}...`);
     const [recRes, sumRes] = await Promise.all([
       apiRequest(`/api/medical_records/${encodeURIComponent(recordId)}`),
@@ -152,6 +155,7 @@ export async function renderClinicalRecordView(root, recordId) {
       appState.nativeSchema ? Promise.resolve(null) : apiRequest(`/api/medical_records/${encodeURIComponent(recordId)}/summary`),
     ]);
 
+    if(!isCurrent())return false;
     if (!recRes.ok) {
       root.innerHTML = `
         ${showOriginBack ? `<div class="back-bar"><button type="button" id="btn-rec-back-err" class="btn btn-outline btn-sm">← ${escapeHtml(origin.label)}</button></div>` : ''}
@@ -182,6 +186,7 @@ export async function renderClinicalRecordView(root, recordId) {
       appState.nativeSchema ? apiRequest(`/api/medical_records/${encodeURIComponent(recordId)}/template`) :
         record.template_id ? apiRequest(`/api/templates/${encodeURIComponent(record.template_id)}`) : Promise.resolve({ ok: false }),
     ]);
+    if(!isCurrent())return false;
     answerError = ansRes.ok ? '' : ansRes.message;
     answers = ansRes.ok && Array.isArray(ansRes.data) ? ansRes.data : [];
     template = tplRes.ok ? tplRes.data : null;
@@ -198,11 +203,11 @@ export async function renderClinicalRecordView(root, recordId) {
         answerImagesMap.set(String(aid), imgRes.ok && Array.isArray(imgRes.data) ? imgRes.data : []);
       })
     );
-    return true;
+    return isCurrent();
   };
 
   const loadTabData = async (onlyTab) => {
-    if (!record) return;
+    if (!record || !isCurrent()) return;
     const requested = onlyTab || (recordTabDataLoaded ? activeTab : 'all');
     const key = encodeURIComponent(record.medical_record_id);
     const loadImages = async () => {
@@ -211,7 +216,8 @@ export async function renderClinicalRecordView(root, recordId) {
       imageError = res.ok ? '' : res.message || 'Không tải được ảnh hồ sơ.';
     };
     const loadScores = async () => {
-      const startDate = appState.viewCache.uas7.startDate || formatDateOffset(-3);
+      const startDate = noticeWeekStart || appState.viewCache.uas7.startDate || formatDateOffset(-3);
+      noticeWeekStart = null;
       appState.viewCache.uas7.startDate = startDate;
       const res = await apiRequest(
         `/api/uas7-scores/week/${encodeURIComponent(record.patient_id)}?start_date=${encodeURIComponent(startDate)}&medical_record_id=${key}`
@@ -327,6 +333,7 @@ export async function renderClinicalRecordView(root, recordId) {
   });
 
   const render = async (focusQuestionId, sectionControl) => {
+    if(!isCurrent())return;
     const perms = computePermissions(record);
     setDirtyGuard(() => Boolean(subMode && dirty));
 
@@ -905,15 +912,18 @@ export async function renderClinicalRecordView(root, recordId) {
 
 
     if (activeTab === 'overview') {
+      const completedAnswerSummary=record.status !== 'completed' ? '' :
+        answerError || templateError ? 'Chưa tải được tiến độ phiếu khám' :
+        checklist.total ? (checklist.total-checklist.missing)+'/'+checklist.total+' câu chuyên môn đã điền' : '';
       tabBodyHtml = `
         ${(record.status === 'completed' || record.instructions?.trim()) ? `
           <section class="card rec-aftercare" aria-label="Hướng dẫn sau khám">
             <div class="card-header"><h2 class="card-title">Hướng dẫn sau khám</h2>${record.status==='completed'?'<span class="badge badge-ok">Phiếu chuyên môn đã hoàn tất · Chỉ xem</span>':''}</div>
             <p class="rec-instructions${record.instructions?.trim() ? '' : ' muted'}">${escapeHtml(record.instructions?.trim() || 'Không có')}</p>
           </section>` : ''}
-        <div class="cw-intro"><div><span class="care-kicker">Phiếu chuyên môn</span>
-          <strong>${answerError || templateError ? 'Chưa tải được tiến độ phiếu khám' : checklist.total ? (checklist.total-checklist.missing)+'/'+checklist.total+' câu chuyên môn đã điền' : 'Thông tin lần khám'}</strong>
-          ${answerBreakdown?`<small class="rec-answer-caption">${escapeHtml(answerBreakdown)}</small>`:''}</div>${openFormAction}</div>
+        ${completedAnswerSummary || answerBreakdown || openFormAction ? `<div class="cw-intro"><div><span class="care-kicker">Phiếu chuyên môn</span>
+          ${completedAnswerSummary ? `<strong>${escapeHtml(completedAnswerSummary)}</strong>` : ''}
+          ${answerBreakdown?`<small class="rec-answer-caption">${escapeHtml(answerBreakdown)}</small>`:''}</div>${openFormAction}</div>` : ''}
         ${detailProfile}
         ${record.status !== 'completed' ? sectionChecklist : ''}
         <div class="rec-overview ${staffRecord?'md-staff-visit-overview':''}">
@@ -974,7 +984,7 @@ export async function renderClinicalRecordView(root, recordId) {
         </nav>` : '';
         tabBodyHtml=`<div class="cw-single ${sideNav?'md-staff-edit-workspace':''}">${sideNav}
           ${editorAllowed?`<section class="card cw-template" aria-labelledby="cw-template-title"><span class="care-kicker">Mẫu bệnh án của hồ sơ</span>
-          <h2 id="cw-template-title">Phiếu câu hỏi theo mẫu</h2><p>Tất cả các mục nằm trên cùng một trang. Có thể lưu phần đã điền trước khi hoàn tất hồ sơ.</p>
+          <h2 id="cw-template-title">Phiếu câu hỏi theo mẫu</h2>
           <div id="ea-err" class="inline-notice notice-danger" role="alert" hidden></div>
           <form id="edit-ans-form"><div class="cw-toolbar"><span role="status" id="cw-required-count"></span><button type="button" class="btn btn-outline btn-sm" id="cw-next-blank">Đến câu bắt buộc còn trống</button></div>
           ${appState.nativeSchema ? renderEncounterSections(sections, savedClinical) :
@@ -1003,7 +1013,7 @@ export async function renderClinicalRecordView(root, recordId) {
                 ? `<button type="button" id="btn-start-edit-answers" class="btn btn-outline btn-sm">Mở phiếu để điền hoặc sửa</button>`
                 : '<span class="muted">Chỉ xem</span>'}
             </div>
-            ${answerBreakdown ? `<p class="rec-answer-caption">Tổng ${answers.length} câu đã lưu: ${escapeHtml(answerBreakdown)}. Tiến độ của phiếu chỉ tính các câu chuyên môn áp dụng.</p>` : ''}
+            ${answerBreakdown ? `<p class="rec-answer-caption">${escapeHtml(answerBreakdown)}</p>` : ''}
             ${answerError ? `<div class="inline-notice notice-danger" role="alert">${escapeHtml(answerError)}</div>` : answers.length === 0
               ? '<div class="empty-state">Chưa có câu trả lời nào.</div>'
               : `<div class="rec-answer-groups">${[...groups.values()].map(({ title, source, entries }) => `
@@ -1109,20 +1119,32 @@ export async function renderClinicalRecordView(root, recordId) {
                 <input id="rec-uas-start" type="date" max="${escapeHtml(formatDateOffset(0))}" value="${escapeHtml(w.startDate)}" />
               </div>
             </div>
-            <div id="rec-uas-results">${uas7WeekApi?paintRecordWeek(w):'<div class="empty-state">Chưa tải được tuần này. Chọn ngày đầu tuần để thử lại.</div>'}</div>
+            <div id="rec-uas-results" ${related?.tab==='uas7'?'data-notification-target tabindex="-1"':''}>${uas7WeekApi?paintRecordWeek(w):'<div class="empty-state">Chưa tải được tuần này. Chọn ngày đầu tuần để thử lại.</div>'}</div>
           </div>
         `;
       }
     } else if (activeTab === 'lesions') {
       const matchingEpisodes=lesionEpisodes.filter(ep=>dateInRange(ep.created_at,lesionRange));
+      const dayOrder=lesionSort==='oldest'?1:-1;
+      if(lesionSort!=='default')matchingEpisodes.sort((a,b)=>{
+        const lhs=Date.parse(a.created_at),rhs=Date.parse(b.created_at);
+        if(!Number.isFinite(lhs))return Number.isFinite(rhs)?1:0;
+        if(!Number.isFinite(rhs))return -1;
+        return (lhs-rhs)*dayOrder;
+      });
       const episodePage = pageRows('episodes', matchingEpisodes, 5, 'Phân trang đợt tổn thương');
       tabBodyHtml = `
         <div class="card">
           <div class="card-header">
             <h2 class="card-title">Đợt tổn thương gắn với ${escapeHtml(formatRecordCode(record.medical_record_id))}${eligibleTracking && !lesionError ? ' ('+lesionEpisodes.length+')':''}</h2>
-            ${perms.canEditLesions ? '<button type="button" id="btn-rec-lesion-add" class="btn btn-primary btn-sm">Thêm đợt tổn thương</button>' : ''}
+            <div class="page-actions">
+              ${!lesionError&&eligibleTracking?searchFoldButton('rec-lesions','Tìm đợt tổn thương',lesionSearchOpen):''}
+              ${(lesionRange.from||lesionRange.to||lesionRange.invalid||lesionSort!=='default')?'<button type="button" id="rec-lesion-reset" class="btn btn-outline btn-sm">Bỏ lọc</button>':''}
+              ${perms.canEditLesions ? '<button type="button" id="btn-rec-lesion-add" class="btn btn-primary btn-sm">Thêm đợt tổn thương</button>' : ''}
+            </div>
           </div>
-          ${!lesionError&&eligibleTracking?dateRangeMarkup('rec-lesion',lesionRange,'Ngày tạo đợt'):''}
+          ${!lesionError&&eligibleTracking?searchFoldPanel('rec-lesions',dateRangeMarkup('rec-lesion',lesionRange,'Ngày tạo đợt')+
+            `<div class="field"><label for="rec-lesion-sort">Sắp xếp</label><select id="rec-lesion-sort"><option value="default">Mặc định</option><option value="newest" ${lesionSort==='newest'?'selected':''}>Mới nhất trước</option><option value="oldest" ${lesionSort==='oldest'?'selected':''}>Cũ nhất trước</option></select></div>`,lesionSearchOpen):''}
           <div id="rec-lesion-results">
           ${
             lesionError ? `<div class="inline-notice notice-danger" role="alert">${escapeHtml(lesionError)}</div>` : matchingEpisodes.length === 0
@@ -1864,6 +1886,18 @@ export async function renderClinicalRecordView(root, recordId) {
         return;
       }
       void recordWeekSearch.schedule({start,box});
+    });
+    bindSearchFold(root,'rec-lesions',{onToggle:open=>{lesionSearchOpen=open;}});
+    root.querySelector('#rec-lesion-sort')?.addEventListener('change',event=>{
+      lesionSort=event.target.value;
+      pageNumbers.set('episodes',1);
+      if(!lesionRange.invalid&&(!lesionRange.from||!lesionRange.to||lesionRange.from<=lesionRange.to))
+        void recordLesionSearch.schedule({box:root.querySelector('#rec-lesion-results')},{immediate:true});
+    });
+    root.querySelector('#rec-lesion-reset')?.addEventListener('click',()=>{
+      lesionSort='default';
+      root.querySelector('#search-fold-rec-lesions-toggle')?.focus();
+      root.querySelector('#rec-lesion-clear')?.click();
     });
     bindDateRange(root,'rec-lesion',(range,error)=>{
       const box=root.querySelector('#rec-lesion-results');

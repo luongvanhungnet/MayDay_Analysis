@@ -1,6 +1,6 @@
 import {bindSearchInput,createLiveSearch,matchesSearch,searchSpinner} from '../live-search.js';
 import {listPage, listPageControls, attachListPagination} from './patient.js';
-import {catalogSearchButton,openCatalogSearch} from './admin-controls.js';
+import {catalogSearchButton,openCatalogSearch,sortDirectoryRows} from './admin-controls.js';
 import {apiRequest, openDialog,confirmDialog, escapeHtml, renderSkeleton} from '../api.js';
 import {CODE_HINT, setupStudioValidation, validateOptions} from './studio-validation.js';
 import {templateBanner} from './template-preview.js';
@@ -56,7 +56,7 @@ export async function renderTemplateStudio(root,{startId=null,back=null}={}) {
   clearDirtyGuard();
   let selected = startId;
   const draftStash={};
-  let keyword="";
+  let keyword="", catalogSort="";
   let dirty = false;
   let catalogPage=1;
   // Separate positions per template; discard local form drafts upon a real reload/save.
@@ -102,10 +102,8 @@ export async function renderTemplateStudio(root,{startId=null,back=null}={}) {
     });
   }
 
-  function questionFields(question,sectionId) {
-    return `${question ? '' : `<label>Mã câu hỏi <input name="code" maxlength="50" autocapitalize="characters" spellcheck="false" placeholder="MUC_DO_NGUA" aria-describedby="studio-qhint-${sectionId}" required /></label>
-      <small id="studio-qhint-${sectionId}" class="muted">${CODE_HINT} Ví dụ: MUC_DO_NGUA.</small>
-      <label>Loại câu hỏi <select name="type">${Object.entries(types).map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></label>`}
+  function questionFields(question) {
+    return `${question ? '' : `<label>Loại câu hỏi <select name="type">${Object.entries(types).map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></label>`}
       <label>Nội dung <input name="text" maxlength="1000" required value="${escapeHtml(question?.question_text || '')}" /></label>
       <label><input name="required" type="checkbox" ${question?.is_required==='1'?'checked':''} /> Bắt buộc trả lời</label>
       ${question && !['radio','checkbox'].includes(question.type_question) ? '' : `<label>Lựa chọn, mỗi dòng theo dạng MÃ: Nội dung (1–50 dòng, mã không trùng nhau)
@@ -115,7 +113,7 @@ export async function renderTemplateStudio(root,{startId=null,back=null}={}) {
   const templatePayload = (data) => ({code:data.get('code')?.trim(),name:data.get('name').trim(),description:data.get('description')?.trim(),shared:data.has('shared')});
   function questionPayload(data, section) {
     const options = data.has('options') ? validateOptions(data.get('options')).options : undefined;
-    return {section,code:data.get('code')?.trim(),type:data.get('type'),text:data.get('text').trim(),required:data.has('required'),
+    return {section,type:data.get('type'),text:data.get('text').trim(),required:data.has('required'),
       ...(options?.length ? {options} : {})};
   }
 
@@ -140,7 +138,7 @@ export async function renderTemplateStudio(root,{startId=null,back=null}={}) {
         <div id="studio-list"></div></section>`;
       const out=root.querySelector('#studio-list');let matchCount=rows.length;
       const draw=(q)=>{
-        const filtered=rows.filter(t=>matchesSearch(q,t.name,t.code,t.description,t.version,t.status,statuses[t.status]));
+        const filtered=sortDirectoryRows(rows.filter(t=>matchesSearch(q,t.name,t.code,t.description,t.version,t.status,statuses[t.status])),catalogSort,t=>t.name);
         matchCount=filtered.length;
         const status=document.querySelector('#dialog-root #catalog-match-count');if(status)status.textContent=matchCount+' mẫu phù hợp';
         const page=listPage(filtered,catalogPage,catalogPageSize);catalogPage=page.current;
@@ -155,8 +153,8 @@ export async function renderTemplateStudio(root,{startId=null,back=null}={}) {
       };
       const live=createLiveSearch({pending(){out.innerHTML=searchSpinner();},run(q,{isCurrent}){if(isCurrent()&&out.isConnected)draw(q);}});
       const search=root.querySelector('#studio-search-open');
-      search.onclick=()=>openCatalogSearch(search,{id:'studio-search',label:'Tìm mẫu khám',value:keyword,count:()=>matchCount+' mẫu phù hợp',
-        change:value=>{keyword=value.trim();catalogPage=1;live.schedule(keyword);}});
+      search.onclick=()=>openCatalogSearch(search,{id:'studio-search',label:'Tìm mẫu khám',value:keyword,sort:catalogSort,sortOptions:{defaultLabel:'Mã mẫu'},
+        count:()=>matchCount+' mẫu phù hợp',change:(value,sort,{immediate})=>{keyword=value.trim();catalogSort=sort;catalogPage=1;live.schedule(keyword,{immediate});}});
       draw(keyword);
       const create=root.querySelector('#studio-open-create');
       create.onclick=()=>openStudioCreate(create,async data=>{selected=data.id;await load();},draftStash);
@@ -212,7 +210,7 @@ export async function renderTemplateStudio(root,{startId=null,back=null}={}) {
               <button type="button" class="btn btn-danger-soft" data-studio-remove="questions/${q.id}">Xóa câu hỏi</button></details>` :
               `<div class="list-card"><strong>${escapeHtml(q.question_text)}</strong>${q.options?.length?`<ul>${q.options.map(o=>`<li>${escapeHtml(o.option_text)}</li>`).join('')}</ul>`:''}</div>`).join('')}</div>
             ${questions.get(s).nav}
-            ${draft ? `<details><summary>Thêm câu hỏi</summary><form id="studio-new-question-${s.section_id}" class="form-stack">${questionFields(null,s.section_id)}
+            ${draft ? `<details><summary>Thêm câu hỏi</summary><form id="studio-new-question-${s.section_id}" class="form-stack">${questionFields(null)}
               <button type="submit" class="btn btn-outline">Thêm câu hỏi</button></form></details>
               <button type="button" class="btn btn-danger-soft" data-studio-remove="sections/${s.section_id}">Xóa phần</button>` : ''}</section>`).join('')}
           ${!sections.items.length && !draft ? '<p class="tws-empty">Mẫu chưa có phần câu hỏi.</p>' : ''}

@@ -1,0 +1,36 @@
+body:not(.md-no-motion) #dialog-root:not([hidden]) .modal-card.modal-image-viewer{animation:none}
+#dialog-root:has(.modal-image-viewer) {padding:0;overflow:hidden}
+#dialog-root .modal-image-viewer {
+  display:grid;grid-template-rows:auto minmax(0,1fr);
+  width:100%;max-width:none;height:100dvh;max-height:none;min-width:0;
+  border:0;border-radius:0;background:#111b21;color:#f0f6f8;overflow:hidden
+}
+#dialog-root .modal-image-viewer .modal-header {
+  padding:8px clamp(10px,2vw,22px);background:#17262f;border-bottom:1px solid #334a57;min-width:0
+}
+#dialog-root .modal-image-viewer .modal-header h2 {
+  font-size:clamp(15px,2.5vw,20px);color:#f1f7fb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+}
+#dialog-root .modal-image-viewer .modal-header .icon-btn,
+#dialog-root .clinical-viewer-tools .btn {
+  background:#263e4b;color:#f1f7fb;border:1px solid #547282;border-radius:8px;min-height:44px;min-width:44px
+}
+#dialog-root .modal-image-viewer .modal-header .icon-btn:hover,
+#dialog-root .clinical-viewer-tools .btn:hover{background:#345465}
+#dialog-root .clinical-viewer-tools .btn[aria-disabled=true],
+#dialog-root .clinical-viewer-tools :disabled{opacity:.6;cursor:default}
+#dialog-root .modal-image-viewer .modal-body {
+  display:grid;grid-template-rows:auto minmax(0,1fr);min-width:0;overflow:hidden;gap:0;padding:0
+}
+.clinical-viewer-tools {
+  display:flex;justify-content:center;align-items:center;gap:6px;flex-wrap:wrap;
+  padding:6px clamp(8px,2vw,16px);background:#1a2b35;border-bottom:1px solid #334a57
+}
+.clinical-viewer-tools input {width:clamp(56px,23vw,224px);margin:0;accent-color:#7be3da;cursor:pointer}
+.clinical-viewer-tools output {min-width:4ch;text-align:center;font-variant-numeric:tabular-nums}
+.clinical-viewer-stage {position:relative;min-width:0;min-height:0;overflow:hidden;touch-action:none;overscroll-behavior:contain;user-select:none;display:grid;place-content:center}
+.clinical-viewer-stage img {display:block;position:absolute;max-width:none;max-height:none;pointer-events:none;transform-origin:center;will-change:transform}
+.clinical-viewer-stage[data-pan=true]{cursor:grab}
+.clinical-viewer-stage[data-pan=true][data-dragging=true]{cursor:grabbing}
+.clinical-viewer-stage:focus-visible{outline:2px solid #7be3da;outline-offset:-3px}
+.clinical-viewer-message{padding:16px;text-align:center;color:#f0f6f8;overflow-wrap:anywhere}

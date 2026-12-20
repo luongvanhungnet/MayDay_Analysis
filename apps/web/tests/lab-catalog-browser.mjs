@@ -54,9 +54,13 @@ try {
     assert(await choice.isDisabled());
     await search.fill(catalog[0].name); await review.click();
     assert(await page.locator('#lab-form').isVisible()); assert.equal(posts.length,0);
-    await search.fill('tong mau'); assert.equal(await choice.locator('option').count(),2);
+    await search.fill('tong mau');
+    await page.locator('#lab-status-0').getByText('1 xét nghiệm phù hợp.',{exact:true}).waitFor();
+    assert.equal(await choice.locator('option').count(),2);
     await choice.selectOption('CBC');
-    await search.fill('duong'); assert.equal(await choice.inputValue(),''); assert.equal(await choice.locator('option').count(),2);
+    await search.fill('duong');
+    await page.locator('#lab-status-0').getByText('1 xét nghiệm phù hợp.',{exact:true}).waitFor();
+    assert.equal(await choice.inputValue(),''); assert.equal(await choice.locator('option').count(),2);
     await choice.selectOption('DUONG');await page.fill('#lab-desc-0','Ghi chú thử');
     await page.click('#btn-lab-add-row'); await page.selectOption('#lab-choice-1','DUONG'); await review.click();
     assert.match(await page.locator('#lab-err').innerText(),/dòng trước/);assert.equal(posts.length,0);

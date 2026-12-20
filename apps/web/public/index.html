@@ -33,6 +33,9 @@
   <link rel="stylesheet" href="/patient-figma.css" />
   <link rel="stylesheet" href="/staff-figma-copy.css" />
   <link rel="stylesheet" href="/unified-header.css" />
+  <link rel="stylesheet" href="/search-fold.css" />
+  <link rel="stylesheet" href="/patient-guide.css" />
+  <link rel="stylesheet" href="/image-viewer.css" />
 </head>
 <body>
   <a href="#main-content" class="skip-link">Chuyển đến nội dung chính</a>
@@ -41,10 +44,10 @@
     <!-- Top Global Header -->
     <header id="app-header" class="app-header" hidden>
       <div class="header-left">
-        <div class="brand-compact">
+        <a class="brand-compact" id="md-home-link" href="/" aria-label="DrMayDay · Về trang chủ">
           <img class="md-mark" src="/mayday-mark.svg" width="32" height="32" alt="">
           <strong class="brand-title">DrMayDay</strong>
-        </div>
+        </a>
 
       </div>
       <nav id="nav-links" class="nav-links" aria-label="Danh mục chức năng"></nav>
@@ -63,6 +66,7 @@
             <p id="md-tool-feedback" hidden></p>
           </div><span id="md-tool-status" class="sr-only" role="status" aria-live="polite"></span>
         </div>
+        <button type="button" id="btn-patient-guide" class="md-action" title="Hướng dẫn sử dụng" aria-label="Hướng dẫn sử dụng" aria-haspopup="dialog" aria-controls="patient-guide-dialog" hidden><span aria-hidden="true">?</span></button>
         <button type="button" id="btn-header-notifications" class="md-action" title="Thông báo" aria-label="Hộp thư thông báo" aria-controls="md-notification-popup" aria-expanded="false">
           <img class="header-bell" src="/figma-ui/admin-bell.svg" width="19" height="19" alt=""><span id="header-noti-badge" class="badge badge-danger-solid" hidden>0</span>
         </button>
@@ -98,6 +102,8 @@
     <button class="md-help-btn" type="button" id="md-support">Trung tâm trợ giúp <span aria-hidden="true">↗</span></button>
   </footer>
   <dialog class="md-dialog" id="md-dialog" aria-labelledby="md-dialog-title"><div class="md-dialog-head"><h2 id="md-dialog-title"></h2><button class="md-action" type="button" id="md-dialog-close" aria-label="Đóng">×</button></div><div id="md-dialog-body"></div></dialog>
+
+  <dialog id="patient-guide-dialog" class="md-guide" aria-labelledby="patient-guide-title"></dialog>
 
   <!-- Accessible Modal / Sheet / Image Viewer Root -->
   <div id="dialog-root" class="modal-backdrop" hidden></div>

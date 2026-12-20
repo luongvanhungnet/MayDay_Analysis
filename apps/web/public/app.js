@@ -1,5 +1,6 @@
 import { renderAdminOverviewView } from './views/admin-overview.js';
 import { setupShell, syncShell } from './shell-kit.js';
+import { createPatientGuide } from './patient-guide.js';
 import { contactLink, icon } from './ui-kit.js';
 import { isUnreadNotification, markNotificationRead, notificationDestination, openRecordNotification, readUnreadCount } from './notification-links.js';
 import { createHeaderPopovers } from './header-popovers.js';
@@ -61,6 +62,18 @@ import { renderTemplateStudio } from './views/template-studio.js';
 const viewRoot = document.getElementById('view-root');
 const appShell = document.getElementById('app-shell');
 const appHeader = document.getElementById('app-header');
+const headerHomeLink = document.getElementById('md-home-link');
+function headerHomeForRole(role) {
+  if(role==='patient')return '/patient/overview';
+  if(role==='admin')return '/admin/overview';
+  return getDefaultHomeForRole(role);
+}
+headerHomeLink.addEventListener('click',event=>{
+  if(!appState.user||event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+  event.preventDefault();
+  const home=headerHomeForRole(appState.user.role);
+  if(currentRouteUrl()!==home)void navigate(home);
+});
 const navLinksEl = document.getElementById('nav-links');
 const headerNotiBtn = document.getElementById('btn-header-notifications');
 const headerNotiBadge = document.getElementById('header-noti-badge');
@@ -108,7 +121,7 @@ function getRoleNavItems(role) {
   if (role === 'doctor') {
     return [
       { path: '/staff/queue', label: 'Hàng đợi khám' },
-      { path: '/staff/patients', label: 'Danh sách bệnh nhân' },
+      { path: '/staff/patients', label: 'Bệnh nhân' },
       ...(appState.nativeSchema ? [{ path: '/staff/templates', label: 'Mẫu khám' }] : []),
       ...ORDER_TRACKING_NAV,
     ];
@@ -119,7 +132,7 @@ function getRoleNavItems(role) {
 const navGlyph = {
   '/patient/overview':'chart', '/patient/records':'record', '/patient/tracking/uas7':'chart', '/patient/tracking/lesions':'layers',
   '/care/prescriptions':'record', '/care/labs':'chart', '/staff/queue':'queue',
-  '/staff/patients':'search', '/staff/templates':'record', '/admin/facilities':'building',
+  '/staff/patients':'user', '/staff/templates':'record', '/admin/facilities':'building',
   '/admin/overview':'chart', '/admin/users':'team', '/admin/roles':'shield', '/admin/templates':'record'
 };
 const patientCopyIcons = {
@@ -142,7 +155,7 @@ function sectionLabel(path) {
   return ({ '/patient/overview':'Tổng quan', '/patient/records':'Hồ sơ của tôi', '/staff/queue':'Tiếp nhận', '/library':'Hình ảnh',
     '/notifications':'Hộp thư', '/profile':'Tài khoản', '/admin/overview':'Tổng quan', '/admin/facilities':'Tổ chức',
     '/admin/users':'Tài khoản', '/admin/roles':'Phân quyền', '/admin/templates':'Biểu mẫu',
-    '/staff/templates':'Biểu mẫu', '/staff/patients':'Danh sách bệnh nhân' })[path] || 'Chi tiết';
+    '/staff/templates':'Biểu mẫu', '/staff/patients':'Bệnh nhân' })[path] || 'Chi tiết';
 }
 // Body styles are independent from the shared header and its role-based menu.
 const workspaceTitles = Object.freeze({
@@ -159,6 +172,7 @@ function hasFigmaBody(role, path) {
 function syncHeader(currentPath) {
   popovers.close(true);
   const user = appState.user;
+  patientGuide.sync(user);
   const context = document.getElementById('view-context');
   patientContact.hidden = user?.role !== 'patient' || !patientContact.firstElementChild;
   const items = user ? getRoleNavItems(user.role) : [];
@@ -175,6 +189,7 @@ function syncHeader(currentPath) {
   }
 
   appHeader.hidden = false;
+  headerHomeLink.setAttribute('href',headerHomeForRole(user.role));
   const date = new Date();
   const headerDate = document.getElementById('header-date-text');
   headerDate.textContent = headerDateFormat.format(date);
@@ -264,21 +279,19 @@ function renderAccessDenied(path) {
 }
 
 const routeProgress = document.getElementById('route-progress');
-let activeLoads = 0;
 let renderCycle = 0;
 
-function setPageBusy(delta) {
-  activeLoads += delta;
-  routeProgress.hidden = activeLoads === 0;
-  viewRoot.setAttribute('aria-busy', String(activeLoads > 0));
+function setPageBusy(busy) {
+  routeProgress.hidden = !busy;
+  viewRoot.setAttribute('aria-busy', String(busy));
 }
 
 async function renderRoute(pathname, options) {
   closeDialog();
   const cycle = ++renderCycle;
-  setPageBusy(1);
+  setPageBusy(true);
   try {
-    return await renderPage(pathname, options);
+    return await renderPage(pathname, {...options, isCurrent:()=>cycle===renderCycle});
   } catch {
     if (cycle !== renderCycle) return;
     viewRoot.innerHTML = '<div class="inline-notice notice-danger" role="alert">Không tải được trang này. Vui lòng kiểm tra kết nối rồi thử lại.</div>';
@@ -290,11 +303,11 @@ async function renderRoute(pathname, options) {
     viewRoot.append(retry);
     return false;
   } finally {
-    setPageBusy(-1);
+    if(cycle===renderCycle)setPageBusy(false);
   }
 }
 
-async function renderPage(pathname, { forceReadback = false } = {}) {
+async function renderPage(pathname, { forceReadback = false, isCurrent } = {}) {
   let path = pathname || '/';
   const publicRoutes = ['/login', '/signup', '/forgot-password'];
 
@@ -341,7 +354,7 @@ async function renderPage(pathname, { forceReadback = false } = {}) {
   if (doctorMatch) return renderAssignedDoctor(viewRoot, doctorMatch[1]);
   const recMatch = path.match(/^\/records\/([^/]+)$/);
   if (recMatch) {
-    return renderClinicalRecordView(viewRoot, decodeURIComponent(recMatch[1]));
+    return renderClinicalRecordView(viewRoot, decodeURIComponent(recMatch[1]), isCurrent);
   }
 
   // Admin routes
@@ -445,6 +458,10 @@ const popovers = createHeaderPopovers({
     }
   },
   updateUnread: (unread) => { appState.unreadCount = unread; updateNotificationBadge(); },
+});
+const patientGuide = createPatientGuide({
+  navigate: path => path === '/profile' ? openProfile() : navigate(path),
+  beforeOpen: () => popovers.close(false),
 });
 setupShell(path => path === '/profile' ? openProfile() : navigate(path));
 

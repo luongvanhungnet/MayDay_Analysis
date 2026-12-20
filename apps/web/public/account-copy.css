@@ -51,3 +51,15 @@
     .md-inbox-page :is(.card,.page-header) { min-width: 0; }
   }
 }
+
+/* Read notices recede through color (not opacity), so text keeps useful contrast. */
+.md-inbox-content .list-card[data-read-state="unread"] {
+  background:#edf8f6;
+  border-color:#b3d9d2;
+  box-shadow:inset 3px 0 #08756c;
+}
+.md-inbox-content .list-card[data-read-state="unread"] .list-card-row strong {font-weight:750;color:#173e45}
+.md-inbox-content .list-card[data-read-state="read"]:not(.selected) {background:#f8fafb;border-color:#e2ebed}
+.md-inbox-content .list-card[data-read-state="read"] .list-card-row strong {font-weight:600;color:#49616d}
+.md-inbox-content .list-card[data-read-state="read"] .md-inbox-excerpt {color:#506773}
+.md-inbox-content .list-card[data-read-state].selected {border-color:#19746c;outline:1px solid #19746c;outline-offset:-1px}

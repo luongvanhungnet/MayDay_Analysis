@@ -349,6 +349,7 @@ async function main() {
         await pBN.selectOption('#su-gender', 'female');
         await pBN.fill('#su-pwd', 'Demo@1234');
         await pBN.fill('#su-pwd-confirm', 'Demo@1234');
+        await pBN.fill('#su-otp', '000000');
         await pBN.click('#btn-signup-submit');
         await pBN.waitForSelector('#login-form');
         recordEvidence(evidenceMap, 'POST /api/auth/signup', 'UI_E2E_REAL', `${vp.name} BN signup 1000`);
@@ -359,6 +360,7 @@ async function main() {
         await pBN2.fill('#su-phone', bnOtherPhone);
         await pBN2.fill('#su-pwd', 'Demo@1234');
         await pBN2.fill('#su-pwd-confirm', 'Demo@1234');
+        await pBN2.fill('#su-otp', '000000');
         await pBN2.click('#btn-signup-submit');
         await pBN2.waitForSelector('#login-form');
 
@@ -369,7 +371,7 @@ async function main() {
         await pBN.waitForSelector('#fp-otp');
         recordEvidence(evidenceMap, 'POST /api/auth/forgot-password', 'UI_E2E_REAL', `${vp.name} OTP issued`);
 
-        await pBN.fill('#fp-otp', '000000');
+        await pBN.fill('#fp-otp', '111111');
         await pBN.fill('#fp-newpwd', 'Demo@5678');
         await pBN.fill('#fp-confirm', 'Demo@5678');
         await pBN.click('#btn-fp-reset');
@@ -525,6 +527,28 @@ async function main() {
         }
         recordEvidence(evidenceMap, 'POST /api/auth/create-staff', 'UI_E2E_REAL', `${vp.name} created ĐD/BS1/BS2`);
 
+        // Round-2 patch-specific admin and header checks with the real API.
+        const ownRow=pQT.locator('[data-select-user]').first();
+        const actualRowName=await ownRow.locator('.admin-account-row-copy strong').textContent();
+        await ownRow.evaluate(el=>{window.__qaAccountList=el.parentElement;});
+        await ownRow.click();
+        await pQT.locator('#user-detail-panel').getByRole('heading',{name:actualRowName,exact:true}).waitFor();
+        assert(await pQT.evaluate(()=>window.__qaAccountList?.isConnected===true), 'Account list DOM must remain connected');
+        await pQT.locator('#md-search-toggle').click();
+        await pQT.locator('#md-search-popup').waitFor();
+        await pQT.keyboard.press('Escape');
+        await pQT.locator('#md-search-popup').waitFor({state:'hidden'});
+        await pQT.locator('#nav-links [data-nav-path="/admin/roles"]').click();
+        await pQT.locator('#ar-tab-assignment').click();
+        await pQT.locator('[data-pick-role="2"]').click();
+        const rolesDlg=pQT.getByRole('dialog');
+        await rolesDlg.locator('#grant-perm-sel').selectOption(String(Number(psql('-c',"select ma_quyen_han from quyenhan where ten_quyen_han='manage_roles'"))));
+        await rolesDlg.locator('#btn-grant-perm').click();
+        await rolesDlg.locator('[data-revoke]').first().click();
+        await rolesDlg.getByRole('button',{name:'Xác nhận thu hồi'}).click();
+        await rolesDlg.getByRole('heading',{name:'Đã cấp (0)'}).waitFor();
+        await pQT.keyboard.press('Escape');
+        console.log(`  [PASS] [${vp.name}] Round-2 preserved account list, header search, grant and revoke dialogs on real API`);
         // Create clinical template MAU_DA_LIEU via real UI
         await navTo(pQT, isMobile, 'Mẫu phiếu');
         await pQT.waitForSelector('#btn-create-tpl');
@@ -816,6 +840,7 @@ async function main() {
         recordEvidence(evidenceMap, 'GET /api/medical_records/all', 'UI_E2E_REAL', `${vp.name} staff queue`);
 
         // Verify Queue filter & Reload button preserves session
+        await pDD.click('#search-fold-queue-toggle');
         await pDD.selectOption('#q-filter-status', 'pending');
         await pDD.click('#btn-queue-reload');
         await pDD.waitForSelector(`[data-open-record-btn="${createdRecordId}"]:visible`);
@@ -914,7 +939,9 @@ async function main() {
         await pBN.locator('#uas-iss + .quick-inputs [data-quick-value="2"]').click();
         await pBN.locator('#uas-hss + .quick-inputs [data-quick-value="1"]').click();
         await pBN.click('#btn-uas-save');
-        await pBN.waitForSelector('.week-grid');
+        // New modal leaves the previous chart mounted until async save/readback finishes.
+        await pBN.locator('#dialog-root').waitFor({state:'hidden'});
+        await pBN.getByText(/4\/7 ngày đã ghi/).first().waitFor();
         const uasTxt = await pBN.textContent('#view-root');
         assert(uasTxt.includes('4/7 ngày đã ghi') && uasTxt.includes('Tuần chưa đủ dữ liệu'), `Expected 4/7 incomplete week, got: ${uasTxt}`);
         recordEvidence(evidenceMap, 'POST /api/uas7-scores', 'UI_E2E_REAL', `${vp.name} logged today + duplicate 1010`);
@@ -933,29 +960,23 @@ async function main() {
         }
         await pBN.waitForSelector('.week-grid');
 
-        // Lesion Episode -> Location -> Photo
+        // One patient form creates the episode + region + optional initial photo.
         await navTo(pBN, isMobile, 'Theo dõi · Tổn thương');
         await pBN.click('#btn-open-add-ep');
         await pBN.waitForSelector('#ep-name');
         recordEvidence(evidenceMap, 'GET /api/lesion-episodes/my', 'UI_E2E_REAL', `${vp.name} BN episodes`);
 
+        await pBN.selectOption('#ep-rec', String(createdRecordId));
         await pBN.fill('#ep-name', 'Đợt A mẫu');
+        await pBN.selectOption('#ep-create-part', 'Cẳng tay trái');
+        await pBN.setInputFiles('#ep-create-file', png1);
         await pBN.click('#btn-add-ep');
-        await pBN.click('#open-add-loc');await pBN.waitForSelector('#loc-part');
-        recordEvidence(evidenceMap, 'POST /api/lesion-episodes', 'UI_E2E_REAL', `${vp.name} created episode`);
+        await pBN.waitForSelector('#lesion-photo-grid img[src^="blob:"]');
+        await pBN.locator('#dialog-root').waitFor({state:'hidden'});
+        recordEvidence(evidenceMap, 'POST /api/lesion-episodes', 'UI_E2E_REAL', `${vp.name} created episode in one form`);
         recordEvidence(evidenceMap, 'GET /api/lesion-episodes/:id', 'UI_E2E_REAL', `${vp.name} episode detail`);
-
-        await pBN.selectOption('#loc-part', 'Cẳng tay trái');
-        await pBN.click('#btn-add-loc');
-        await pBN.waitForSelector('[data-open-loc]');
-        recordEvidence(evidenceMap, 'POST /api/lesion-locations', 'UI_E2E_REAL', `${vp.name} created location`);
-
-        await pBN.locator('[data-open-loc]').first().click();
-        await pBN.click('#open-add-photo');await pBN.waitForSelector('#lp-img option:nth-child(2)',{state:'attached'});
-        await pBN.selectOption('#lp-img',{index:1});await pBN.waitForSelector('#btn-save-lp');
-        await pBN.click('#btn-save-lp');
-        await pBN.waitForSelector('#lesion-photo-grid img');
-        recordEvidence(evidenceMap, 'POST /api/lesion-photos', 'UI_E2E_REAL', `${vp.name} linked lesion photo`);
+        recordEvidence(evidenceMap, 'POST /api/lesion-locations', 'UI_E2E_REAL', `${vp.name} created location in one form`);
+        recordEvidence(evidenceMap, 'POST /api/lesion-photos', 'UI_E2E_REAL', `${vp.name} uploaded and linked initial photo in one form`);
 
         if (!isMobile) {
           desktopEpisodeId = Number(psql('-c', `select ma_dot_ton_thuong_da from dottonthuongda where ma_ho_so=${createdRecordId} order by ma_dot_ton_thuong_da desc limit 1`));
@@ -1017,6 +1038,60 @@ async function main() {
         }
         assert((await pBS1.textContent('#record-tab-content')).includes('Chờ kết quả'), 'Lab order must show Chờ kết quả');
         recordEvidence(evidenceMap, 'POST /api/lab-requests', 'UI_E2E_REAL', `${vp.name} created lab request (+ idempotency)`);
+
+        if (process.env.MAYDAY_QA_CARE_HAS === '1' && !isMobile) {
+          const ownerToken=(await apiLogin(apiOrigin,bnPhone,'Demo@5678')).token;
+          const staffToken=(await apiLogin(apiOrigin,ddPhone,'Demo@1234')).token;
+          const outToken=(await apiLogin(apiOrigin,outOfScopeNursePhone,'Demo@1234')).token;
+          const noOrder=await apiJson(apiOrigin,'/api/medical_records',{
+            method:'POST',token:ownerToken,
+            body:{template_id:tplCode,answers:[{question_id:qNote,answer_text:'QA control without orders'}]},
+          });
+          assert(noOrder.code===1000 && noOrder.data?.medical_record_id,'Could not create no-orders control');
+          const absent=String(noOrder.data.medical_record_id), present=String(createdRecordId);
+          const readRows=(res,label)=>{
+            assert(res.code===1000,label+' failed: '+JSON.stringify(res));
+            const rows=Array.isArray(res.data)?res.data:res.data?.items;
+            assert(Array.isArray(rows),label+' lacks rows');
+            return rows;
+          };
+          const unfiltered=readRows(await apiJson(apiOrigin,'/api/medical_records/patients/'+bnUserId,{token:ownerToken}),'Unfiltered owner list');
+          assert(unfiltered.some(r=>String(r.medical_record_id)===absent),
+            'No-orders control must be visible in ordinary chart list');
+          const carePage=await mk();
+          await loginUi(carePage,baseUrl,bnPhone,'Demo@5678');
+          for(const kind of ['prescriptions','labs']){
+            const lab=kind==='labs';
+            const endpoint='/api/medical_records/care-orders';
+            const params=new URLSearchParams({kind,page:'1',limit:'8',sort:'newest',...(lab?{status:'pending'}:{})});
+            const orderPath=endpoint+'?'+params;
+            const ownsExpectedOrder=row=>String(row.medical_record_id)===present
+              && (lab?Number(row.id)>0&&Number(row.lab_request_id)>0&&row.test_name==='Xét nghiệm mẫu XN-01'&&row.result_value==null
+                  :Number(row.prescription_id)>0&&row.items?.some(item=>item.medicine_name==='Sản phẩm mẫu 1'));
+            for(const [label,token] of [['owner',ownerToken],['in-scope staff',staffToken]]){
+              const res=await apiJson(apiOrigin,orderPath,{token});
+              const rows=readRows(res,kind+' '+label);
+              assert(rows.some(ownsExpectedOrder)&&rows.every(r=>String(r.medical_record_id)!==absent),
+                kind+' '+label+' must return actual order details and exclude no-orders control: '+JSON.stringify(rows));
+              assert(Number(res.data.page)===1 && Number(res.data.limit)===8 && Number(res.data.total)>=rows.length
+                && typeof res.data.has_more==='boolean',kind+' '+label+' has invalid paging metadata');
+            }
+            const outside=await apiJson(apiOrigin,orderPath,{token:outToken});
+            assert(outside.code===1009 || (outside.code===1000&&!readRows(outside,kind+' out of scope').some(r=>String(r.medical_record_id)===present)),
+              'Order list must preserve branch restrictions: '+JSON.stringify(outside));
+
+            // Order details must be visible immediately, without picking a chart first.
+            await carePage.locator('#nav-links [data-nav-path="/care/'+kind+'"]').click();
+            const content=carePage.locator('#ot-payload');
+            await content.getByText(lab?'Xét nghiệm mẫu XN-01':'Sản phẩm mẫu 1',{exact:true}).first().waitFor();
+            if(lab) await content.getByText('Chờ kết quả',{exact:true}).first().waitFor();
+            assert(await content.locator('.ot-order').count()>0,kind+' must display order detail cards');
+            assert(await carePage.locator('[data-ot-record], #ot-record-list').count()===0,kind+' UI must not have a chart picker');
+          }
+          await carePage.context().close();
+          console.log('  [PASS] Direct care orders: real Rx + pending lab details, no chart picker, no-order exclusion, and owner/staff branch scope');
+          if(process.env.MAYDAY_QA_CARE_ONLY === '1') return;
+        }
 
         // Insert real lab result row in test DB -> BS/BN reload sees Đã có kết quả
         const labItemId = Number(
@@ -1083,7 +1158,8 @@ async function main() {
 
         // Doctor Patient Search (isolated fixture: empty search, duplicate phone 9996, and real BN An history open)
         if (!isMobile) {
-          await navTo(pBS1, false, 'Tìm bệnh nhân');
+          await pBS1.locator('#nav-links [data-nav-path="/staff/patients"]').click();
+          await pBS1.click('#search-fold-patient-directory-toggle');
           await pBS1.waitForSelector('#ps-keyword');
           // Empty search
           await pBS1.fill('#ps-keyword', 'KhongTonTaiXYZ');
@@ -1099,6 +1175,7 @@ async function main() {
           recordEvidence(evidenceMap, 'POST /api/doctor/patients', 'FIXTURE_ISOLATED', 'Isolated /api/web-fixtures/doctor/patients duplicate=9996');
 
           await pBS1.click('#btn-cp-cancel');
+          if(await pBS1.locator('#ps-keyword').isHidden())await pBS1.click('#search-fold-patient-directory-toggle');
           await pBS1.fill('#ps-keyword', 'Nguyễn Mẫu An');
           await pBS1.waitForSelector('[data-open-pat-history]');
           recordEvidence(evidenceMap, 'GET /api/doctor/patients', 'FIXTURE_ISOLATED', 'Isolated /api/web-fixtures/doctor/patients search');
@@ -1111,12 +1188,13 @@ async function main() {
         await pBN.click('#btn-open-notification-inbox');
         await pBN.waitForSelector('#btn-noti-open');
         recordEvidence(evidenceMap, 'GET /api/notifications', 'UI_E2E_REAL', `${vp.name} inbox loaded`);
-        if (await pBN.locator('#btn-noti-read').count()) {
-          await pBN.click('#btn-noti-read');
-          await pBN.waitForTimeout(150);
-          recordEvidence(evidenceMap, 'PUT /api/notifications/:id', 'UI_E2E_REAL', `${vp.name} marked read`);
-        }
-        await pBN.click('#btn-noti-open');
+        const [markRead] = await Promise.all([
+          pBN.waitForResponse(res=>res.request().method()==='PUT' && /\/api\/notifications\/\d+$/.test(new URL(res.url()).pathname)),
+          pBN.click('#btn-noti-open'),
+        ]);
+        const markReadBody=await markRead.json();
+        assert(Number(markReadBody.code)===1000,'Opening notification must mark as read on the real API');
+        recordEvidence(evidenceMap, 'PUT /api/notifications/:id', 'UI_E2E_REAL', `${vp.name} automatically marked read after opening record`);
         await pBN.waitForSelector('#rec-status-badge');
         assert((await pBN.textContent('#rec-status-badge')).includes('Đã hoàn tất'), 'BN must see Đã hoàn tất');
         if (isMobile) await pBN.selectOption('#mob-rec-tab', 'labs');
@@ -1143,8 +1221,13 @@ async function main() {
           await pQT.click('#btn-copy-tpl');
           await pQT.waitForSelector('#cp-code');
           await pQT.click('[data-dlg-btn="1"]');
-          await pQT.waitForTimeout(350);
-          assert((await pQT.textContent('#view-root')).includes(`${tplCode}_V2`), 'Copy template must create _V2');
+          // Copy creates template, sections and questions in a sequence; wait for actual route or returned error.
+          const copyResult = await Promise.race([
+            pQT.waitForURL(u=>u.pathname.endsWith('/'+tplCode+'_V2'),{timeout:12000}).then(()=>null),
+            pQT.locator('#cp-err:not([hidden])').waitFor({timeout:12000}).then(()=>pQT.locator('#cp-err').textContent()),
+          ]);
+          assert(!copyResult, 'Copy template returned: '+copyResult);
+          await pQT.locator('#view-root').getByText(tplCode+'_V2',{exact:true}).first().waitFor();
         }
 
         // Responsive zoom / keyboard viewport checks + privacy

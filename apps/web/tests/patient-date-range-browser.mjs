@@ -43,11 +43,22 @@ try{
    await page.fill('#login-phone',patient.phone);await page.fill('#login-password','FixtureOnly!1');await page.click('#btn-login-submit');
    await page.locator('[data-rec-card="1"]').waitFor();
    async function dateFilter(prefix,zone,old,newItem){
-     await page.fill('#'+prefix+'-from','2026-12-19');
+     const toggle=page.locator('#search-fold-'+(prefix==='pr-date'?'pr':prefix)+'-toggle');
+     const field=page.locator('#'+prefix+'-from');
+     await toggle.waitFor();
+     assert(await field.isHidden());
+     await toggle.click();
+     await field.fill('2026-12-19');
      assert.equal(await page.locator(zone+' .initial-orbit').count(),1);
      assert.equal(await page.locator(zone+' '+old).count(),0);
      await page.locator(zone+' '+newItem).waitFor();
      assert.equal(await page.locator(zone+' '+old).count(),0);
+     assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+     await toggle.click();
+     assert(await field.isHidden());
+     assert.equal(await page.locator(zone+' '+newItem).count(),1);
+     await toggle.click();
+     assert.equal(await field.inputValue(),'2026-12-19');
    }
    await dateFilter('pr-date','#pr-matches','[data-rec-card="1"]','[data-rec-card="16"]');
    await page.click('[data-preview-rec="16"]');
@@ -68,7 +79,13 @@ try{
    await dateFilter('uas-history','#uas-history-results','.list-card:has-text("Tổng 1 điểm")','.list-card:has-text("Tổng 16 điểm")');
    await page.fill('#uas-history-to','2026-12-18');await page.getByText('Ngày bắt đầu không được sau ngày kết thúc.').waitFor();
    assert.equal(await page.locator('#uas-history-results .list-card').count(),0);
-   await page.click('#uas-history-clear');await page.locator('#uas-history-results .list-card').first().waitFor();
+   await page.click('#uas-history-reset');await page.locator('#uas-history-results .list-card').first().waitFor();
+   assert.equal(await page.inputValue('#uas-history-from'),'');assert.equal(await page.inputValue('#uas-history-to'),'');
+   await page.selectOption('#uas-history-sort','newest');
+   assert.match(await page.locator('#uas-history-results .list-card').first().textContent(),/Tổng 16 điểm/);
+   await page.click('#uas-history-reset');await page.locator('#uas-history-results .list-card').first().waitFor();
+   assert.equal(await page.inputValue('#uas-history-sort'),'default');
+   assert.match(await page.locator('#uas-history-results .list-card').first().textContent(),/Tổng 1 điểm/);
    await page.locator('[data-nav-path="/patient/tracking/lesions"]').first().evaluate(el=>el.click());
    await dateFilter('les-episode','#les-episode-results','[data-preview-episode="1"]','[data-preview-episode="16"]');
    await page.click('#btn-open-add-ep');

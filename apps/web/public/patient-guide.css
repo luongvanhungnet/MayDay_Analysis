@@ -1,0 +1,41 @@
+#btn-patient-guide:not([hidden]) {display:inline-grid;place-items:center;font-size:1.16rem;font-weight:800}
+#btn-patient-guide[hidden],.md-guide:not([open]) {display:none}
+.md-guide {box-sizing:border-box;width:min(1040px,calc(100vw - 32px));max-width:none;max-height:calc(100dvh - 32px);margin:auto;padding:0;border:1px solid #b5cdd0;border-radius:18px;color:#143544;background:#fff;box-shadow:0 24px 90px #14354455;overscroll-behavior:contain}
+.md-guide::backdrop {background:#112f44a6}
+.md-guide-head {position:sticky;z-index:1;top:0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 24px;border-bottom:1px solid #d7e5e7;background:#fff}
+.md-guide-head h2,.md-guide-chapter h3 {margin:2px 0 0;line-height:1.2}
+.md-guide-head h2 {font-size:clamp(1.15rem,2.5vw,1.55rem)}
+.md-guide-head .md-action {display:grid;place-items:center;flex:0 0 40px;width:40px;height:40px;border:1px solid #cbdedf;border-radius:50%;font-size:1.4rem;line-height:1;background:#eef6f6;color:#143544;cursor:pointer}
+.md-guide-head .md-action:hover {background:#d8efea}
+.md-guide-kicker {color:#105d68;font-size:.79rem;font-weight:750;letter-spacing:.035em}
+.md-guide-layout {display:grid;grid-template-columns:minmax(176px,218px) minmax(0,1fr)}
+.md-guide-nav {display:flex;flex-direction:column;align-items:stretch;gap:4px;background:#f2f8f8;border-right:1px solid #d7e5e7;padding:16px 12px}
+.md-guide-nav p {margin:0 6px 4px;color:#415d6a;font-weight:700;font-size:.82rem}
+.md-guide-nav button {display:flex;align-items:center;gap:7px;text-align:left;padding:6px;border:1px solid transparent;border-radius:9px;background:transparent;color:#143544;min-height:36px;font:inherit;font-size:.85rem;line-height:1.18;cursor:pointer}
+.md-guide-nav button:hover,.md-guide-nav button[aria-current] {background:#d8efeb;border-color:#b2d7d0;color:#08515c;font-weight:700}
+.md-guide-nav button span {display:inline-grid;place-items:center;width:21px;height:21px;flex:none;border-radius:50%;background:#fff;color:#105d68;font-weight:750}
+.md-guide-chapter {padding:16px clamp(13px,3vw,28px) 18px;scroll-margin-top:83px;min-width:0}
+.md-guide-chapter h3 {font-size:clamp(1.16rem,2.7vw,1.45rem);scroll-margin-top:95px}
+.md-guide-chapter header p {margin:5px 0 10px;color:#415d6a}
+.md-guide-chapter figure {margin:0 0 7px}
+.md-guide-chapter figure img {display:block;width:100%;height:auto;max-height:257px;object-fit:contain;object-position:center;background:#edf6f5;border-radius:10px;border:1px solid #cbdedf}
+.md-guide-chapter figcaption {padding:4px 0;color:#415d6a;font-size:.75rem}
+.md-guide-steps {margin:6px 0 10px;padding-left:23px;display:grid;gap:5px}
+.md-guide-steps li {padding-left:3px}
+.md-guide-steps p {margin:1px 0 0;color:#415d6a;font-size:.89rem;line-height:1.4}
+.md-guide-tip {padding:7px 9px;border-left:3px solid #105d68;border-radius:4px;background:#e7f4f1;font-size:.84rem}
+.md-guide-actions,.md-guide-paging {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.md-guide-actions {margin-top:10px}
+.md-guide-paging {margin-left:auto}
+.md-guide button:focus-visible,.md-guide h3:focus-visible {outline:2px solid #105d68;outline-offset:2px}
+@media(max-width:650px) {
+  .md-guide {width:calc(100vw - 18px);max-height:calc(100dvh - 18px)}
+  .md-guide-layout {grid-template-columns:minmax(0,1fr)}
+  .md-guide-head {padding:10px 12px}
+  .md-guide-nav {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-right:0;border-bottom:1px solid #d7e5e7;padding:8px;gap:3px}
+  .md-guide-nav p {grid-column:1/-1}
+  .md-guide-nav button {min-height:38px;font-size:.81rem}
+}
+@media(max-width:340px) {
+  .md-guide-paging {margin-left:0;flex-basis:100%}
+}

@@ -85,5 +85,18 @@ for (const native of [true,false]) test((native?'native':'compatibility')+' inbo
   await assert.rejects(rx({prescription_id:'invalid'}),{code:1003});
   assert.ok(Array.isArray((await rx({history:'1'})).items));
  });
+ await t.test('search tokens match in any order and oldest-first is applied before paging',async()=>{
+  const rows="(81,'Hẹn khám sớm','2021-01-01'),(81,'Khám lại thứ Hai','2021-01-02'),(82,'Khám lúc sớm','2020-01-01')";
+  await db.exec((native?'insert into thongbao(ma_tai_khoan,tieu_de,thoi_diem_tao) values ':'insert into notifications(user_id,title,created_at) values ')+rows);
+  const list=(query)=>call(patient,'GET','notifications',{pagination:'1',limit:'1',...query});
+  const page1=await list({keyword:'som  kham',sort:'oldest'});
+  assert.equal(page1.sort_applied,'oldest');
+  assert.deepEqual(page1.items.map(r=>r.title),['Hẹn khám sớm']);
+  assert.equal(page1.has_more,false);
+  const p2=await list({sort:'oldest',page:'2'});
+  assert.deepEqual(p2.items.map(r=>r.title),['Khám lại thứ Hai']);
+  assert.equal(p2.has_more,true);
+  await assert.rejects(list({sort:'unknown'}),{code:1004});
+ });
  }finally{pool.query=origQuery;pool.connect=origConnect;await db.close();}
 });

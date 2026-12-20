@@ -1,5 +1,6 @@
 import {bindPageJump, pageJumpMarkup} from '../page-jump.js';
-import {adminIcon, catalogSearchButton, openCatalogSearch} from './admin-controls.js';
+import {bindSearchFold,searchFoldButton,searchFoldPanel} from '../search-fold.js';
+import {adminIcon, adminSortField, catalogSearchButton, openCatalogSearch, sortDirectoryRows} from './admin-controls.js';
 import {openStudioCreate, renderTemplateStudio} from './template-studio.js';
 import {directoryFilter} from './directory-search.js';
 import {bindSearchInput,createLiveSearch,searchSpinner} from '../live-search.js';
@@ -69,6 +70,8 @@ export async function renderAdminFacilitiesView(root) {
   clearDirtyGuard();
   const cache = appState.viewCache.adminFacilities;
   const positions = cache.pages ??= {};
+  const searchState = {open:false,keyword:'',sort:''};
+  const ordered = rows => sortDirectoryRows(rows, searchState.sort, row=>row.name);
   const pageOf = adminPages(root,positions);
   let branches = [];
   let departments = [];
@@ -145,16 +148,16 @@ export async function renderAdminFacilitiesView(root) {
     }
 
     for (const [key,rows,selected] of [['fac-br',branches,cache.branchId],['fac-dep',departments,cache.departmentId],['fac-room',rooms,cache.roomId]]) {
-      const i=rows.findIndex(row=>String(row.id)===String(selected));
+      const i=ordered(rows).findIndex(row=>String(row.id)===String(selected));
       positions[key] ??= i<0?1:1+Math.floor(i/8);
     }
     render();
   };
 
   const render = () => {
-    const branchPage = pageOf('fac-br',branches,'Phân trang chi nhánh');
-    const depPage = pageOf('fac-dep',departments,'Phân trang khoa');
-    const roomPage = pageOf('fac-room',rooms,'Phân trang phòng');
+    const branchPage = pageOf('fac-br',ordered(branches),'Phân trang chi nhánh');
+    const depPage = pageOf('fac-dep',ordered(departments),'Phân trang khoa');
+    const roomPage = pageOf('fac-room',ordered(rooms),'Phân trang phòng');
     const selectedBranch = branchDetail ?? branches.find((branch) => String(branch.id) === cache.branchId);
     const selectedDepartment = deptDetail ?? departments.find((department) => String(department.id) === cache.departmentId);
     const hasContact = (branch) => Boolean(String(branch.address ?? '').trim() && String(branch.phone ?? '').trim());
@@ -197,6 +200,7 @@ export async function renderAdminFacilitiesView(root) {
         <div class="page-actions">
           <button type="button" id="btn-go-users" class="btn btn-outline btn-sm">Tài khoản &amp; Phân công</button>
           <button type="button" id="btn-add-branch" class="btn btn-primary btn-sm">+ Thêm cơ sở</button>
+          ${searchFoldButton('admin-facilities','Tìm trong cơ sở y tế',searchState.open)}
         </div>
       </div>
 
@@ -252,6 +256,8 @@ export async function renderAdminFacilitiesView(root) {
     focusHeadingOrMain();
 
     directoryFilter(root,{
+      foldId:'admin-facilities',state:searchState,
+      onOrderChange:focus=>{for(const key of ['fac-br','fac-dep','fac-room'])positions[key]=1;render();root.querySelector(focus)?.focus({preventScroll:true});},
       label:'Tìm chi nhánh, khoa, phòng, địa chỉ hoặc điện thoại',
       children:[...root.children].filter(el=>!el.classList.contains('page-header')),
       read:async signal=>{
@@ -568,14 +574,21 @@ export async function renderAdminUsersView(root) {
     if(cache.roleId && cache.roleId!=='all')qs.set('role_id',cache.roleId);
     if(cache.active==='0'||cache.active==='1')qs.set('active',cache.active);
     if(cache.keyword?.trim())qs.set('keyword',cache.keyword.trim());
+    const sort=cache.sort||'';
+    if(sort)qs.set('sort',sort);
     const opts={signal:ticket ? AbortSignal.any([ticket.signal,AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000)};
     const refs=(searching||mounted)?[]:['/api/roles','/api/branches','/api/departments','/api/rooms'];
     const [uRes,...references]=await Promise.all([apiRequest(`/api/admin/users?${qs}`,opts),...refs.map(url=>apiRequest(url,opts))]);
     if(!current())return;
-    if(!uRes.ok){
+    const sortUnavailable=uRes.ok&&sort&&uRes.sortApplied!==sort;
+    if(!uRes.ok||sortUnavailable){
       const results=mounted?root.querySelector('#u-list-body'):root;
-      results.innerHTML=`<div class="card"><div class="inline-notice notice-danger" role="alert">${escapeHtml(uRes.message)}</div><button type="button" class="btn btn-outline btn-sm">Thử lại</button></div>`;
-      results.querySelector('button').onclick=()=>searching?live.schedule(null,{immediate:true}):load();
+      const message=sortUnavailable?'Máy chủ chưa hỗ trợ cách sắp xếp này. Chọn Mặc định hoặc thử lại sau khi cập nhật máy chủ.':uRes.message;
+      results.innerHTML=`<div class="card"><div class="inline-notice notice-danger" role="alert">${escapeHtml(message)}</div><button type="button" class="btn btn-outline btn-sm">${sortUnavailable?'Về mặc định':'Thử lại'}</button></div>`;
+      results.querySelector('button').onclick=()=>{
+        if(sortUnavailable){cache.sort='';cache.page=1;const field=root.querySelector('#u-sort');if(field)field.value='';}
+        return searching?live.schedule(null,{immediate:true}):load();
+      };
       const total=root.querySelector('#u-total');
       if(total)total.textContent='Chưa có kết quả';
       return;
@@ -696,8 +709,12 @@ export async function renderAdminUsersView(root) {
         <section class="card admin-account-list" aria-labelledby="u-list-title">
           <div class="card-header">
             <h2 id="u-list-title" class="card-title">Danh sách tài khoản</h2>
-            <span class="badge badge-neutral" id="u-total" role="status" aria-atomic="true">${totalUsers} tài khoản</span>
+            <div class="admin-account-list-tools">
+              <span class="badge badge-neutral" id="u-total" role="status" aria-atomic="true">${totalUsers} tài khoản</span>
+              ${searchFoldButton('admin-accounts','Tìm tài khoản')}
+            </div>
           </div>
+        ${searchFoldPanel('admin-accounts',`
         <form id="u-filter" class="filter-bar admin-account-filter" role="search" aria-label="Tìm tài khoản">
           <div class="field admin-account-query">
             <label for="u-keyword">Tên, số điện thoại hoặc mã tài khoản</label>
@@ -722,9 +739,10 @@ export async function renderAdminUsersView(root) {
           <div class="field"><label for="u-active">Trạng thái</label><select id="u-active">
             <option value="">Tất cả</option><option value="1" ${cache.active==='1'?'selected':''}>Hoạt động</option>
             <option value="0" ${cache.active==='0'?'selected':''}>Ngừng hoạt động</option></select></div>
+          ${adminSortField('u-sort',cache.sort||'',{dates:[['newest','Tài khoản mới nhất'],['oldest','Tài khoản cũ nhất']]})}
           <small id="u-search-help" class="field-help">Kết quả tự cập nhật khi bạn nhập hoặc đổi bộ lọc.</small>
           <button type="button" id="u-clear" class="btn btn-outline btn-sm">Xóa bộ lọc</button>
-        </form>
+        </form>`)}
         <div id="u-list-body" aria-label="Kết quả tìm tài khoản">
           ${users.length === 0
               ? `<div class="empty-state">Không tìm thấy tài khoản. Thử tên khác, một phần số điện thoại hoặc xóa bộ lọc.</div>`
@@ -818,17 +836,18 @@ export async function renderAdminUsersView(root) {
       root.querySelector('#u-total').textContent = `${totalUsers} tài khoản`;
     } else {root.innerHTML=html;focusHeadingOrMain();}
     if(!keep){
+    bindSearchFold(root,'admin-accounts');
     const filter=root.querySelector('#u-filter');
     const apply=(clear=false,immediate=false)=>{
-      const kw=filter.querySelector('#u-keyword'), role=filter.querySelector('#u-filter-role'),active=filter.querySelector('#u-active');
-      if(clear){role.value='all';active.value='';if(kw.value){kw.value='';kw.dispatchEvent(new Event('input'));return;}}
-      cache.keyword=kw.value;cache.roleId=role.value;cache.active=active.value;cache.page=1;cache.selectedId=null;
+      const kw=filter.querySelector('#u-keyword'), role=filter.querySelector('#u-filter-role'),active=filter.querySelector('#u-active'),order=filter.querySelector('#u-sort');
+      if(clear){kw.value=order.value=active.value='';role.value='all';kw.dispatchEvent(new Event('live-search-reset'));}
+      cache.keyword=kw.value;cache.roleId=role.value;cache.active=active.value;cache.sort=order.value;cache.page=1;cache.selectedId=null;
       live.schedule(null,{immediate});
     };
     filter.addEventListener('submit',e=>{e.preventDefault();apply(false,true);});
     bindSearchInput(filter.querySelector('#u-keyword'),()=>apply());
-    filter.addEventListener('change',e=>{if(e.target.matches('select'))apply();});
-    filter.querySelector('#u-clear').addEventListener('click',()=>apply(true));
+    filter.addEventListener('change',e=>{if(e.target.matches('select'))apply(false,true);});
+    filter.querySelector('#u-clear').addEventListener('click',()=>apply(true,true));
     }
 
     async function selectUser(id){
@@ -1132,6 +1151,9 @@ export async function renderAdminRolesView(root) {
   clearDirtyGuard();
   let selectedRoleId = null;
   const positions = {};
+  const searchState = {open:false,keyword:'',sort:''};
+  const orderRoles = rows=>sortDirectoryRows(rows,searchState.sort,row=>roleLabelFromKey(row.name));
+  const orderPermissions = rows=>sortDirectoryRows(rows,searchState.sort,row=>row.description||row.name,row=>row.id??row.permission_id);
   const tabs = [['matrix','Ma trận quyền'], ['assignment','Phân quyền theo vai trò'], ['catalog','Danh mục quyền']];
   let activeTab = 'matrix', firstRender = true;
   const panelAttrs = key => `id="ar-panel-${key}" role="tabpanel" aria-labelledby="ar-tab-${key}" tabindex="0" ${activeTab === key ? '' : 'hidden'}`;
@@ -1140,6 +1162,7 @@ export async function renderAdminRolesView(root) {
   let permissions = [];
   let matrixRoles = [];
   let matrixGrants = new Map();
+  const roleGrantReads = new Map();
 
   const load = async () => {
     if(!root.querySelector('.admin-role-tabs'))root.innerHTML = renderSkeleton('Đang tải vai trò & quyền...');
@@ -1173,18 +1196,28 @@ export async function renderAdminRolesView(root) {
   };
 
   const render = () => {
-    const rolePage = pageOf('ar-roles',roles,'Phân trang vai trò');
-    const permPage = pageOf('ar-perms',permissions,'Phân trang danh mục quyền');
-    const matrixPage = pageOf('ar-matrix', permissions, 'Phân trang ma trận quyền', 6);
+    const rolePage = pageOf('ar-roles',orderRoles(roles),'Phân trang vai trò');
+    const permPage = pageOf('ar-perms',orderPermissions(permissions),'Phân trang danh mục quyền');
+    const matrixPage = pageOf('ar-matrix', orderPermissions(permissions), 'Phân trang ma trận quyền', 6);
     const grantsByRole = new Map(matrixRoles.map(r => {
       const entries = matrixGrants.get(String(r.id));
       return [String(r.id), entries ? new Set(entries.map(p => String(p.permission_id))) : null];
     }));
-    const matrixCell = (permission, roleId) => {
+    const matrixCell = (permissionId, roleId) => {
       const assignments = grantsByRole.get(String(roleId));
       if (!assignments) return '<span title="Không tải được dữ liệu">?</span><span class="sr-only">Chưa xác minh</span>';
-      if (!assignments.has(String(permission.id))) return '<span aria-hidden="true">–</span><span class="sr-only">Chưa cấp</span>';
+      if (!assignments.has(String(permissionId))) return '<span aria-hidden="true">–</span><span class="sr-only">Chưa cấp</span>';
       return `<span class="admin-matrix-tick">${adminIcon('check',16)}<span class="sr-only">Đã cấp</span></span>`;
+    };
+    const updateMatrixRole = (roleId, entries) => {
+      const id = String(roleId);
+      matrixGrants.set(id, entries);
+      if (!grantsByRole.has(id)) return;
+      grantsByRole.set(id, entries ? new Set(entries.map(p => String(p.permission_id))) : null);
+      // Update only cells for this role. Keep the tab, modal opener and focus mounted.
+      root.querySelectorAll('#ar-panel-matrix [data-matrix-role]').forEach(cell => {
+        if (cell.dataset.matrixRole === id) cell.innerHTML = matrixCell(cell.dataset.matrixPermission,id);
+      });
     };
 
     root.innerHTML = `
@@ -1197,6 +1230,7 @@ export async function renderAdminRolesView(root) {
         <div class="page-actions">
           <button type="button" id="btn-add-role" class="btn btn-outline btn-sm">+ Thêm vai trò</button>
           <button type="button" id="btn-add-perm" class="btn btn-primary btn-sm">+ Thêm quyền</button>
+          ${searchFoldButton('admin-roles','Tìm vai trò hoặc quyền',searchState.open)}
         </div>
       </div>
 
@@ -1212,7 +1246,7 @@ export async function renderAdminRolesView(root) {
             <table class="data-table">
               <thead><tr><th scope="col">Tác vụ</th>${matrixRoles.map(r => `<th scope="col">${escapeHtml(roleLabelFromKey(r.name))}</th>`).join('')}</tr></thead>
               <tbody>${matrixPage.items.map(p => `<tr><th scope="row"><strong>${escapeHtml(p.description || p.name)}</strong>${p.description ? `<small>${escapeHtml(p.name)}</small>` : ''}</th>
-                ${matrixRoles.map(r => `<td>${matrixCell(p, r.id)}</td>`).join('')}</tr>`).join('')}</tbody>
+                ${matrixRoles.map(r => `<td data-matrix-role="${escapeHtml(r.id)}" data-matrix-permission="${escapeHtml(p.id)}">${matrixCell(p.id, r.id)}</td>`).join('')}</tr>`).join('')}</tbody>
             </table>
           </div>
           ${matrixPage.nav}
@@ -1302,6 +1336,8 @@ export async function renderAdminRolesView(root) {
       });
     });
     directoryFilter(root,{
+      foldId:'admin-roles',state:searchState,
+      onOrderChange:focus=>{for(const key of ['ar-roles','ar-perms','ar-matrix'])positions[key]=1;render();root.querySelector(focus)?.focus({preventScroll:true});},
       label:'Tìm vai trò hoặc quyền theo tên, mã, mô tả',
       children:[root.querySelector('.admin-roles-workspace')],
       read:async()=>[
@@ -1311,11 +1347,11 @@ export async function renderAdminRolesView(root) {
       pick:async hit=>{
         if(hit.kind==='role'){
           activeTab='assignment';selectedRoleId=hit.id;positions['ar-grants']=1;
-          positions['ar-roles']=1+Math.floor(roles.findIndex(x=>x.id===hit.id)/8);
+          positions['ar-roles']=1+Math.floor(orderRoles(roles).findIndex(x=>x.id===hit.id)/8);
           render();const trigger=[...root.querySelectorAll('[data-pick-role]')].find(b=>b.dataset.pickRole===String(hit.id));showRole(hit.id,trigger);return;
         }
         activeTab='catalog';
-        positions['ar-perms']=1+Math.floor(permissions.findIndex(x=>x.id===hit.id)/8);
+        positions['ar-perms']=1+Math.floor(orderPermissions(permissions).findIndex(x=>x.id===hit.id)/8);
         render();
         const dest=[...root.querySelectorAll('[data-edit-perm]')].find(b=>b.dataset.editPerm===String(hit.id));dest?.focus();
       }
@@ -1329,6 +1365,7 @@ export async function renderAdminRolesView(root) {
         b.setAttribute('aria-pressed',String(selected));b.classList.toggle('selected',selected);
       });
       const currentRole=roles.find(r=>String(r.id)===String(roleId));
+      const matrixPanel = root.querySelector('#ar-panel-matrix');
       if(!currentRole)return;
       openDialog({title:'Quyền của '+roleLabelFromKey(currentRole.name),opener,
         description:'Xem các quyền đã cấp hoặc chọn quyền để cấp thêm.',
@@ -1337,14 +1374,18 @@ export async function renderAdminRolesView(root) {
           const out=dlg.querySelector('#ar-dialog-results');
           let pageNo=1;
           async function fetchGrants(){
+            if(!matrixPanel?.isConnected)return;
+            const key=String(roleId), readNumber=(roleGrantReads.get(key)||0)+1;
+            roleGrantReads.set(key,readNumber);
             out.innerHTML=searchSpinner('Đang tải quyền…');
             const res=await apiRequest('/api/role_permissions/role/'+encodeURIComponent(roleId),{signal:AbortSignal.timeout(10000)});
+            const rows=res.ok&&Array.isArray(res.data)?res.data:null;
+            if(matrixPanel.isConnected&&readNumber===roleGrantReads.get(key))updateMatrixRole(roleId,rows);
             if(!out.isConnected)return;
-            if(!res.ok||!Array.isArray(res.data)){out.innerHTML='<p role="alert">Không tải được quyền.</p><button class="btn btn-outline">Thử lại</button>';out.querySelector('button').onclick=fetchGrants;return;}
-            matrixGrants.set(String(roleId),res.data);const rows=res.data;
+            if(!rows){out.innerHTML='<p role="alert">Không tải được quyền.</p><button class="btn btn-outline">Thử lại</button>';out.querySelector('button').onclick=fetchGrants;return;}
             function draw(){
-              const page=listPage(rows,pageNo,8);pageNo=page.current;
-              const available=permissions.filter(p=>!rows.some(g=>String(g.permission_id)===String(p.id)));
+              const page=listPage(orderPermissions(rows),pageNo,8);pageNo=page.current;
+              const available=orderPermissions(permissions).filter(p=>!rows.some(g=>String(g.permission_id)===String(p.id)));
               out.innerHTML=`<h3>Đã cấp (${rows.length})</h3><div class="card-list">${page.items.map(g=>
                 `<div class="list-card"><strong>${escapeHtml(g.description||g.name)}</strong> <small>${escapeHtml(g.name)}</small>
                   ${currentRole.name==='admin'?'':`<button type="button" class="btn btn-danger-soft btn-sm" data-revoke="${escapeHtml(g.permission_id)}">Thu hồi</button>`}</div>`).join('')||'<p>Chưa cấp quyền nào.</p>'}</div>
@@ -1354,7 +1395,7 @@ export async function renderAdminRolesView(root) {
               attachListPagination(out,'ar-grants',d=>pageNo+=d,draw);
               const sel=out.querySelector('select');if(sel&&[...sel.options].some(o=>o.value===priorChoice))sel.value=priorChoice;
               if(sel)sel.onchange=()=>{priorChoice=sel.value;};
-              const refresh=fetchGrants; // Updates cached matrix for the next tab without replacing the modal opener.
+              const refresh=fetchGrants;
               const grant=out.querySelector('#btn-grant-perm');
               if(grant)grant.onclick=async()=>{
                 grant.disabled=true;const result=await apiRequest('/api/role_permissions',{method:'POST',body:{role_id:Number(roleId),permissions:[Number(sel.value)]}});
@@ -1525,12 +1566,20 @@ export async function renderAdminTemplatesListView(root) {
     const marker=root.firstElementChild;
     const query=new URLSearchParams({page:String(cache.page),limit:String(PAGE_LIMIT)});
     if(cache.keyword?.trim())query.set('keyword',cache.keyword.trim());
+    const sort=cache.sort||'';
+    if(sort)query.set('sort',sort);
     const res=await apiRequest(`/api/templates/all?${query}`,{signal:ticket?AbortSignal.any([ticket.signal,AbortSignal.timeout(10000)]):AbortSignal.timeout(10000)});
     if(revision!==loadRevision||!marker?.isConnected||!root.contains(marker)||ticket&&!ticket.isCurrent())return;
-    if (!res.ok) {
+    const sortUnavailable=res.ok&&sort&&res.sortApplied!==sort;
+    if (!res.ok||sortUnavailable) {
       const list=mounted?root.querySelector('#tpl-list-results'):root;
-      list.innerHTML=`<div class="inline-notice notice-danger" role="alert">${escapeHtml(res.message)}</div><button type="button" class="btn btn-outline">Thử lại</button>`;
-      list.querySelector('button').onclick=()=>ticket?live.schedule(null,{immediate:true}):load();
+      const message=sortUnavailable?'Máy chủ chưa hỗ trợ cách sắp xếp này. Chọn Mã mẫu hoặc thử lại sau khi cập nhật máy chủ.':res.message;
+      list.innerHTML=`<div class="inline-notice notice-danger" role="alert">${escapeHtml(message)}</div><button type="button" class="btn btn-outline">${sortUnavailable?'Về mặc định':'Thử lại'}</button>`;
+      const status=document.querySelector('#dialog-root #catalog-match-count');if(status)status.textContent=message;
+      list.querySelector('button').onclick=()=>{
+        if(sortUnavailable){cache.sort='';cache.page=1;}
+        return ticket?live.schedule(null,{immediate:true}):load();
+      };
       return;
     }
     items = Array.isArray(res.data) ? res.data : [];
@@ -1600,8 +1649,9 @@ export async function renderAdminTemplatesListView(root) {
     }else{
       root.innerHTML=html;focusHeadingOrMain();
       const opener=root.querySelector('#tpl-search-open');
-      opener.onclick=()=>openCatalogSearch(opener,{id:'tpl-search',label:'Tìm mẫu khám',value:cache.keyword,count:()=>total+' mẫu phù hợp',
-        change:value=>{cache.keyword=value;cache.page=1;live.schedule(null);}});
+      opener.onclick=()=>openCatalogSearch(opener,{id:'tpl-search',label:'Tìm mẫu khám',value:cache.keyword,sort:cache.sort||'',
+        sortOptions:{defaultLabel:'Mã mẫu',dates:[['newest','Cập nhật mới nhất'],['oldest','Cập nhật cũ nhất']]},count:()=>total+' mẫu phù hợp',
+        change:(value,sort,{immediate})=>{cache.keyword=value;cache.sort=sort;cache.page=1;live.schedule(null,{immediate});}});
     }
 
     root.querySelectorAll('[data-open-tpl]').forEach((btn) => {
@@ -1699,7 +1749,10 @@ export async function renderAdminTemplateDetailView(root, code) {
 
   const load = async () => {
     root.innerHTML = renderSkeleton(`Đang tải mẫu ${code}...`);
-    const res = await apiRequest(`/api/templates/${encodeURIComponent(code)}`);
+    const pending = root.firstElementChild;
+    const path = location.pathname;
+    const res = await apiRequest(`/api/templates/${encodeURIComponent(code)}`, {signal:AbortSignal.timeout(10000)});
+    if (location.pathname !== path || root.firstElementChild !== pending) return;
     if (!res.ok) {
       root.innerHTML = `
         <div class="back-bar"><button type="button" id="btn-tpl-back" class="btn btn-outline btn-sm">← Về danh sách mẫu</button></div>

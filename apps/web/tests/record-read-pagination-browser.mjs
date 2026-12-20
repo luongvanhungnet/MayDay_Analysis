@@ -85,6 +85,14 @@ try {
   await page.keyboard.press('Escape');await locationDialog.waitFor({state:'hidden'});
   await next('locations-6');assert.equal(await panel.locator('.image-tile').count(),6);
   await next('photos-5');assert.equal(await panel.locator('.image-tile').count(),1);await panel.locator('[data-view-img="7"]').waitFor();
+  assert(await page.locator('#rec-lesion-from').isHidden());
+  await page.click('#search-fold-rec-lesions-toggle');
+  await page.selectOption('#rec-lesion-sort','newest');
+  await panel.locator('.list-card').first().getByText('Đợt 6',{exact:true}).waitFor();
+  await page.click('#search-fold-rec-lesions-toggle');
+  await page.click('#rec-lesion-reset');
+  await panel.locator('.list-card').first().getByText('Đợt 1',{exact:true}).waitFor();
+  await page.click('#search-fold-rec-lesions-toggle');
   await page.fill('#rec-lesion-from','2026-12-19');
   assert.equal(await panel.locator('#rec-lesion-results .initial-orbit').count(),1);
   await panel.getByText('Đợt 6',{exact:true}).waitFor();

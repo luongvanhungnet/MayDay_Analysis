@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import {Context,check,fail,id,one,required,sql,str,tx} from './core';
 import {setNativeClinician} from './native';
 
@@ -112,13 +113,14 @@ export async function nativeTemplateStudio(c:Context){
       required(body,'text');
       let q;
       if(method==='POST'){
-        required(body,'type','code','section');
+        required(body,'type','section');
         check(types.includes(body.type));
         const section=id(body.section);
         check(await one('select 1 from phanmau where ma_mau=$1 and ma_phan=$2',[t.id,section]),9992);
         q=await one(`insert into cauhoi(ma_mau,ma_phan,ma_code,noi_dung,loai_cau_hoi,bat_buoc,thu_tu)
           select $1,$2,$3,$4,$5,$6,coalesce(max(thu_tu),0)+1 from cauhoi where ma_phan=$2
-          returning ma_cau_hoi,loai_cau_hoi`,[t.id,section,code(body.code),str(body.text,1000),body.type,body.required===true]);
+          returning ma_cau_hoi,loai_cau_hoi,ma_code`,[t.id,section,
+          'Q_'+randomUUID().replaceAll('-','').toUpperCase(),str(body.text,1000),body.type,body.required===true]);
       }else{
         q=await one(`update cauhoi set noi_dung=$3,bat_buoc=$4 where ma_mau=$1 and ma_cau_hoi=$2 returning ma_cau_hoi,loai_cau_hoi`,
           [t.id,id(target),str(body.text,1000),body.required===true]);
@@ -132,7 +134,7 @@ export async function nativeTemplateStudio(c:Context){
             [q.ma_cau_hoi,q.loai_cau_hoi,code(option.code),str(option.text,200),index+1]);
         }
       }else if(method==='POST')check(!typeChoices(q.loai_cau_hoi),1002);
-      return {id:q.ma_cau_hoi};
+      return {id:q.ma_cau_hoi,...(method==='POST'?{code:q.ma_code}:{})};
     }
     fail(9992);
   });

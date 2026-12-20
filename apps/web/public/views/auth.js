@@ -1,6 +1,7 @@
 import {bindPageJump, pageJumpMarkup} from '../page-jump.js';
 import { createLiveSearch, searchSpinner } from '../live-search.js';
 import { bindDateRange, dateRangeMarkup } from '../date-range.js';
+import { searchFoldButton, searchFoldPanel, bindSearchFold } from '../search-fold.js';
 import {mountQuickInputs} from '../quick-inputs.js';
 import { attachProfilePhoto } from '../shell-kit.js';
 import { authPanel } from '../ui-kit.js';
@@ -258,6 +259,13 @@ export async function renderSignupView(root) {
             <label for="su-pwd-confirm">Xác nhận mật khẩu <span class="req-mark" aria-hidden="true">*</span></label>
             <div class="auth-password"><img src="/figma-ui/lock.svg" width="16" height="16" alt=""><input id="su-pwd-confirm" type="password" autocomplete="new-password" placeholder="Nhập lại mật khẩu" required /></div>
           </div>
+          <div class="field">
+            <label for="su-otp">Mã xác minh OTP (6 chữ số) <span class="req-mark" aria-hidden="true">*</span></label>
+            <div class="auth-otp">
+              <div class="auth-otp-cells" aria-hidden="true">${'<span></span>'.repeat(6)}</div>
+              <input id="su-otp" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required />
+            </div>
+          </div>
           <div class="form-actions">
             <button type="submit" id="btn-signup-submit" class="btn btn-primary btn-block">Tạo tài khoản</button>
           </div>
@@ -284,15 +292,17 @@ export async function renderSignupView(root) {
     const phoneEl = root.querySelector('#su-phone');
     const pwdEl = root.querySelector('#su-pwd');
     const confEl = root.querySelector('#su-pwd-confirm');
+    const otpEl = root.querySelector('#su-otp');
 
     errBox.hidden = true;
-    for (const el of [nameEl, phoneEl, pwdEl, confEl]) el.removeAttribute('aria-invalid');
+    for (const el of [nameEl, phoneEl, pwdEl, confEl, otpEl]) el.removeAttribute('aria-invalid');
 
     const full_name = nameEl.value.trim();
     const phone = phoneEl.value.trim();
     const gender = root.querySelector('#su-gender').value;
     const password = pwdEl.value;
     const confirmPassword = confEl.value;
+    const otp = otpEl.value.trim();
 
     if (!full_name) {
       errBox.textContent = 'Vui lòng nhập họ và tên.';
@@ -322,12 +332,19 @@ export async function renderSignupView(root) {
       confEl.focus();
       return;
     }
+    if (!/^\d{6}$/.test(otp)) {
+      errBox.textContent = 'Mã OTP phải gồm đúng 6 chữ số.';
+      errBox.hidden = false;
+      otpEl.setAttribute('aria-invalid', 'true');
+      otpEl.focus();
+      return;
+    }
 
     btn.disabled = true;
     btn.textContent = 'Đang gửi...';
     const res = await apiRequest('/api/auth/signup', {
       method: 'POST',
-      body: { full_name, phone, gender: gender || null, password },
+      body: { full_name, phone, gender: gender || null, password, otp },
       skipAuth: true,
     });
     btn.disabled = false;
@@ -339,6 +356,10 @@ export async function renderSignupView(root) {
       if (res.code === 9996) {
         phoneEl.setAttribute('aria-invalid', 'true');
         phoneEl.focus();
+      } else if (res.code === 9993) {
+        otpEl.value = '';
+        otpEl.setAttribute('aria-invalid', 'true');
+        otpEl.focus();
       }
       return;
     }
@@ -926,7 +947,7 @@ export async function renderNotificationsView(root, onUnreadChange) {
   let rangeError = '';
 
   const user = appState.user;
-  let list, searchInput, readFilter, opening = false, markingAll = false;
+  let list, searchInput, readFilter, sortField, opening = false, markingAll = false;
   const inView = () => list?.isConnected && appState.user === user && window.location.pathname === '/notifications';
   const search = createLiveSearch({
     pending: () => {
@@ -949,6 +970,7 @@ export async function renderNotificationsView(root, onUnreadChange) {
     if (cache.read && cache.read !== 'all') query.set('read',cache.read);
     if (cache.dateFrom) query.set('date_from',cache.dateFrom);
     if (cache.dateTo) query.set('date_to',cache.dateTo);
+    if (cache.sort==='oldest') query.set('sort',cache.sort);
     const hasDateRange = query.has('date_from') || query.has('date_to');
     const hasFilters = filtered();
     const requestSignal = AbortSignal.any([signal,AbortSignal.timeout(10000)]);
@@ -962,7 +984,7 @@ export async function renderNotificationsView(root, onUnreadChange) {
       onUnreadChange();
     }
     if (!res.ok || (hasFilters && res.data?.search_applied !== true) ||
-        (hasDateRange && res.data?.date_range_applied !== true)) {
+        (hasDateRange && res.data?.date_range_applied !== true) || (query.has('sort') && res.data?.sort_applied!==query.get('sort'))) {
       const message = res.ok ? 'Cần cập nhật máy chủ để tìm trong hộp thư.' : res.message || 'Không tải được thông báo.';
       list.setAttribute('aria-busy','false');
       list.innerHTML = `<div class="card"><p class="inline-notice notice-danger" role="alert">${escapeHtml(message)}</p>
@@ -1025,6 +1047,7 @@ export async function renderNotificationsView(root, onUnreadChange) {
     unread.setAttribute('aria-pressed',String(cache.read === 'unread'));
     root.querySelector('#noti-quick-all').setAttribute('aria-pressed',String(!cache.read || cache.read === 'all'));
     root.querySelector('#noti-mark-all').disabled = markingAll || count === 0;
+    root.querySelector('#noti-quick-clear').hidden = !(filtered() || rangeError || cache.sort==='oldest');
   }
 
   const mount = () => {
@@ -1035,6 +1058,8 @@ export async function renderNotificationsView(root, onUnreadChange) {
           <p class="page-subtitle">Xem các cập nhật liên quan đến hồ sơ và tài khoản. Mở hồ sơ để xem chi tiết được cấp quyền.</p>
         </div>
         <div class="page-actions">
+          ${searchFoldButton('inbox','Tìm trong hộp thư')}
+          <button type="button" id="noti-quick-clear" class="btn btn-outline btn-sm" hidden>Bỏ lọc</button>
           <button type="button" id="btn-noti-reload" class="btn btn-outline btn-sm">Tải lại</button>
           ${appState.nativeSchema ? '' : `<button type="button" id="btn-enable-push" class="btn ${pushRegistered ? 'btn-outline' : 'btn-primary'} btn-sm">
             ${pushRegistered ? 'Đã đăng ký nhận thông báo' : 'Bật thông báo'}
@@ -1049,7 +1074,7 @@ export async function renderNotificationsView(root, onUnreadChange) {
         <button type="button" class="md-inbox-chip" id="noti-quick-unread" aria-pressed="false">Chưa đọc</button>
         <button type="button" id="noti-mark-all" class="btn btn-outline btn-sm">Đánh dấu tất cả đã đọc</button>
       </div>
-      <form class="card filter-bar" id="noti-search" role="search" aria-label="Tìm trong hộp thư">
+      ${searchFoldPanel('inbox',`<form class="card filter-bar" id="noti-search" role="search" aria-label="Tìm trong hộp thư">
         <div class="field">
           <label for="noti-keyword">Tìm trong hộp thư</label>
           <input id="noti-keyword" type="search" autocomplete="off" maxlength="100"
@@ -1061,15 +1086,21 @@ export async function renderNotificationsView(root, onUnreadChange) {
             <option value="all">Tất cả</option><option value="unread">Chưa đọc</option><option value="read">Đã đọc</option>
           </select>
         </div>
+        <div class="field"><label for="noti-sort">Sắp xếp</label>
+          <select id="noti-sort"><option value="newest">Mới nhất trước</option><option value="oldest">Cũ nhất trước</option></select>
+        </div>
         ${dateRangeMarkup('noti-sent',{from:cache.dateFrom,to:cache.dateTo},'Ngày gửi (giờ Việt Nam)')}
         <button type="button" id="noti-clear" class="btn btn-outline btn-sm">Xóa bộ lọc</button>
-      </form>
+      </form>`)}
       <div id="noti-results"></div></div>`;
     list = root.querySelector('#noti-results');
     list.addEventListener('inbox-all-read', () => { if (inView()) { updateInboxActions(); void load(true); } });
     searchInput = root.querySelector('#noti-keyword');
     readFilter = root.querySelector('#noti-read-filter');
     readFilter.value = cache.read || 'all';
+    sortField = root.querySelector('#noti-sort');
+    sortField.value = cache.sort==='oldest'?'oldest':'newest';
+    bindSearchFold(root,'inbox');
 
     updateInboxActions();
     for (const [id,value] of [['#noti-quick-all','all'],['#noti-quick-unread','unread']]) {
@@ -1103,6 +1134,7 @@ export async function renderNotificationsView(root, onUnreadChange) {
     function applyFilters(immediate = false) {
       cache.keyword = searchInput.value.trim();
       cache.read = readFilter.value;
+      cache.sort = sortField.value;
       updateInboxActions();
       cache.page = 1;
       cache.selectedId = null;
@@ -1129,6 +1161,7 @@ export async function renderNotificationsView(root, onUnreadChange) {
     searchInput.addEventListener('compositionend', () => { composing = false; applyFilters(); });
     searchInput.addEventListener('input',(event) => { if (!composing && !event.isComposing) applyFilters(); });
     readFilter.addEventListener('change', () => applyFilters(true));
+    sortField.addEventListener('change', () => applyFilters(true));
     bindDateRange(root,'noti-sent',({from,to},error) => {
       rangeError = error;
       if (!error) {
@@ -1138,12 +1171,13 @@ export async function renderNotificationsView(root, onUnreadChange) {
       applyFilters();
     });
     root.querySelector('#noti-search').addEventListener('submit', (event) => { event.preventDefault(); if (!composing) applyFilters(true); });
-    root.querySelector('#noti-clear').onclick = () => {
-      searchInput.value = '';
-      readFilter.value = 'all';
+    const clearFilters=()=>{
+      searchInput.value='';readFilter.value='all';sortField.value='newest';
       root.querySelector('#noti-sent-clear').click();
-      searchInput.focus();
+      (root.querySelector('#search-fold-inbox-panel').hidden?root.querySelector('#search-fold-inbox-toggle'):searchInput).focus();
     };
+    root.querySelector('#noti-clear').onclick=clearFilters;
+    root.querySelector('#noti-quick-clear').onclick=clearFilters;
     root.querySelector('#btn-noti-reload')?.addEventListener('click', () => load(true));
     focusHeadingOrMain();
 

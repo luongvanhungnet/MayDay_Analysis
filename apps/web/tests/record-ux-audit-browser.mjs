@@ -67,7 +67,8 @@ try{
     for(const tab of ['uas7','lesions'])assert.match(await page.locator('#rec-tab-'+tab).textContent(),/Không áp dụng/);
     assert.equal(requests.some(x=>x.includes('/uas7-scores/')||x.includes('/lesion-episodes/')),false);
     await select('uas7');await overview.getByRole('button',{name:'Về tổng quan hồ sơ'}).click();await overview.getByText('Hướng dẫn minh họa sau khám',{exact:true}).waitFor();
-    await select('answers');await overview.getByRole('heading',{name:'Câu trả lời đã lưu (7)'}).waitFor();assert.match(await overview.innerText(),/Tổng 7 câu đã lưu: 4 câu tiếp nhận · 3 câu chuyên môn/);
+    await select('answers');await overview.getByRole('heading',{name:'Câu trả lời đã lưu (7)'}).waitFor();assert.match(await overview.innerText(),/4 câu tiếp nhận · 3 câu chuyên môn đã lưu/);
+    assert.doesNotMatch(await overview.innerText(),/Tổng 7 câu đã lưu:|Tiến độ của phiếu chỉ tính/);
     assert.equal(new URL(page.url()).search,'?tab=answers');await page.locator('#btn-rec-copy').click();assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),origin+'/records/237?tab=answers');
     // Credentials are held in memory; a fresh page may legitimately require sign-in again.
     await page.reload();

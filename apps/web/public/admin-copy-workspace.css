@@ -9,6 +9,13 @@
   }
   .admin-account-directory { grid-template-columns: minmax(310px, 37fr) minmax(0, 63fr); align-items: start; gap: 20px; }
   .admin-account-directory .card-header { margin-bottom: 6px; }
+  .admin-filter-actions { display: flex; align-items: end; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .admin-filter-actions .field { flex: 1 1 150px; margin: 0; }
+  .admin-account-list-tools { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: none; }
+  .admin-directory-search:has(> :not([hidden])) { display: grid; gap: 10px; margin-bottom: 12px; }
+  .admin-directory-search:has(> :not([hidden])) > .card { margin-block: 0; }
+  .admin-directory-search > .search-fold-panel { border: 1px solid var(--form-line); border-radius: 12px; padding: 12px; background: var(--form-surface); }
+  .admin-directory-search > .search-fold-panel .field { margin: 0; }
   .admin-account-filter.filter-bar { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); padding: 0; margin: 0 0 12px; gap: 8px 10px; align-items: end; }
   .admin-account-filter .field { min-width: 0; }
   .admin-account-filter .field label { font-size: 12px; }

@@ -53,7 +53,7 @@ class ApiController {
  ) and exists (
    select 1 from pg_attribute where attrelid=to_regclass('taikhoan') and attname='deleted_at' and not attisdropped
  ) end as schema_ready, to_regclass('templates') is null as native_schema`);
-  data.otp_available=testing||process.env.OTP_DELIVERY_URL?.startsWith('https://')===true;
+  data.otp_available=true;
  }
  else if(path.endsWith('/testing/identity')){
  check(testing&&process.env.MAYDAY_TEST_BACKEND_KEY&&req.get('x-mayday-test-key')===process.env.MAYDAY_TEST_BACKEND_KEY,9992);

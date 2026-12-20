@@ -19,6 +19,7 @@ import {
   MILESTONE_LABELS,
   showToast,
   openDialog,
+  dialogDetails,
   confirmDialog,
   renderSkeleton,
 } from '../api.js';
@@ -349,6 +350,7 @@ export async function renderPatientRecordsView(root) {
                 <div class="muted">${escapeHtml(patientDemographics(r))}</div>
                 <div>${followUpBadge(r)}</div>
                 <div class="page-actions" style="margin-top:4px;">
+                  <button type="button" class="btn btn-outline btn-sm" data-preview-rec="${escapeHtml(r.medical_record_id)}">Xem tóm tắt</button>
                   <button type="button" class="btn btn-outline btn-sm" data-open-rec-btn="${escapeHtml(r.medical_record_id)}">Mở tổng quan</button>
                 </div>
               </div>
@@ -389,12 +391,34 @@ export async function renderPatientRecordsView(root) {
     function openRecord(evt) {
       const btn = evt.target.closest('[data-open-rec-btn]');
       if (!btn) return;
+      void navigateToRecord(btn.dataset.openRecBtn);
+    }
+    function navigateToRecord(recordId) {
       cache.scrollY = window.scrollY;
-      navigate('/records/'+encodeURIComponent(btn.dataset.openRecBtn), {
+      return navigate('/records/'+encodeURIComponent(recordId), {
         origin: { type: 'patient-records', label: 'Quay lại hồ sơ của tôi', path: '/patient/records' },
       });
     }
-    output.addEventListener('click',openRecord);
+    output.addEventListener('click', (evt) => {
+      const btn = evt.target.closest('[data-preview-rec]');
+      if (!btn) return openRecord(evt);
+      const record = allRecords.find((item) => String(item.medical_record_id) === btn.dataset.previewRec);
+      if (!record) return;
+        openDialog({
+          title: record.template_name || 'Phiếu khám',
+          kicker: 'Hồ sơ bệnh nhân',
+          description: formatRecordCode(record.medical_record_id),
+          size: 'preview',
+          opener: btn,
+          dismissOnBackdrop: true,
+          bodyHtml: `<span class="badge badge-${escapeHtml(record.status)}">${escapeHtml(statusLabel(record.status))}</span>${dialogDetails([
+            ['Lần khám', examDetails(record)],
+            ['Bác sĩ phụ trách', doctorDisplay(record)],
+            ['Lịch tái khám', followUpDetails(record).label || 'Chưa có lịch'],
+          ])}`,
+          footerButtons: [{label: 'Mở hồ sơ đầy đủ', variant: 'btn-primary', onClick: () => { void navigateToRecord(record.medical_record_id); }}],
+        });
+    });
     root.querySelectorAll('.care-reminder').forEach(panel=>panel.addEventListener('click',openRecord));
     paintMatches();
   };
@@ -1721,18 +1745,18 @@ export async function renderImageLibraryView(root) {
 }
 
 // Filters are separate from write forms; hide only result rows while applying.
-function mountLocalListSearch(root,{prefix,updateRange,updateKeyword,render,keywordId}) {
+function mountLocalListSearch(root,{prefix,updateRange,updateKeyword,render,keywordId,clearDetail}) {
   const results=root.querySelector('#'+prefix+'-results');
   if(!results)return;
   const refresh=createLiveSearch({
     delay:140,
-    pending(){results.setAttribute('aria-busy','true');results.innerHTML=searchSpinner();},
+    pending(){clearDetail?.();results.setAttribute('aria-busy','true');results.innerHTML=searchSpinner();},
     run(_,{isCurrent}){if(isCurrent()&&results.isConnected)preserveSearchFocus(root,render);},
   });
   if(updateRange)bindDateRange(root,prefix,(range,error)=>{
     updateRange(range);
     if(error){
-      refresh.cancel();results.removeAttribute('aria-busy');
+      refresh.cancel();clearDetail?.();results.removeAttribute('aria-busy');
       results.innerHTML=`<p class="inline-notice notice-danger" role="alert">${escapeHtml(error)}</p>`;
     }else void refresh.schedule(null);
   });
@@ -2104,6 +2128,7 @@ export async function renderPatientLesionsView(root) {
   let photoPage = 1;
   let locationRange={},photoRange={},locationKeyword='',episodeKeyword='';
   cache.episodeRange??={};
+  let previewedEpisodeId = null;
 
   const load = async () => {
     root.innerHTML = renderSkeleton('Đang tải theo dõi tổn thương...');
@@ -2202,12 +2227,16 @@ export async function renderPatientLesionsView(root) {
               <form id="add-lp-form" class="form-stack">
                 <div class="three-col-grid">
                   <div class="field">
-                    <label for="lp-img">Chọn tệp ảnh đã tải <span class="req-mark">*</span></label>
-                    <select id="lp-img">
+                    <label for="lp-img">Ảnh từ thư viện <span class="req-mark">*</span></label>
+                    <div class="lesion-photo-field">
+                      <img src="/figma-ui/photo.svg" width="20" height="20" alt="">
+                      <div><strong>Chọn ảnh đã tải lên</strong><small>Ảnh sẽ được gắn vào vị trí này.</small></div>
+                      <select id="lp-img">
                       ${libraryImages
                         .map((im) => `<option value="${escapeHtml(im.attachment_id)}">${escapeHtml(im.file_name)} (#${escapeHtml(im.attachment_id)})</option>`)
                         .join('')}
-                    </select>
+                      </select>
+                    </div>
                   </div>
                   <div class="field">
                     <label for="lp-milestone">Mốc tiến triển <span class="req-mark">*</span></label>
@@ -2595,6 +2624,9 @@ export async function renderPatientLesionsView(root) {
     const matchedEpisodes=episodes.filter(e=>dateInRange(e.created_at,cache.episodeRange)&&matchesSearch(episodeKeyword,e.name,e.description,formatRecordCode(e.medical_record_id)));
     const page = listPage(matchedEpisodes,cache.episodePage,8);
     cache.episodePage = page.current;
+    if (!page.items.some((ep) => String(ep.episode_id) === previewedEpisodeId)) {
+      previewedEpisodeId = page.items.length ? String(page.items[0].episode_id) : null;
+    }
     root.innerHTML = `
       <div class="back-bar">
         <button type="button" id="btn-les-back" class="btn btn-outline btn-sm">← Quay lại hồ sơ của tôi</button>
@@ -2602,105 +2634,165 @@ export async function renderPatientLesionsView(root) {
       <div class="page-header">
         <div class="page-header-left">
           <h1 class="page-title">Theo dõi tổn thương</h1>
-          <p class="page-subtitle">Đợt tổn thương → Vị trí cơ thể → Dòng thời gian ảnh (chỉ ghi mới khi hồ sơ còn mở).</p>
+          <p class="page-subtitle">Xem các đợt tổn thương và ảnh theo từng vị trí.</p>
         </div>
+        ${openRecs.length ? '<div class="page-actions"><button type="button" id="btn-open-add-ep" class="btn btn-primary">Thêm ghi nhận</button></div>' : ''}
       </div>
 
-      ${
-        openRecs.length > 0
-          ? `
-        <div class="card">
-          <h2 class="card-title" style="margin-bottom:10px;">Thêm đợt tổn thương mới</h2>
-          <form id="add-ep-form" class="filter-bar">
-            <div class="field">
-              <label for="ep-rec">Bệnh án liên quan <span class="req-mark">*</span></label>
-              <select id="ep-rec">
-                ${openRecs
-                  .map(
-                    (r) =>
-                      `<option value="${escapeHtml(r.medical_record_id)}">${escapeHtml(formatRecordCode(r.medical_record_id))} · ${escapeHtml(statusLabel(r.status))}</option>`
-                  )
-                  .join('')}
-              </select>
-            </div>
-            <div class="field">
-              <label for="ep-name">Tên đợt <span class="req-mark">*</span></label>
-              <input id="ep-name" type="text" placeholder="VD: Đợt A" required />
-            </div>
-            <div class="field">
-              <label for="ep-desc">Mô tả / Bối cảnh</label>
-              <input id="ep-desc" type="text" placeholder="Mô tả ngắn..." />
-            </div>
-            <button type="submit" id="btn-add-ep" class="btn btn-primary btn-sm">Thêm đợt</button>
-          </form>
-        </div>
-      `
-          : `<div class="inline-notice">Hiện không có hồ sơ mở — hành động thêm/sửa đợt đang khóa, lịch sử vẫn đọc được.</div>`
-      }
-
-      <div class="card">
-        <h2 class="card-title" style="margin-bottom:10px;">Danh sách đợt của tôi</h2>
-        <div class="field"><label for="les-episode-keyword">Tìm tên đợt, mô tả hoặc mã hồ sơ</label><input type="search" id="les-episode-keyword" maxlength="100" value="${escapeHtml(episodeKeyword)}"></div>
-        ${dateRangeMarkup('les-episode',cache.episodeRange,'Ngày tạo đợt')}
-        <div id="les-episode-results"><p class="muted">${matchedEpisodes.length} đợt</p>
-        ${
-          matchedEpisodes.length === 0
-            ? `<div class="empty-state">${episodes.length?'Không có đợt khớp bộ lọc.':'Chưa có đợt tổn thương nào được ghi nhận.'}</div>`
+      ${openRecs.length ? '' : '<p class="inline-notice">Bạn có thể xem lịch sử. Muốn thêm ghi nhận, cần có hồ sơ đang mở.</p>'}
+      <div class="lesion-workspace">
+        <section class="card" aria-labelledby="episodes-title">
+          <div class="card-header"><h2 class="card-title" id="episodes-title">Ghi nhận gần đây</h2><span class="badge badge-neutral">${matchedEpisodes.length} đợt</span></div>
+          <div class="field"><label for="les-episode-keyword">Tìm tên đợt, mô tả hoặc mã hồ sơ</label><input type="search" id="les-episode-keyword" maxlength="100" value="${escapeHtml(episodeKeyword)}"></div>
+          ${dateRangeMarkup('les-episode',cache.episodeRange,'Ngày tạo đợt')}
+          <div id="les-episode-results">
+          ${matchedEpisodes.length === 0
+            ? `<div class="empty-state">${episodes.length ? 'Không có đợt tổn thương khớp bộ lọc.' : 'Chưa có ghi nhận tổn thương.'}</div>`
             : `<div class="card-list">
-                ${page.items
-                  .map(
-                    (ep) => `
-                  <div class="list-card">
-                    <div class="list-card-row">
-                      <div>
-                        <strong>${escapeHtml(ep.name)}</strong>
-                        <span class="badge badge-info mono" style="margin-left:6px;">${escapeHtml(formatRecordCode(ep.medical_record_id))}</span>
-                      </div>
-                      <button type="button" class="btn btn-primary btn-sm" data-open-ep="${escapeHtml(ep.episode_id)}">Mở vị trí</button>
-                    </div>
-                    <div class="muted">${escapeHtml(ep.description || '—')} · Tạo lúc ${formatTime(ep.created_at)}</div>
-                  </div>
-                `
-                  )
-                  .join('')}
-              </div>`
-        }
-        ${listPageControls(page,'les-page','Phân trang đợt tổn thương')}
-        </div>
+                ${page.items.map((ep) => `<button type="button" class="lesion-list-item" data-preview-episode="${escapeHtml(ep.episode_id)}"
+                    aria-pressed="false" aria-controls="lesion-episode-detail">
+                  <strong>${escapeHtml(ep.name)}</strong><small>${escapeHtml(formatRecordCode(ep.medical_record_id))} · ${escapeHtml(displayDate(dateKey(String(ep.occurred_at || '').slice(0, 10)) || ep.created_at))}</small>
+                </button>`).join('')}
+              </div>`}
+          ${listPageControls(page,'les-page','Phân trang đợt tổn thương')}
+          </div>
+        </section>
+        <section class="card" id="lesion-episode-detail" aria-label="Chi tiết ghi nhận" aria-live="polite"></section>
       </div>
     `;
 
     if(moveFocus)focusHeadingOrMain();
-    mountLocalListSearch(root,{prefix:'les-episode',keywordId:'les-episode-keyword',updateKeyword:value=>{episodeKeyword=value;cache.episodePage=1;},updateRange:range=>{cache.episodeRange=range;cache.episodePage=1;},render:renderKeepingDraft('#add-ep-form',false)});
-    attachListPagination(root,'les-page',delta=>{cache.episodePage+=delta},renderKeepingDraft('#add-ep-form'));
+    const detail = root.querySelector('#lesion-episode-detail');
+    mountLocalListSearch(root,{
+      prefix:'les-episode',
+      keywordId:'les-episode-keyword',
+      updateKeyword:value=>{episodeKeyword=value;cache.episodePage=1;},
+      updateRange:range=>{cache.episodeRange=range;cache.episodePage=1;},
+      render:()=>render(false),
+      clearDetail:()=>detail.replaceChildren(),
+    });
+    attachListPagination(root,'les-page',delta=>{cache.episodePage+=delta},render);
     root.querySelector('#btn-les-back').addEventListener('click', () => navigate('/patient/records'));
-    root.querySelector('#add-ep-form')?.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const res = await apiRequest('/api/lesion-episodes', {
-        method: 'POST',
-        body: {
-          medical_record_id: Number(root.querySelector('#ep-rec').value),
-          name: root.querySelector('#ep-name').value.trim(),
-          description: root.querySelector('#ep-desc').value.trim() || undefined,
+    root.querySelector('#btn-open-add-ep')?.addEventListener('click', (event) => {
+      const today = clinicDateKey();
+      openDialog({
+        title: 'Thêm ghi nhận',
+        description: 'Ghi lại thời điểm và thay đổi bạn quan sát được.',
+        opener: event.currentTarget,
+        size: 'lesion',
+        bodyHtml: `<div id="ep-error" class="inline-notice notice-danger" role="alert" hidden></div>
+          <form id="add-ep-form" class="form-stack">
+            <div class="field">
+              <label for="ep-rec">Hồ sơ liên quan <span class="req-mark">*</span></label>
+              <select id="ep-rec" required>${openRecs.map((r) =>
+                `<option value="${escapeHtml(r.medical_record_id)}">${escapeHtml(formatRecordCode(r.medical_record_id))} · ${escapeHtml(statusLabel(r.status))}</option>`).join('')}</select>
+            </div>
+            <div class="two-col-grid">
+              <div class="field"><label for="ep-name">Tên đợt <span class="req-mark">*</span></label>
+                <input id="ep-name" type="text" required maxlength="100" placeholder="Ví dụ: Đợt tổn thương tháng 5">
+              </div>
+              <div class="field"><label for="ep-date">Ngày xuất hiện</label>
+                <div class="lesion-date-field">
+                  <button type="button" class="lesion-date-trigger" aria-label="Mở lịch chọn ngày" hidden><img src="/figma-ui/calendar.svg" width="16" height="16" alt=""></button>
+                  <input id="ep-date" type="date" max="${today}">
+                </div>
+              </div>
+            </div>
+            <div class="field"><label for="ep-desc">Ghi chú</label>
+              <textarea id="ep-desc" maxlength="1000" rows="3" placeholder="Mô tả thay đổi bạn quan sát được"></textarea>
+              <small class="field-help">Sau khi lưu, mở vị trí tổn thương để gắn ảnh vào dòng thời gian.</small>
+            </div>
+            <button type="submit" hidden tabindex="-1">Lưu ghi nhận</button>
+          </form>`,
+        initialFocus: '#ep-name',
+        onMount: (dialog) => {
+          const form = dialog.querySelector('#add-ep-form');
+          const save = dialog.querySelector('[data-dlg-btn="1"]');
+          const date = form.querySelector('#ep-date');
+          const calendar = form.querySelector('.lesion-date-trigger');
+          if (typeof date.showPicker === 'function') {
+            calendar.hidden = false;
+            calendar.addEventListener('click', () => {
+              try {
+                date.showPicker();
+              } catch {
+                calendar.hidden = true;
+                date.focus();
+              }
+            });
+          }
+          save.id = 'btn-add-ep';
+          form.addEventListener('submit', (e) => { e.preventDefault(); save.click(); });
         },
+        footerButtons: [
+          {label: 'Hủy', variant: 'btn-outline'},
+          {
+            label: 'Lưu ghi nhận',
+            variant: 'btn-primary',
+            onClick: async (dialog) => {
+              const form = dialog.querySelector('#add-ep-form');
+              const err = dialog.querySelector('#ep-error');
+              const name = form.querySelector('#ep-name');
+              err.hidden = true;
+              if (!form.reportValidity()) return true;
+              if (!name.value.trim()) {
+                err.textContent = 'Nhập tên đợt tổn thương.';
+                err.hidden = false;
+                name.focus();
+                return true;
+              }
+              const date = form.querySelector('#ep-date').value;
+              const response = await apiRequest('/api/lesion-episodes', {
+                method: 'POST',
+                body: {
+                  medical_record_id: Number(form.querySelector('#ep-rec').value),
+                  name: name.value.trim(),
+                  description: form.querySelector('#ep-desc').value.trim() || undefined,
+                  occurred_at: date ? `${date} 00:00:00` : undefined,
+                },
+              });
+              if (!form.isConnected) return true;
+              if (!response.ok) {
+                err.textContent = response.message;
+                err.hidden = false;
+                return true;
+              }
+              cache.episodeId = String(response.data.episode_id);
+              previewedEpisodeId = cache.episodeId;
+              locationPage = 1;
+              showToast('Đã lưu ghi nhận', 'success');
+              await load();
+            },
+          },
+        ],
       });
-      if (!res.ok) {
-        showToast(res.message, 'error');
-        return;
-      }
-      cache.episodeId = String(res.data.episode_id);
-      locationPage = 1;locationRange={};locationKeyword='';
-      showToast('Đã tạo đợt tổn thương', 'success');
-      await load();
     });
 
-    root.querySelectorAll('[data-open-ep]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        cache.episodeId = btn.dataset.openEp;
-        locationPage = 1;locationRange={};locationKeyword='';
+    const selection = root.querySelectorAll('[data-preview-episode]');
+    const showEpisode = () => {
+      const episode = page.items.find((ep) => String(ep.episode_id) === previewedEpisodeId);
+      for (const button of selection) {
+        button.setAttribute('aria-pressed', String(button.dataset.previewEpisode === previewedEpisodeId));
+      }
+      detail.innerHTML = episode ? `<h2 class="card-title">${escapeHtml(episode.name)}</h2>
+        ${dialogDetails([
+          ['Hồ sơ', formatRecordCode(episode.medical_record_id)],
+          ['Ngày xuất hiện', episode.occurred_at ? displayDate(String(episode.occurred_at).slice(0,10)) : 'Chưa ghi nhận'],
+          ['Ghi chú', episode.description || 'Chưa có ghi chú'],
+        ])}
+        <div class="page-actions"><button type="button" class="btn btn-primary" data-open-ep="${escapeHtml(episode.episode_id)}">Mở vị trí</button></div>`
+        : '<p>Chi tiết sẽ hiển thị tại đây khi có ghi nhận.</p>';
+      detail.querySelector('[data-open-ep]')?.addEventListener('click', async () => {
+        cache.episodeId = previewedEpisodeId;
+        locationPage = 1;
         cache.locationId = null;
         await load();
       });
+    };
+    showEpisode();
+    for (const button of selection) button.addEventListener('click', () => {
+      previewedEpisodeId = button.dataset.previewEpisode;
+      showEpisode();
     });
   };
 

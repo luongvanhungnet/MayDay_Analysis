@@ -1451,6 +1451,7 @@ export async function renderClinicalRecordView(root, recordId) {
       openDialog({
         title: `Hoàn tất hồ sơ ${formatRecordCode(record.medical_record_id)}`,
         opener: e.currentTarget,
+        initialFocus: '[data-dlg-close]',
         bodyHtml: `
           <div id="cmp-err" class="inline-notice notice-danger" role="alert" hidden></div>
           <button type="button" id="cmp-open-answers" class="btn btn-outline btn-sm" hidden>Điền câu trả lời bắt buộc</button>

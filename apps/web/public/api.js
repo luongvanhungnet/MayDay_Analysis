@@ -443,8 +443,21 @@ export function showToast(message, type = 'info') {
   const container = document.getElementById('toast-container');
   if (!container) return;
   const el = document.createElement('div');
-  el.className = `toast ${type === 'error' ? 'toast-error' : type === 'success' ? 'toast-success' : ''}`;
-  el.textContent = message;
+  const appearance = {
+    error: ['toast-error', '!'],
+    success: ['toast-success', '✓'],
+    warn: ['toast-warning', '!'],
+  };
+  const [modifier, symbol] = Object.hasOwn(appearance, type) ? appearance[type] : ['', 'i'];
+  el.className = modifier ? `toast ${modifier}` : 'toast';
+  const icon = document.createElement('span');
+  icon.className = 'toast-icon';
+  icon.setAttribute('aria-hidden', 'true');
+  icon.textContent = symbol;
+  const label = document.createElement('span');
+  label.className = 'toast-message';
+  label.textContent = message;
+  el.append(icon, label);
   container.appendChild(el);
   setTimeout(() => el.remove(), 3800);
 }
@@ -460,17 +473,34 @@ export function closeDialog() {
   }
 }
 
-export function openDialog({ title, bodyHtml, footerButtons = [], size = '', onMount = null, opener = null }) {
+const dialogSizes = { lg: 'modal-lg', compact: 'modal-compact', preview: 'modal-preview', lesion: 'modal-lesion' };
+const dialogFocusable = 'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]';
+
+export function dialogDetails(rows) {
+  return `<dl class="preview-details">${rows.map(([label, value]) =>
+    `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value ?? '—')}</dd></div>`).join('')}</dl>`;
+}
+
+export function openDialog({
+  title, description = '', kicker = '', bodyHtml = '', footerButtons = [], size = '',
+  onMount = null, opener = null, dismissOnBackdrop = false, initialFocus = null,
+}) {
   closeDialog();
   const root = document.getElementById('dialog-root');
-  const shell = document.getElementById('app-shell');
   const previousFocus = opener || document.activeElement;
+  const background = ['app-shell', 'md-footer'].map((id) => document.getElementById(id)).filter(Boolean);
+  const previousInert = background.map((node) => node.inert);
 
   root.innerHTML = `
-    <div class="modal-card ${size === 'lg' ? 'modal-lg' : ''}" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+    <div class="modal-card ${Object.hasOwn(dialogSizes, size) ? dialogSizes[size] : ''}" role="dialog" aria-modal="true" aria-labelledby="dlg-title"
+      ${description ? 'aria-describedby="dlg-description"' : ''} tabindex="-1">
       <div class="modal-header">
-        <h2 id="dlg-title">${escapeHtml(title)}</h2>
-        <button type="button" class="icon-btn" data-dlg-close aria-label="Đóng hộp thoại">✕</button>
+        <div>
+          ${kicker ? `<p class="modal-kicker">${escapeHtml(kicker)}</p>` : ''}
+          <h2 id="dlg-title">${escapeHtml(title)}</h2>
+          ${description ? `<p id="dlg-description" class="modal-description">${escapeHtml(description)}</p>` : ''}
+        </div>
+        <button type="button" class="icon-btn" data-dlg-close aria-label="Đóng hộp thoại">×</button>
       </div>
       <div class="modal-body" id="dlg-body">${bodyHtml}</div>
       ${
@@ -488,19 +518,41 @@ export function openDialog({ title, bodyHtml, footerButtons = [], size = '', onM
     </div>
   `;
   root.hidden = false;
-  if (shell) shell.inert = true;
+  background.forEach((node) => { node.inert = true; });
+  document.body.classList.add('has-open-dialog');
 
   const card = root.querySelector('.modal-card');
   const blobUrlsToRevoke = [];
+  const registerBlobUrl = (url) => {
+    if (card.isConnected) blobUrlsToRevoke.push(url);
+    else releaseBlobUrl(url);
+  };
+  const tabbable = () => [...card.querySelectorAll(dialogFocusable)].filter(
+    (node) => node.tabIndex >= 0 && !node.matches(':disabled') && node.getClientRects().length,
+  );
+  let startedOnBackdrop = false;
+  const onPointerDown = (event) => { startedOnBackdrop = event.target === root; };
+  const onBackdrop = (event) => {
+    if (startedOnBackdrop && event.target === root) closeDialog();
+  };
 
   const cleanup = () => {
     for (const u of blobUrlsToRevoke) releaseBlobUrl(u);
     document.removeEventListener('keydown', onKeyDown);
+    root.removeEventListener('pointerdown', onPointerDown);
+    root.removeEventListener('click', onBackdrop);
     root.hidden = true;
     root.innerHTML = '';
-    if (shell) shell.inert = false;
-    if (previousFocus && typeof previousFocus.focus === 'function' && document.contains(previousFocus)) {
+    background.forEach((node, index) => { node.inert = previousInert[index]; });
+    document.body.classList.remove('has-open-dialog');
+    if (previousFocus instanceof HTMLElement && previousFocus.isConnected && previousFocus.getClientRects().length) {
       previousFocus.focus();
+    } else {
+      const heading = document.querySelector('#view-root .page-title') || document.getElementById('main-content');
+      if (heading) {
+        heading.setAttribute('tabindex', '-1');
+        heading.focus({ preventScroll: true });
+      }
     }
   };
 
@@ -511,16 +563,15 @@ export function openDialog({ title, bodyHtml, footerButtons = [], size = '', onM
       return;
     }
     if (e.key === 'Tab') {
-      const focusables = card.querySelectorAll(
-        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-      );
-      if (!focusables.length) return;
+      const focusables = tabbable();
+      if (!focusables.length) { e.preventDefault(); card.focus(); return; }
       const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
+      const last = focusables.at(-1);
+      const outside = !focusables.includes(document.activeElement);
+      if (e.shiftKey && (outside || document.activeElement === first)) {
         e.preventDefault();
         last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
+      } else if (!e.shiftKey && (outside || document.activeElement === last)) {
         e.preventDefault();
         first.focus();
       }
@@ -528,6 +579,10 @@ export function openDialog({ title, bodyHtml, footerButtons = [], size = '', onM
   };
 
   document.addEventListener('keydown', onKeyDown);
+  if (dismissOnBackdrop) {
+    root.addEventListener('pointerdown', onPointerDown);
+    root.addEventListener('click', onBackdrop);
+  }
   activeDialogCleanup = cleanup;
 
   root.querySelector('[data-dlg-close]')?.addEventListener('click', () => closeDialog());
@@ -538,12 +593,14 @@ export function openDialog({ title, bodyHtml, footerButtons = [], size = '', onM
       if (btn.onClick) {
         el.disabled = true;
         try {
-          const keepOpen = await btn.onClick(root, { registerBlobUrl: (u) => blobUrlsToRevoke.push(u) });
+          const keepOpen = await btn.onClick(root, { registerBlobUrl });
+          if (!card.isConnected) return;
           if (keepOpen === true) {
             el.disabled = false;
             return;
           }
         } catch (err) {
+          if (!card.isConnected) return;
           el.disabled = false;
           showToast(err?.message || 'Thao tác thất bại', 'error');
           return;
@@ -554,14 +611,21 @@ export function openDialog({ title, bodyHtml, footerButtons = [], size = '', onM
   });
 
   if (onMount) {
-    onMount(root, { registerBlobUrl: (u) => blobUrlsToRevoke.push(u), close: closeDialog });
+    onMount(root, { registerBlobUrl, close: () => { if (card.isConnected) closeDialog(); } });
   }
 
-  const firstInput = card.querySelector('input:not([type="hidden"]), select, textarea, button[data-dlg-btn], [data-dlg-close]');
-  if (firstInput) firstInput.focus();
+  if (card.isConnected && !card.contains(document.activeElement)) {
+    const controls = tabbable();
+    const target = (initialFocus && controls.find((node) => node.matches(initialFocus)))
+      || controls.find((node) => node.matches('input, select, textarea'))
+      || controls.find((node) => node.matches('[data-dlg-btn]'))
+      || controls[0]
+      || card;
+    target.focus({ preventScroll: true });
+  }
 }
 
-export function confirmDialog({ title, message, confirmLabel = 'Xác nhận', cancelLabel = 'Hủy', danger = false, opener = null }) {
+export function confirmDialog({ title, message, description, subject, confirmLabel = 'Xác nhận', cancelLabel = 'Hủy', danger = false, opener = null }) {
   return new Promise((resolve) => {
     let resolved = false;
     const finish = (val) => {
@@ -571,8 +635,14 @@ export function confirmDialog({ title, message, confirmLabel = 'Xác nhận', ca
     };
     openDialog({
       title,
-      bodyHtml: `<p style="margin:0;">${escapeHtml(message)}</p>`,
+      description,
+      bodyHtml: `${subject ? `<div class="modal-identity">
+        <span class="identity-mark" aria-hidden="true">${escapeHtml(subject.initials)}</span>
+        <div><strong>${escapeHtml(subject.name)}</strong>${subject.detail ? `<small>${escapeHtml(subject.detail)}</small>` : ''}</div>
+      </div>` : ''}${message ? `<p>${escapeHtml(message)}</p>` : ''}`,
       opener,
+      size: 'compact',
+      initialFocus: '[data-dlg-btn="0"]',
       footerButtons: [
         { label: cancelLabel, variant: 'btn-outline', onClick: () => finish(false) },
         { label: confirmLabel, variant: danger ? 'btn-danger' : 'btn-primary', onClick: () => finish(true) },

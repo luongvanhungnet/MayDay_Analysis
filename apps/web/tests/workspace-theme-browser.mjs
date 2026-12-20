@@ -18,7 +18,7 @@ if(out)await mkdir(out,{recursive:true});
 const snap=async(page,name)=>{if(out)await page.screenshot({path:join(out,name+'.png'),animations:'disabled'})};
 const lum=h=>{const v=h.match(/[a-f0-9]{2}/gi).map(n=>parseInt(n,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);return v[0]*.2126+v[1]*.7152+v[2]*.0722};
 const contrast=(a,b)=>{const x=lum(a),y=lum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
-const pairs=[['e0f1f2','174757'],['123f48','d5f1e9'],['143544','ffffff'],['415d6a','dbe9f5'],['153e4b','e2f2e9'],['365664','dbe9f5'],['ffffff','12646c'],['9be7d2','115657'],['d7ecea','115657'],['284a59','e4f0f1'],['184f4b','dceee8']];
+const pairs=[['e0f1f2','174757'],['123f48','d5f1e9'],['143544','ffffff'],['415d6a','dbe9f5'],['153e4b','e2f2e9'],['365664','dbe9f5'],['ffffff','0d695f'],['c1e7d9','113f3e'],['e2f1ec','113f3e'],['284a59','e4f0f1'],['184f4b','dceee8']];
 for(const [a,b] of pairs)assert(contrast(a,b)>=4.5,a+'/'+b);
 const roles={
  patient:{role_id:8,home:'/patient/records',visits:['/profile','/notifications','/care/prescriptions','/care/labs','/patient/tracking/uas7','/patient/tracking/lesions','/library']},
@@ -50,18 +50,30 @@ try {
     const check=async path=>{
       assert.equal(new URL(page.url()).pathname,path);
       await page.waitForFunction(()=>document.querySelector('#view-root h1')&&!/Không tải được trang này|Không có quyền truy cập/.test(document.querySelector('#view-root').textContent));
-      assert.match(await style('.app-shell','backgroundImage'),/gradient/);
+      if (['/login', '/signup', '/forgot-password'].includes(path)) {
+        assert.equal(await style('.auth-panel','backgroundColor'), width > 820 ? 'rgb(17, 63, 62)' : 'rgb(255, 255, 255)');
+      } else if (role === 'admin') {
+        assert.equal(await style('.app-shell','backgroundColor'),'rgb(245, 248, 250)');
+      } else {
+        assert.match(await style('.app-shell','backgroundImage'),/gradient/);
+      }
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,path+' overflow');
-      if(await page.locator('#view-root > .page-header').count())assert.match(await style('#view-root > .page-header','backgroundImage'),/gradient/);
+      if(await page.locator('#view-root > .page-header').count()){
+        if(role==='admin') assert.equal(await style('#view-root > .page-header','backgroundImage'),'none');
+        else assert.match(await style('#view-root > .page-header','backgroundImage'),/gradient/);
+      }
       count++;
     };
-    await page.goto(base+'/login');await check('/login');assert.equal(await style('.auth-panel .display-type','color'),'rgb(247, 255, 251)');
+    await page.goto(base+'/login');await check('/login');assert.equal(await style('.auth-panel .display-type','color'),'rgb(255, 255, 255)');
     if(role==='patient'&&width===1440){await snap(page,'MayDay-Dang-Nhap-Desktop');await go('/signup');await check('/signup');await go('/forgot-password');await check('/forgot-password');await go('/login')}
     await page.fill('#login-phone',actor.phone);await page.fill('#login-password','QaTest@2026');await page.click('#btn-login-submit');
     await page.waitForURL('**'+info.home);await check(info.home);
-    assert.match(await style('#app-header','backgroundImage'),/linear-gradient/);
+    if(role==='admin'){
+      assert.equal(await style('#app-header','backgroundColor'),'rgb(255, 255, 255)');
+      assert.equal(await style('#nav-links','flexDirection'),width>=1040?'column':'row');
+    }else assert.match(await style('#app-header','backgroundImage'),/linear-gradient/);
     const current=page.locator('#app-header .nav-item[aria-current]');assert.equal(await current.count(),1);
-    assert.equal(await current.evaluate(el=>getComputedStyle(el).color),'rgb(18, 63, 72)');
+    assert.equal(await current.evaluate(el=>getComputedStyle(el).color),role==='admin'?'rgb(13, 105, 95)':'rgb(18, 63, 72)');
     if(['patient','doctor'].includes(role)&&width===1440)await snap(page,role==='patient'?'MayDay-Benh-Nhan-Desktop':'MayDay-Bac-Si-Desktop');
     for(const path of info.visits){
       await go(path);await check(path);

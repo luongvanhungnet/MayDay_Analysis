@@ -7,6 +7,11 @@ import {clearDirtyGuard, focusHeadingOrMain, setDirtyGuard} from '../router.js';
 const endpoint = '/api/templates/studio';
 const statuses = {NHAP:'Bản nháp',DANG_DUNG:'Đang dùng',NGUNG_DUNG:'Ngừng dùng'};
 const types = {CHU:'Văn bản',SO:'Số',NGAY:'Ngày',CO_KHONG:'Có / Không',CHON_MOT:'Chọn một',CHON_NHIEU:'Chọn nhiều'};
+const templateConfirmations = {
+  archive: {title: 'Ngừng dùng mẫu khám?', message: 'Mẫu sẽ chuyển sang trạng thái Ngừng dùng.', confirmLabel: 'Ngừng dùng mẫu', danger: true},
+  publish: {title: 'Phát hành mẫu khám?', message: 'Bản nháp sẽ được chuyển sang trạng thái Đang dùng.', confirmLabel: 'Phát hành mẫu'},
+  delete: {title: 'Xóa bản nháp?', message: 'Bản nháp và các thay đổi trong bản này sẽ bị xóa.', confirmLabel: 'Xóa bản nháp', danger: true},
+};
 
 export async function renderTemplateStudio(root) {
   clearDirtyGuard();
@@ -187,8 +192,10 @@ export async function renderTemplateStudio(root) {
         for (const button of root.querySelectorAll('[data-studio-remove], [data-studio-action]'))button.addEventListener('click',async()=>{
           const action = button.dataset.studioAction;
           const remove = button.dataset.studioRemove;
-          if ((remove || action === 'delete' || action === 'archive' || action === 'publish') &&
-              !await confirmDialog({title:`Xác nhận ${button.textContent.trim().toLowerCase()}`,confirmLabel:'Xác nhận'}))return;
+          const confirmation = remove
+            ? {title: `${button.textContent.trim()}?`, confirmLabel: button.textContent.trim(), danger: true}
+            : templateConfirmations[action];
+          if (confirmation && !await confirmDialog({...confirmation, description: template.name, opener: button})) return;
           button.disabled = true;
           const data = await request(remove ? `${base}/${remove}` : action === 'delete' ? base : `${base}/${action}`, remove || action === 'delete' ? 'DELETE' : 'POST', null);
           button.disabled = false;

@@ -22,6 +22,7 @@ const MIME_TYPES = {
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
   '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
 };
 
 function maskPhone(phone = '') {
@@ -230,9 +231,10 @@ export function createWebServer(options = {}) {
       : process.env.WEB_FIXTURE_MODE === '1';
   const fixtureAdminKey =
     options.fixtureAdminKey || process.env.WEB_FIXTURE_ADMIN_KEY || randomBytes(24).toString('hex');
-  const staticRoot =
+  const staticRoot = path.resolve(
     options.staticRoot ||
-    (process.env.WEB_SERVE_DIST === '1' && fs.existsSync(path.join(DIST_DIR, 'index.html')) ? DIST_DIR : PUBLIC_DIR);
+    (process.env.WEB_SERVE_DIST === '1' && fs.existsSync(path.join(DIST_DIR, 'index.html')) ? DIST_DIR : PUBLIC_DIR),
+  );
   const fixtures = createFixtureStore();
 
   const server = http.createServer(async (req, res) => {

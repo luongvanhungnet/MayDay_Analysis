@@ -50,6 +50,9 @@ try{
      assert.equal(await page.locator(zone+' '+old).count(),0);
    }
    await dateFilter('pr-date','#pr-matches','[data-rec-card="1"]','[data-rec-card="16"]');
+   await page.click('[data-preview-rec="16"]');
+   await page.getByRole('button',{name:'Mở hồ sơ đầy đủ'}).waitFor();
+   await page.keyboard.press('Escape');
    await page.click('#btn-go-tracking');
    await page.locator('#uas-week-start').waitFor();
    const req=page.waitForRequest(r=>r.url().includes('start_date='+first));
@@ -66,9 +69,12 @@ try{
    assert.equal(await page.locator('#uas-history-results .list-card').count(),0);
    await page.click('#uas-history-clear');await page.locator('#uas-history-results .list-card').first().waitFor();
    await page.click('#btn-uas-back-records');await page.click('#btn-go-lesions');
+   await dateFilter('les-episode','#les-episode-results','[data-preview-episode="1"]','[data-preview-episode="16"]');
+   await page.click('#btn-open-add-ep');
    await page.fill('#ep-name','Nháp đợt');
-   await dateFilter('les-episode','#les-episode-results','[data-open-ep="1"]','[data-open-ep="16"]');
-   assert.equal(await page.inputValue('#ep-name'),'Nháp đợt');
+   await page.locator('#ep-date').waitFor();
+   await page.keyboard.press('Escape');
+   await page.click('[data-preview-episode="16"]');
    await page.click('[data-open-ep="16"]');await page.fill('#loc-part','Nháp vị trí');
    await dateFilter('les-location','#les-location-results','[data-open-loc="1"]','[data-open-loc="16"]');
    assert.equal(await page.inputValue('#loc-part'),'Nháp vị trí');

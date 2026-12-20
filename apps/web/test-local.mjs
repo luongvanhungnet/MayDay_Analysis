@@ -935,6 +935,7 @@ async function main() {
 
         // Lesion Episode -> Location -> Photo
         await navTo(pBN, isMobile, 'Theo dõi · Tổn thương');
+        await pBN.click('#btn-open-add-ep');
         await pBN.waitForSelector('#ep-name');
         recordEvidence(evidenceMap, 'GET /api/lesion-episodes/my', 'UI_E2E_REAL', `${vp.name} BN episodes`);
 

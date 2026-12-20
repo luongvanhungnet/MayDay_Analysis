@@ -1,5 +1,5 @@
 import { setupShell, syncShell } from './shell-kit.js';
-import { icon } from './ui-kit.js';
+import { contactLink, icon } from './ui-kit.js';
 import { isUnreadNotification, markNotificationRead, notificationDestination, openRecordNotification, readUnreadCount } from './notification-links.js';
 import { createHeaderPopovers } from './header-popovers.js';
 import {
@@ -9,6 +9,7 @@ import {
   registerSessionExpiredHandler,
   escapeHtml,
   showToast,
+  closeDialog,
   confirmUnsavedLeave,
 } from './api.js';
 import {
@@ -54,11 +55,14 @@ import { ORDER_TRACKING_NAV, renderOrderTracking } from './views/order-tracking.
 import { renderTemplateStudio } from './views/template-studio.js';
 
 const viewRoot = document.getElementById('view-root');
+const appShell = document.getElementById('app-shell');
 const appHeader = document.getElementById('app-header');
 const navLinksEl = document.getElementById('nav-links');
 const headerNotiBtn = document.getElementById('btn-header-notifications');
 const headerNotiBadge = document.getElementById('header-noti-badge');
 const headerProfileBtn = document.getElementById('btn-header-profile');
+const patientContact = document.getElementById('patient-contact-call');
+patientContact.innerHTML = contactLink();
 const envModePill = document.getElementById('env-mode-pill');
 
 const HEADER_TOOLS = [
@@ -112,6 +116,15 @@ const navGlyph = {
   '/staff/patients':'search', '/staff/templates':'record', '/admin/facilities':'building',
   '/admin/users':'team', '/admin/roles':'shield', '/admin/templates':'record'
 };
+const adminIcons = {
+  '/admin/users': 'users',
+  '/admin/facilities': 'facilities',
+  '/admin/roles': 'roles',
+  '/admin/templates': 'templates',
+};
+const adminDateFormat = new Intl.DateTimeFormat('vi-VN', {
+  weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh',
+});
 function sectionLabel(path) {
   if (path === '/care/prescriptions') return 'Theo dõi toa thuốc';
   if (path === '/care/labs') return 'Theo dõi xét nghiệm';
@@ -129,10 +142,12 @@ function syncHeader(currentPath) {
   popovers.close(true);
   const user = appState.user;
   const context = document.getElementById('view-context');
+  patientContact.hidden = user?.role !== 'patient' || !patientContact.firstElementChild;
   const items = user ? getRoleNavItems(user.role) : [];
   syncShell(user, user ? [...items, ...HEADER_TOOLS] : []);
   context.hidden = !user;
-  document.getElementById('app-shell').classList.toggle('is-public', !user);
+  appShell.classList.toggle('is-public', !user);
+  appShell.classList.toggle('is-admin', user?.role === 'admin');
   if (!user) {
     appHeader.hidden = true;
     navLinksEl.replaceChildren();
@@ -140,6 +155,11 @@ function syncHeader(currentPath) {
   }
 
   appHeader.hidden = false;
+  if (user.role === 'admin') {
+    document.getElementById('admin-toolbar-date-text').textContent = adminDateFormat.format(new Date());
+    document.getElementById('admin-toolbar-section').textContent =
+      items.find(({ path }) => currentPath === path || currentPath.startsWith(path + '/'))?.label || sectionLabel(currentPath);
+  }
   if (envModePill) envModePill.hidden = !appState.fixtureConfig.fixtureMode;
 
   document.getElementById('workspace-label').textContent = 'Không gian ' + user.roleLabel.toLocaleLowerCase('vi');
@@ -153,9 +173,10 @@ function syncHeader(currentPath) {
   navLinksEl.innerHTML = items
     .map((it) => {
       const isActive = currentPath === it.path || (it.path !== '/' && currentPath.startsWith(`${it.path}/`));
+      const adminIcon = user.role === 'admin' && adminIcons[it.path];
       return `
         <button type="button" class="nav-item ${isActive ? 'active' : ''}" ${isActive ? 'aria-current="page"' : ''} data-nav-path="${escapeHtml(it.path)}">
-          ${icon(navGlyph[it.path])}<span>${escapeHtml(it.label)}</span>
+          ${adminIcon ? `<img class="admin-nav-icon" src="${new URL(`./figma-ui/admin-nav-${adminIcon}.svg`, import.meta.url).href}" width="18" height="18" alt="">` : icon(navGlyph[it.path])}<span>${escapeHtml(it.label)}</span>
         </button>
       `;
     })
@@ -217,6 +238,7 @@ function setPageBusy(delta) {
 }
 
 async function renderRoute(pathname, options) {
+  closeDialog();
   const cycle = ++renderCycle;
   setPageBusy(1);
   try {

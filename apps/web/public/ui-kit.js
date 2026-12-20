@@ -1,4 +1,6 @@
-// Decorative, local-only artwork. Links, permissions and clinical state stay in the views.
+import { publicContact } from './site-contact.js';
+
+// Decorative, local-only artwork. Permissions and clinical state stay in the views.
 const glyphs = {
   menu:'M3 6h18M3 12h18M3 18h18',
   record:'M7 3h8l4 4v14H5V3h2Zm8 0v5h4M8 12h8M8 16h5',
@@ -19,13 +21,30 @@ export function icon(name) {
   return '<svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="'+(glyphs[name] || glyphs.record)+'"/></svg>';
 }
 
+export function contactLink(className = '') {
+  const phone = publicContact.phone?.trim();
+  if (!phone || !/^\+?[\d(). -]{3,25}$/.test(phone)) return '';
+  return `<a class="contact-call ${className}" href="tel:${phone.replace(/[^+\d]/g, '')}" aria-label="Gọi cơ sở y tế">
+    <img src="/figma-ui/phone.svg" width="20" height="20" alt="">
+  </a>`;
+}
+
 export const authPanel = `
   <aside class="auth-panel" aria-label="DrMayDay">
-    <div class="brand-compact"><img src="/mayday-mark.svg" width="32" height="32" alt=""><strong class="brand-title">DrMayDay</strong></div>
+    <div class="brand-compact"><span class="auth-mark" aria-hidden="true"></span><strong class="brand-title">DrMayDay</strong></div>
+    ${contactLink('auth-call')}
+    <div class="auth-art" aria-hidden="true">
+      <img class="auth-orbit auth-orbit-1" src="/figma-ui/orbit-1.svg" width="423.077" height="208.718" alt="">
+      <img class="auth-orbit auth-orbit-2" src="/figma-ui/orbit-2.svg" width="373.718" height="187.564" alt="">
+      <img class="auth-orbit auth-orbit-3" src="/figma-ui/orbit-3.svg" width="324.359" height="166.41" alt="">
+      <img class="auth-orbit auth-orbit-4" src="/figma-ui/orbit-4.svg" width="275" height="145.256" alt="">
+      <img class="auth-orbit auth-orbit-5" src="/figma-ui/orbit-5.svg" width="225.641" height="124.103" alt="">
+      <span class="auth-art-dot"></span><span class="auth-art-dot"></span><span class="auth-art-dot"></span>
+      <span class="auth-mark auth-art-mark"></span>
+    </div>
     <div class="auth-story">
-      <p class="eyebrow"><span></span> Cổng hồ sơ khám</p>
-      <p class="display-type">Hồ sơ khám,<br><em>trong tầm tay.</em></p>
-      <p class="auth-deck">Xem lại hồ sơ, điền phiếu khám và theo dõi những thay đổi qua từng lần khám.</p>
-      <img src="/folio.svg" width="360" height="215" class="auth-art" alt="" />
+      <p class="auth-story-name">DrMayDay</p>
+      <p class="display-type">Cổng chăm sóc<br>mề đay</p>
+      <p class="auth-deck">Hồ sơ, nhật ký và trao đổi trong quá trình thăm khám.</p>
     </div>
   </aside>`;

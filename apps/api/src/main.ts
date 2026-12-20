@@ -5,7 +5,7 @@ import {AnyFilesInterceptor} from '@nestjs/platform-express';
 import {Request,Response} from 'express';
 import helmet from 'helmet';
 import {Context,testing,one,fail,ApiError,check} from './core';
-import {accounts,authenticate} from './accounts';
+import {accounts,authenticate,browserAuth,browserAuthPaths} from './accounts';
 import {organization} from './organization';
 import {templates} from './templates';
 import {clinical} from './clinical';
@@ -35,11 +35,13 @@ class ApiController {
  const method=req.method;
  if(req.headers['content-length']&&Number(req.headers['content-length'])>0&&!req.is('application/json')&&!req.is('multipart/form-data'))fail(1003);
  if(method==='POST'&&['/image-attachments/upload','/image-attachments/upload-multiple'].includes(path)&&Number(req.headers['content-length'])>0&&!req.is('multipart/form-data'))fail(1003);
- const actor=method==='POST'&&['/auth/signup','/auth/login','/auth/forgot-password','/auth/reset-password','/auth/refresh-token'].includes(path)||['/testing/identity','/v1/testing/identity','/health'].includes(path)?undefined:await authenticate(req.headers.authorization);
+ const browserSession=browserAuthPaths.has(path)&&req.get('x-mayday-web-session')==='1';
+ const actor=browserSession||method==='POST'&&['/auth/signup','/auth/login','/auth/forgot-password','/auth/reset-password','/auth/refresh-token'].includes(path)||['/testing/identity','/v1/testing/identity','/health'].includes(path)?undefined:await authenticate(req.headers.authorization);
  const idempotencyKey=req.get('idempotency-key')?.trim()||undefined;
  const ctx:Context={method,path,parts,actor:actor!,body:req.body??{},query:req.query,files:(req.files??[]) as Express.Multer.File[],res,extra:{},idempotencyKey};
  let data:any;
- if(path==='/health'){
+ if(browserSession)data=await browserAuth(ctx,{cookie:req.headers.cookie,site:req.get('sec-fetch-site')});
+ else if(path==='/health'){
   data=await one(`select true as ok, case when to_regclass('templates') is null then not exists (
    select from unnest(array['taikhoan','vaitro','hosobenhan','phienkham','phieutraloi','cautraloi',
      'maubieu','nhatkyuashangngay','dottonthuongda','tepdinhkem','donthuoc','thongbao','chidinhcanlamsang']) as native(relation)

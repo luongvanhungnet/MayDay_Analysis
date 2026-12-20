@@ -9,6 +9,7 @@ import { isUnreadNotification, markNotificationRead, notificationDestination, no
 import {
   apiRequest,
   setAuthTokens,
+  loginWithPassword,
   escapeHtml,
   formatRecordCode,
   genderLabel,
@@ -183,11 +184,7 @@ export async function renderLoginView(root, onAuthSuccess) {
     submitBtn.disabled = true;
     submitBtn.textContent = 'Đang đăng nhập...';
 
-    const res = await apiRequest('/api/auth/login', {
-      method: 'POST',
-      body: { phone, password },
-      skipAuth: true,
-    });
+    const res = await loginWithPassword({ phone, password });
 
     if (!res.ok) {
       submitBtn.disabled = false;

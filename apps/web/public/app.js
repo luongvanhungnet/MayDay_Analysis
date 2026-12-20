@@ -7,6 +7,8 @@ import { createHeaderPopovers } from './header-popovers.js';
 import {
   apiRequest,
   hasActiveTokens,
+  restoreBrowserSession,
+  logoutSession,
   clearAuthTokens,
   registerSessionExpiredHandler,
   escapeHtml,
@@ -241,16 +243,17 @@ function syncHeader(currentPath) {
   }
 }
 
-async function hydrateSessionProfile() {
+async function hydrateSessionProfile({onProfileFailure} = {}) {
   if (!hasActiveTokens()) {
     appState.user = null;
     return false;
   }
   const [profRes, exactUnread] = await Promise.all([
-    apiRequest('/api/profile'),
+    apiRequest('/api/profile', { signal: AbortSignal.timeout(8000) }),
     readUnreadCount(AbortSignal.timeout(7000)),
   ]);
   if (!profRes.ok) {
+    onProfileFailure?.(profRes);
     clearAuthTokens();
     appState.user = null;
     return false;
@@ -471,10 +474,14 @@ logout.addEventListener('click', async () => {
   if (hasUnsavedViewInput() && !(await confirmUnsavedLeave(headerProfileBtn))) return;
   logout.disabled = true;
   try {
-    await apiRequest('/api/auth/logout', { method: 'POST', body: {} });
+    const result = await logoutSession();
+    if (!result.ok && result.code !== 9998) {
+      showToast('Chưa xác nhận đăng xuất được. Vui lòng thử lại.', 'error');
+      return;
+    }
     clearAuthTokens();
     clearSessionMemory();
-    showToast('Đã đăng xuất và dọn toàn bộ dữ liệu phiên trong bộ nhớ', 'success');
+    showToast('Đã đăng xuất', 'success');
     await navigate('/login', { replace: true, skipDirtyCheck: true });
   } finally {
     logout.disabled = false;
@@ -513,9 +520,10 @@ initHistoryListener();
 
 (async function bootstrap() {
   const signal = AbortSignal.timeout(8000);
-  const [cfg, health] = await Promise.all([
+  const [cfg, health, restored] = await Promise.all([
     apiRequest('/api/web-fixtures/config', { skipAuth: true, signal }),
     apiRequest('/api/health', { skipAuth: true, signal }),
+    restoreBrowserSession(),
   ]);
   appState.labOrderModeKnown = health.ok && (typeof health.data?.native_schema === 'boolean' || health.data?.schema_ready === true);
   appState.nativeSchema = health.ok && health.data?.native_schema === true;
@@ -526,6 +534,16 @@ initHistoryListener();
       patientSearchFixture: Boolean(cfg.data.patientSearchFixture),
       prescriptionReadbackFixture: Boolean(cfg.data.prescriptionReadbackFixture),
     };
+  }
+  let retryRestore = restored === 'retry';
+  if (restored === 'restored') await hydrateSessionProfile({
+    onProfileFailure: result => { retryRestore = ![9998,9995,1009,9992].includes(result.code); },
+  });
+  if (retryRestore) {
+    // Keep the deep link intact on a transient outage; login won't fix an unreachable server.
+    viewRoot.innerHTML = '<div class="inline-notice notice-warn" role="alert">Chưa thể khôi phục phiên đăng nhập. Vui lòng thử lại.</div><button type="button" id="session-restore-retry" class="btn btn-outline">Thử lại</button>';
+    viewRoot.querySelector('#session-restore-retry').addEventListener('click', () => location.reload());
+    return;
   }
   await renderRoute(window.location.pathname || '/');
 })();

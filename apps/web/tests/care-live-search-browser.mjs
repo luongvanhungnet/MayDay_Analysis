@@ -59,6 +59,8 @@ try{
   await pg.click('#ot-clear-quick');await pg.getByText('Huyết học 7',{exact:true}).waitFor();
   assert(await pg.locator('#ot-clear-quick').isHidden());
   await nav('/care/prescriptions');await pg.getByText('Toa #23',{exact:true}).waitFor();
+  assert.match(await pg.getByRole('navigation',{name:'Phân trang toa thuốc'}).innerText(),/Trang 1\/1/);
+  for(const id of ['prev','next','go-page'])assert(await pg.locator('#ot-feed-'+id).isDisabled());
   await pg.click('#ot-order-open');await pg.fill('#ot-detail-query','old');await pg.waitForRequest(r=>r.url().includes('keyword=old'));
   await pg.fill('#ot-detail-query','new');assert.equal(await pg.locator('.ot-order').count(),0);
   await pg.getByText('Toa #92',{exact:true}).waitFor();await pause(800);

@@ -128,7 +128,7 @@
 .md-staff-form-nav .md-staff-form-jump:is(:hover,:focus-visible) { background:var(--staff-mint); }
 .md-staff-form-jump span { color:var(--staff-accent); font-weight:700; }
 .md-staff-edit-workspace .encounter-section { scroll-margin-top:115px; }
-.md-staff-edit-workspace .encounter-section > summary { color:var(--staff-ink); }
+.md-staff-edit-workspace .encounter-section > h3 { color:var(--staff-ink); }
 .md-staff-edit-workspace .encounter-section > .form-stack { gap:15px; }
 .md-staff-form-reminder { display:flex; align-items:center; gap:10px; padding:13px; background:var(--staff-mint); border-radius:10px; margin:16px 0 10px; color:var(--staff-accent); }
 .modal-card:has(.md-staff-complete-content) {

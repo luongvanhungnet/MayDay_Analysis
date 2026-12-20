@@ -1,10 +1,11 @@
-// Real NestJS API client, strictly in-memory token vault (zero persistent storage),
+// Access tokens live in memory; browser refresh credentials are HttpOnly cookies.
 // single-flight shared token refresh, business-code mapping (HTTP 200 JSON code),
 // authenticated image blob loader with revocation, and WCAG accessible dialogs.
 
 const tokenVault = {
   accessToken: '',
   refreshToken: '',
+  browserSession: null,
   expiresAt: 0,
 };
 
@@ -107,20 +108,68 @@ export function registerSessionExpiredHandler(fn) {
   sessionExpiredHandler = fn;
 }
 
-export function setAuthTokens({ token, refresh_token, expired } = {}) {
+const browserAuthHeaders = { 'X-Mayday-Web-Session': '1' };
+const browserAuthSupported = () => globalThis.isSecureContext === true;
+const withBrowserAuthLock = (action, signal) =>
+  globalThis.navigator?.locks?.request('mayday-browser-auth', { signal }, action) ?? action();
+
+export async function loginWithPassword(body) {
+  const options = { method: 'POST', body, skipAuth: true };
+  if (!browserAuthSupported()) return apiRequest('/api/auth/login', options);
+  return withBrowserAuthLock(() => apiRequest('/api/auth/login', { ...options, headers: browserAuthHeaders }));
+}
+
+export async function logoutSession() {
+  const sessionId = tokenVault.browserSession;
+  if (!sessionId) return apiRequest('/api/auth/logout', { method: 'POST', body: {} });
+  return withBrowserAuthLock(() => apiRequest('/api/auth/logout', {
+    method: 'POST', body: { session_id: sessionId }, skipAuth: true, headers: browserAuthHeaders,
+    signal: AbortSignal.timeout(8000),
+  }));
+}
+
+export async function restoreBrowserSession() {
+  if (!browserAuthSupported()) return 'unavailable';
+  const epoch = sessionEpoch;
+  const signal = AbortSignal.timeout(8000);
+  const options = { skipAuth: true, headers: browserAuthHeaders, signal };
+  const status = await apiRequest('/api/auth/browser-session', options);
+  if (!status.ok) return status.networkError || status.status >= 500 ? 'retry' : 'unavailable';
+  if (status.data?.available !== true) return 'unavailable';
+  try {
+    return await withBrowserAuthLock(async () => {
+      if (epoch !== sessionEpoch || hasActiveTokens()) return 'unavailable';
+      const result = await apiRequest('/api/auth/refresh-token', { ...options, method: 'POST', body: {} });
+      if (epoch !== sessionEpoch) return 'unavailable';
+      if (result.ok && result.data?.browser_session && result.data?.token) {
+        setAuthTokens(result.data);
+        return 'restored';
+      }
+      return [9998,9995,9992].includes(result.code) ? 'unavailable' : 'retry';
+    }, signal);
+  } catch {
+    return 'retry';
+  }
+}
+
+export function setAuthTokens({ token, refresh_token, expired, browser_session } = {}) {
   sessionEpoch += 1;
   inFlightRefresh = null;
   tokenVault.accessToken = typeof token === 'string' ? token : '';
   tokenVault.refreshToken = typeof refresh_token === 'string' ? refresh_token : '';
+  tokenVault.browserSession = /^\d+$/.test(browser_session ?? '') ? String(browser_session) : null;
   const ttlSec = Number(expired) || 3600;
   tokenVault.expiresAt = tokenVault.accessToken ? Date.now() + ttlSec * 1000 : 0;
 }
 
-function rotateTokensForEpoch(expectedEpoch, { token, refresh_token, expired } = {}) {
+function rotateTokensForEpoch(expectedEpoch, { token, refresh_token, expired, browser_session } = {}) {
   if (expectedEpoch !== sessionEpoch) return false;
-  if (typeof token !== 'string' || !token || typeof refresh_token !== 'string' || !refresh_token) return false;
+  if (typeof token !== 'string' || !token) return false;
+  if (tokenVault.browserSession) {
+    if (browser_session !== tokenVault.browserSession) return false;
+  } else if (typeof refresh_token !== 'string' || !refresh_token) return false;
   tokenVault.accessToken = token;
-  tokenVault.refreshToken = refresh_token;
+  tokenVault.refreshToken = refresh_token || '';
   const ttlSec = Number(expired) || 3600;
   tokenVault.expiresAt = Date.now() + ttlSec * 1000;
   return true;
@@ -164,6 +213,7 @@ export function clearAuthTokens() {
   sessionEpoch += 1;
   tokenVault.accessToken = '';
   tokenVault.refreshToken = '';
+  tokenVault.browserSession = null;
   tokenVault.expiresAt = 0;
   inFlightRefresh = null;
   revokeAllBlobUrls();
@@ -190,7 +240,7 @@ export function formatApiError(code, fallbackMessage = '') {
 //   returns true immediately so caller retries once without triggering a second refresh.
 export async function refreshSessionShared(expectedEpoch = sessionEpoch, failedAccessToken = '') {
   if (expectedEpoch !== sessionEpoch) return false;
-  if (!tokenVault.refreshToken) return false;
+  if (!canRefresh()) return false;
   if (failedAccessToken && tokenVault.accessToken && tokenVault.accessToken !== failedAccessToken) {
     return true;
   }
@@ -200,8 +250,20 @@ export async function refreshSessionShared(expectedEpoch = sessionEpoch, failedA
 
   const myEpoch = expectedEpoch;
   const currentRefresh = tokenVault.refreshToken;
+  const currentBrowserSession = tokenVault.browserSession;
   const promise = (async () => {
     try {
+      if (currentBrowserSession) {
+        const signal = AbortSignal.timeout(8000);
+        return await withBrowserAuthLock(async () => {
+          if (sessionEpoch !== myEpoch) return false;
+          const result = await apiRequest('/api/auth/refresh-token', {
+            method: 'POST', body: { session_id: currentBrowserSession }, skipAuth: true,
+            headers: browserAuthHeaders, signal,
+          });
+          return result.ok && rotateTokensForEpoch(myEpoch, result.data);
+        }, signal);
+      }
       const res = await fetch('/api/auth/refresh-token', {
         method: 'POST',
         headers: {
@@ -233,17 +295,21 @@ export async function refreshSessionShared(expectedEpoch = sessionEpoch, failedA
   return promise;
 }
 
+const canRefresh = () => Boolean(tokenVault.refreshToken || tokenVault.browserSession);
+
 function shouldAttemptRefresh(urlPath, skipAuth, retried, reqEpoch) {
   if (skipAuth || retried) return false;
   if (reqEpoch !== sessionEpoch) return false;
   const noRefreshPaths = [
     '/api/auth/login',
+    '/api/auth/logout',
+    '/api/auth/browser-session',
     '/api/auth/signup',
     '/api/auth/refresh-token',
     '/api/auth/forgot-password',
     '/api/auth/reset-password',
   ];
-  return !noRefreshPaths.includes(urlPath) && Boolean(tokenVault.refreshToken);
+  return !noRefreshPaths.includes(urlPath) && canRefresh();
 }
 
 export async function apiRequest(
@@ -357,7 +423,7 @@ export async function fetchAuthorizedImageBlobUrl(attachmentId, _retried = false
       ? await res.json().catch(() => ({ code: 9999 }))
       : { code: 9998 };
     const code = Number(errJson.code || (res.status === 401 ? 9998 : 9999));
-    if ((code === 9998 || res.status === 401) && !_retried && reqEpoch === sessionEpoch && tokenVault.refreshToken) {
+    if ((code === 9998 || res.status === 401) && !_retried && reqEpoch === sessionEpoch && canRefresh()) {
       const refreshed = await refreshSessionShared(reqEpoch, sentToken);
       if (refreshed && reqEpoch === sessionEpoch) return fetchAuthorizedImageBlobUrl(attachmentId, true);
       if (reqEpoch === sessionEpoch) notifySessionExpiredOnce(reqEpoch);

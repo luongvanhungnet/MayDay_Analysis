@@ -168,12 +168,20 @@ function proxyToApi(req, res, pinnedOrigin, safePathname, safeSearch) {
   }
   const client = upstreamUrl.protocol === 'https:' ? https : http;
 
+  const browserAuth = new Set(['/api/auth/browser-session', '/api/auth/login', '/api/auth/refresh-token', '/api/auth/logout']).has(safePathname)
+    && req.headers['x-mayday-web-session'] === '1';
   const forwardHeaders = {};
   // Strict allowlist: never forward internal test headers (x-mayday-test-key) or cookies by default
   for (const key of ['authorization', 'content-type', 'content-length', 'accept', 'idempotency-key']) {
     if (req.headers[key] !== undefined) {
       forwardHeaders[key] = req.headers[key];
     }
+  }
+  if (browserAuth) {
+    forwardHeaders['x-mayday-web-session'] = '1';
+    if (req.headers['sec-fetch-site']) forwardHeaders['sec-fetch-site'] = req.headers['sec-fetch-site'];
+    const cookies = (req.headers.cookie || '').split(';').map(v => v.trim()).filter(v => v.startsWith('mayday_web_refresh='));
+    if (cookies.length === 1 && /^mayday_web_refresh=[a-f0-9]{64}$/.test(cookies[0])) forwardHeaders.cookie = cookies[0];
   }
   forwardHeaders.host = pinnedOrigin.host;
 
@@ -200,6 +208,10 @@ function proxyToApi(req, res, pinnedOrigin, safePathname, safeSearch) {
       if (proxyRes.headers['content-length']) {
         respHeaders['Content-Length'] = proxyRes.headers['content-length'];
       }
+      const sessionCookies = browserAuth
+        ? (proxyRes.headers['set-cookie'] || []).filter(v => /^mayday_web_refresh=/.test(v))
+        : [];
+      if (sessionCookies.length) respHeaders['Set-Cookie'] = sessionCookies;
       res.writeHead(proxyRes.statusCode || 200, respHeaders);
       proxyRes.pipe(res);
     }

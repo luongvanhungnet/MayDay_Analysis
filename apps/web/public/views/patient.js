@@ -116,7 +116,6 @@ export function listPage(items, page, pageSize) {
 }
 
 export function listPageControls(page, prefix, label) {
-  if (page.totalPages < 2) return '';
   return `<nav class="pagination" aria-label="${escapeHtml(label)}">
     <span>Trang ${page.current}/${page.totalPages}</span>
     <div class="pagination-controls">

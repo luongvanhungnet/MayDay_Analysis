@@ -47,11 +47,11 @@ function field(question, answer) {
 }
 
 export function renderEncounterSections(sections, saved) {
-  return sections.filter((section) => section.questions.length).map((section, index) => `
-    <details class="care-detail encounter-section" data-encounter-section ${index === 0 ? 'open' : ''}>
-      <summary>${escapeHtml(section.title)}</summary>
+  return sections.filter((section) => section.questions.length).map((section) => `
+    <section class="care-detail encounter-section" data-encounter-section>
+      <h3>${escapeHtml(section.title)}</h3>
       <div class="form-stack">${section.questions.map((question) => field(question, saved.get(question.question_id))).join('')}</div>
-    </details>`).join('');
+    </section>`).join('');
 }
 
 function selectedValues(row) {
@@ -98,11 +98,6 @@ export function bindEncounterForm(form, questions, saved) {
   }
 
   form.addEventListener('input', refresh);
-  // An invalid input may be inside a collapsed section.
-  form.addEventListener('invalid', (event) => {
-    const section = event.target.closest('[data-encounter-section]');
-    if (section) section.open = true;
-  }, true);
   refresh();
 
   return () => {

@@ -77,6 +77,8 @@ try{
    assert.equal(await page.locator('#uas-week-results .day-card strong').first().textContent(),latest);
    if(width===390)await page.selectOption('#mob-uas-tab','history');else await page.click('[data-uas-tab=history]');
    await dateFilter('uas-history','#uas-history-results','.list-card:has-text("Tổng 1 điểm")','.list-card:has-text("Tổng 16 điểm")');
+   assert.match(await page.getByRole('navigation',{name:'Phân trang lịch sử UAS7'}).innerText(),/Trang 1\/1/);
+   assert(await page.locator('#uas-page-next').isDisabled());
    await page.fill('#uas-history-to','2026-12-18');await page.getByText('Ngày bắt đầu không được sau ngày kết thúc.').waitFor();
    assert.equal(await page.locator('#uas-history-results .list-card').count(),0);
    await page.click('#uas-history-reset');await page.locator('#uas-history-results .list-card').first().waitFor();
@@ -86,6 +88,9 @@ try{
    await page.click('#uas-history-reset');await page.locator('#uas-history-results .list-card').first().waitFor();
    assert.equal(await page.inputValue('#uas-history-sort'),'default');
    assert.match(await page.locator('#uas-history-results .list-card').first().textContent(),/Tổng 1 điểm/);
+   assert.match(await page.getByRole('navigation',{name:'Phân trang lịch sử UAS7'}).innerText(),/Trang 1\/2/);
+   await page.click('#uas-page-next');
+   assert.equal(await page.locator('#uas-history-results .list-card').count(),2);
    await page.locator('[data-nav-path="/patient/tracking/lesions"]').first().evaluate(el=>el.click());
    await dateFilter('les-episode','#les-episode-results','[data-preview-episode="1"]','[data-preview-episode="16"]');
    await page.click('#btn-open-add-ep');
@@ -94,14 +99,15 @@ try{
    await page.keyboard.press('Escape');
    await page.click('[data-preview-episode="16"]');
    await page.click('#open-add-loc');await page.selectOption('#loc-part','Cẳng tay trái');await page.keyboard.press('Escape');
-   await dateFilter('les-location','#les-location-results','[data-open-loc="1"]','[data-open-loc="16"]');
+   assert.equal(await page.locator('#search-fold-les-location-toggle').count(),0);
    assert.equal(await page.locator('#loc-part').count(),0);
-   await page.fill('#les-location-keyword','vung co the 16');await page.locator('[data-open-loc="16"]').waitFor();
+   await page.click('#pt-lesion-locations-next');
    await page.click('[data-open-loc="16"]');await page.locator('#open-add-photo').waitFor();
-   await dateFilter('les-photo','#les-photo-results','[data-lp-view="1"]','[data-lp-view="16"]');
+   assert.equal(await page.locator('#search-fold-les-photo-toggle').count(),0);
+   assert.equal(await page.locator('#lesion-photo-grid [data-lp-view]').count(),6);
    assert.equal(await page.locator('#lesion-episode-detail').count(),1);
    assert.deepEqual(errs,[]);
    await page.close();
-   console.log('PASS '+width+'px: exam dates, UAS7 auto-week + dates, lesion date ranges, preserve drafts.');
+   console.log('PASS '+width+'px: exam dates, UAS7 auto-week + dates, lesion episode date range and unfiltered photo pagination, preserve drafts.');
  }
 } finally {await browser.close();await new Promise(r=>server.close(r));}

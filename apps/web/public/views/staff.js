@@ -84,7 +84,7 @@ export async function renderStaffQueueView(root) {
       const missingDateSupport=res.ok && (from||to) && res.data?.submitted_range_applied!==true;
       const missingSort=res.ok && sort==='oldest' && res.data?.sort_applied!==sort;
       if(!res.ok || missingDateSupport || missingSort) {
-        const message=missingDateSupport?'Máy chủ chưa hỗ trợ lọc theo ngày gửi phiếu. Xóa khoảng ngày để xem danh sách hoặc thử lại sau.'
+        const message=missingDateSupport?'Máy chủ chưa hỗ trợ lọc theo ngày gửi phiếu. Dùng “Xóa bộ lọc” để xem danh sách hoặc thử lại sau.'
           :missingSort?'Máy chủ chưa hỗ trợ sắp xếp cũ nhất trước. Chọn mới nhất trước để xem danh sách.':res.message;
         box.innerHTML=`<div class="live-search-errors"><div class="inline-notice notice-danger" role="alert">${escapeHtml(message)}</div><button type="button" id="btn-q-retry" class="btn btn-outline btn-sm">Thử lại</button></div>`;
         box.querySelector('#btn-q-retry').onclick=()=>load();
@@ -150,7 +150,7 @@ export async function renderStaffQueueView(root) {
           </div>
           ${sortingField('q-filter-sort',dateOrderChoices,cache.sort??'newest')}
           <button type="button" id="btn-q-clear" class="btn btn-outline btn-sm">Xóa bộ lọc</button>
-          ${dateRangeMarkup('q-sent',submitted,'Ngày gửi phiếu')}
+          ${dateRangeMarkup('q-sent',submitted,'Ngày gửi phiếu',{showClear:false})}
         </form>
         <p class="muted filter-context-help" id="q-filter-help">Tự lọc khi nhập. Khoảng ngày tính theo giờ Việt Nam và chỉ gồm hồ sơ đã ghi nhận lúc gửi phiếu.</p>
       </div>`)}
@@ -180,7 +180,7 @@ export async function renderStaffQueueView(root) {
     bindSearchInput(keyword,onFilter);
     status.addEventListener('change',onFilter);
     sort.addEventListener('change',onFilter);
-    bindDateRange(root,'q-sent',range=>{
+    const resetSubmitted=bindDateRange(root,'q-sent',range=>{
       submitted=range;
       // Keep valid filters on route return, not partially typed native date inputs.
       if(!dateRangeError(range)) cache.submitted={from:range.from,to:range.to};
@@ -193,7 +193,7 @@ export async function renderStaffQueueView(root) {
       cache.keyword=keyword.value='';
       keyword.dispatchEvent(new Event('live-search-reset'));
       // The date helper resets its own deduplication state and requests fresh page 1.
-      root.querySelector('#q-sent-clear').click();
+      resetSubmitted();
     };
 
   }

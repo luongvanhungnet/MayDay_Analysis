@@ -30,11 +30,11 @@ export function dateInRange(value,{from='',to='',invalid=false}={}) {
   const day=clinicDay(value);
   return !!day&&(!from||day>=from)&&(!to||day<=to);
 }
-export function dateRangeMarkup(prefix,{from='',to=''}={},label='Khoảng ngày') {
+export function dateRangeMarkup(prefix,{from='',to=''}={},label='Khoảng ngày',{showClear=true}={}) {
   return `<fieldset class="date-range"><legend>${escapeHtml(label)}</legend>
     <div class="field"><label for="${prefix}-from">Từ ngày</label><input type="date" id="${prefix}-from" value="${escapeHtml(from)}"></div>
     <div class="field"><label for="${prefix}-to">Đến ngày</label><input type="date" id="${prefix}-to" value="${escapeHtml(to)}"></div>
-    <button type="button" id="${prefix}-clear" class="btn btn-outline btn-sm">Xóa khoảng ngày</button>
+    ${showClear?`<button type="button" id="${prefix}-clear" class="btn btn-outline btn-sm">Xóa khoảng ngày</button>`:''}
   </fieldset>`;
 }
 export function bindDateRange(root,prefix,onRange) {
@@ -56,5 +56,7 @@ export function bindDateRange(root,prefix,onRange) {
     field.addEventListener('input',()=>update());
     field.addEventListener('change',()=>update());
   }
-  root.querySelector('#'+prefix+'-clear').onclick=()=>{from.value='';to.value='';update(true);};
+  const reset=()=>{from.value='';to.value='';update(true);};
+  root.querySelector('#'+prefix+'-clear')?.addEventListener('click',reset);
+  return reset;
 }

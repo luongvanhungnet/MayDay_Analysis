@@ -61,14 +61,70 @@ async function login(b:any){
  const {sid}=await one("select fn_tao_phien_dang_nhap($1,$2,'WEB') sid",[uid,key(refresh)]);
  return {...tokens(uid,sid,refresh),user_info:{user_id:uid,full_name:a.full_name,phone:a.phone,role_id:a.ma_vai_tro}}
 }
-async function refresh(b:any){
+async function refresh(b:any,expectedSid?:string){
  required(b,'refresh_token');check(typeof b.refresh_token==='string',1003)
+ if(expectedSid!==undefined){
+  const existing=await one('select ma_phien_dang_nhap from refreshtoken where token_hash=$1',[key(b.refresh_token)]);
+  check(existing&&String(existing.ma_phien_dang_nhap)===expectedSid,9998);
+ }
  const raw=randomBytes(32).toString('hex');
  const {status}=await one('select fn_lam_moi_refresh_token($1,$2) status',[key(b.refresh_token),key(raw)]);check(status==='OK',9998);
  const r=await one('select p.ma_tai_khoan,p.ma_phien_dang_nhap from refreshtoken r join phiendangnhap p using(ma_phien_dang_nhap) where r.token_hash=$1',[key(raw)]);
  return tokens(r.ma_tai_khoan,r.ma_phien_dang_nhap,raw)
 }
 const HARDCODED_OTP='000000';
+const browserCookieName='mayday_web_refresh';
+const browserCookieOptions={path:'/api/auth',httpOnly:true,secure:true,sameSite:'strict' as const};
+export const browserAuthPaths=new Set(['/auth/browser-session','/auth/login','/auth/refresh-token','/auth/logout']);
+
+export async function browserAuth(c:Context,headers:{cookie?:string;site?:string}){
+ const {path,method,body,res}=c;
+ check(!headers.site||headers.site==='same-origin',1009);
+ res.setHeader('Cache-Control','private, no-store');
+ const matches=(headers.cookie??'').split(';').map(s=>s.trim()).filter(s=>s.startsWith(browserCookieName+'='));
+ const raw=matches.length===1?matches[0].slice(browserCookieName.length+1):'';
+ const cookie=/^[a-f0-9]{64}$/.test(raw)?raw:null;
+ if(path==='/auth/browser-session'&&method==='GET')return {available:cookie!==null};
+ check(method==='POST',9992);
+ const expected=body.session_id;
+ if(expected!==undefined)check(typeof expected==='string'&&/^\d+$/.test(expected));
+ if(path==='/auth/logout'){
+  if(cookie){
+   // Do not revoke a different account opened in another tab; revoke by current
+   // refresh token so logout also works after the in-memory access token expired.
+   const row=await one(`select p.ma_phien_dang_nhap sid,p.ma_tai_khoan uid,a.ma_nguoi person,
+     r.thoi_diem_da_su_dung is null and r.thoi_diem_het_han>clock_timestamp() as current
+     from refreshtoken r join phiendangnhap p using(ma_phien_dang_nhap)
+     join taikhoan a using(ma_tai_khoan) where r.token_hash=$1 and ${visibleAccount}`,[key(cookie)]);
+   if(row&&expected!==undefined&&String(row.sid)!==expected)return {};
+   if(row?.current)await revokeSession(row.sid,row.uid,row.person,false);
+  }
+  res.clearCookie(browserCookieName,browserCookieOptions);
+  return {};
+ }
+ let result;
+ if(path==='/auth/login')result=await login(body);
+ else if(path==='/auth/refresh-token'){
+  check(cookie,9998);
+  result=await refresh({refresh_token:cookie},expected);
+ }else fail(9992);
+ const {refresh_token,...client}=result;
+ // Read the exact DB session identity (not a token) for per-tab account binding.
+ const row=await one('select ma_phien_dang_nhap from refreshtoken where token_hash=$1',[key(refresh_token)]);
+ check(row,9998);
+ res.cookie(browserCookieName,refresh_token,browserCookieOptions);
+ return {...client,browser_session:String(row.ma_phien_dang_nhap)};
+}
+
+async function revokeSession(sid:number,uid:number,person:number,strict=true){
+ return tx(async()=>{
+  const r=await one("select fn_thu_hoi_phien($1,$2,'DANG_XUAT',$3) done",[sid,uid,person]);
+  if(strict)check(r.done,9998);
+  const {hasApiTokens}=await one(`select to_regclass('user_fcm_tokens') is not null as "hasApiTokens"`);
+  if(hasApiTokens)await sql('delete from user_fcm_tokens where session_id=$1 and user_id=$2',[sid,uid]);
+  return {};
+ });
+}
 async function otp(b:any,reset:boolean){
  required(b,'phone',...(reset?['otp','new_password']:[]));
  if(reset){password(b.new_password);check(typeof b.otp==='string',1003);check(/^\d{6}$/.test(b.otp))}
@@ -236,15 +292,7 @@ export async function accounts(c:Context){
  if(path==='/auth/refresh-token')return refresh(b)
  if(path==='/auth/signup')return register(b,'signup')
  if(path==='/auth/forgot-password'||path==='/auth/reset-password')return otp(b,path.endsWith('/reset-password'))
- if(path==='/auth/logout'){
- return tx(async()=>{
- const r=await one("select fn_thu_hoi_phien($1,$2,'DANG_XUAT',$3) done",[a.sid,a.id,a.person]);
- check(r.done,9998);
- const {hasApiTokens}=await one(`select to_regclass('user_fcm_tokens') is not null as "hasApiTokens"`);
- if(hasApiTokens)await sql('delete from user_fcm_tokens where session_id=$1 and user_id=$2',[a.sid,a.id]);
- return {};
- })
- }
+ if(path==='/auth/logout')return revokeSession(a.sid,a.id,a.person);
  if(path==='/auth/change-password'){
  required(b,'old_password','new_password','confirm_password')
  check(typeof b.old_password==='string'&&typeof b.confirm_password==='string',1003);

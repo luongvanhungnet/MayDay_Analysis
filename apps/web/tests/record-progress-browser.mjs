@@ -40,38 +40,28 @@ try{
     await page.goto(base+'/login');await page.fill('#login-phone',demo.phone);await page.fill('#login-password','Example@123');await page.click('#btn-login-submit');
     await page.waitForURL(u=>!u.pathname.endsWith('/login'));
     await page.evaluate(async path=>(await import(path)).navigate('/records/238'),router);
-    const panel=page.getByRole('region',{name:'Tiến độ bệnh án'});
+    const panel=page.getByRole('region',{name:'Câu hỏi bệnh án'});
     await panel.waitFor();
-    assert.match(await panel.locator('[data-progress-count]').innerText(),/^0\/51\s+câu đã điền$/);
-    assert.equal(await panel.getByText(/Mở từng phần|Chọn câu có liên kết|không tính vào tiến độ|Còn 51/).count(),0);
-    assert.equal(await panel.locator('.rec-progress-section-label').first().evaluate(el=>{
-      const [title,count]=Array.from(el.children,c=>c.getBoundingClientRect());
-      return title.right<=count.left || title.bottom<=count.top;
-    }),true,'section title and count should not touch or overlap');
-    assert.equal(await page.locator('.cw-intro').getByText(/0\/51/).count(),0);
-    assert.equal(await panel.locator('details[open]').count(),0);
-    await panel.getByRole('button',{name:'Chưa điền (51)'}).click();
-    assert.equal(await panel.locator('[data-progress-row]:visible').count(),51);
-    assert.equal(await panel.locator('details[open]').count(),3);
+    assert.equal(await panel.locator('[data-record-question]:visible').count(),51);
+    assert.equal(await panel.getByRole('heading',{level:3}).count(),3);
+    assert.equal(await panel.locator('details').count(),0);
+    assert.doesNotMatch(await panel.innerText(),/câu đã điền|Còn 51|Mở từng phần|chưa áp dụng|Phụ thuộc:/i);
+    assert.equal(await panel.getByText('Câu có điều kiện',{exact:true}).count(),0);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
     if (width === 1440 && role === 'doctor' && process.env.MAYDAY_PROGRESS_SCREENSHOT) {
       await page.screenshot({path:process.env.MAYDAY_PROGRESS_SCREENSHOT});
     }
-    assert.equal(await panel.getByText(/chưa áp dụng|Phụ thuộc:/i).count(),0);
-    await panel.getByRole('button',{name:'Thu gọn'}).click();
-    assert.equal(await panel.locator('[data-progress-row]:visible').count(),0);
-    await panel.getByRole('button',{name:'Tất cả'}).click();
     if(role==='doctor'){
       await panel.getByRole('button',{name:'Câu số 51',exact:true}).click();
       assert(await page.locator('#ea-Q51').evaluate(el=>el===document.activeElement));
       assert(await page.locator('#ea-CONDITIONAL').isHidden());
+      assert.equal(await page.locator('#edit-ans-form [data-encounter-input]:visible').count(),51);
       assert.equal(await page.getByText(/Tất cả các mục nằm trên cùng một trang/).count(),0);
       await page.locator('#ea-Q51').fill('Kiểm thử tổng hợp');
       await page.locator('#btn-ea-save').click();
       await page.getByRole('heading',{name:'Câu trả lời đã lưu (5)'}).waitFor();
       assert.deepEqual(edits,[{question_id:'Q51',answer_text:'Kiểm thử tổng hợp'}]);
-      assert.match(await panel.locator('[data-progress-count]').innerText(),/^1\/51\s+câu đã điền$/);
-      await panel.getByRole('button',{name:'Chưa điền (50)'}).click();
-      assert.equal(await panel.locator('[data-progress-row]:visible').count(),50);
+      assert.equal(await panel.locator('[data-record-question]:visible').count(),51);
       await panel.getByRole('button',{name:'Câu số 1',exact:true}).click();
       await page.locator('#ea-Q1').selectOption('true');
       const child=page.locator('[data-encounter-q="CONDITIONAL"]');assert.equal(await child.evaluate(el=>el.hidden),false);

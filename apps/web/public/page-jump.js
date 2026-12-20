@@ -1,8 +1,9 @@
 export function pageJumpMarkup(prefix, page, lastPage) {
+  const disabled = Number(lastPage) === 1 ? ' disabled' : '';
   return `<span class="page-jump">
     <label for="${prefix}-page-number">Đến trang</label>
-    <input id="${prefix}-page-number" type="number" inputmode="numeric" min="1" step="1" ${lastPage == null ? '' : `max="${lastPage}"`} value="${page}">
-    <button type="button" class="btn btn-outline btn-sm" id="${prefix}-go-page">Đi</button>
+    <input id="${prefix}-page-number" type="number" inputmode="numeric" min="1" step="1" ${lastPage == null ? '' : `max="${lastPage}"`} value="${page}"${disabled}>
+    <button type="button" class="btn btn-outline btn-sm" id="${prefix}-go-page"${disabled}>Đi</button>
   </span>`;
 }
 

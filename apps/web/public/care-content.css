@@ -29,11 +29,7 @@
 #native-template-preview li{padding-block:3px;overflow-wrap:anywhere}
 .care-intake-screening-title{font-size:1.08rem;margin:0}
 
-/* Compact clinical progress: keep status and actions separate from accordion titles. */
-.rec-progress-header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px}
-.care-panel .rec-progress-header h2{margin:0}
-.rec-progress-count{font-variant-numeric:tabular-nums}
-.rec-progress-actions{margin-block:10px}
-.rec-progress-section-label{display:inline-flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:5px 12px;width:calc(100% - 1.5em);vertical-align:middle}
-.rec-progress-section-label>span:first-child{min-width:0;overflow-wrap:anywhere}
-.rec-progress-section-count{flex:none;line-height:1.3;font-variant-numeric:tabular-nums}
+/* Keep every applicable clinical question visible by default. */
+.rec-question-group{margin-block-start:14px}
+.rec-question-group h3,.rec-question-group li{overflow-wrap:anywhere}
+.rec-question-group .care-checklist{margin-block-start:4px}

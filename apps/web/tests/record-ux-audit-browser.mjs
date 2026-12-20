@@ -59,15 +59,15 @@ try{
   }
   {
     const overview=page.locator('#record-tab-content'),profile=page.locator('.rp-disclosure');
-    await overview.getByText('Hướng dẫn minh họa sau khám',{exact:true}).waitFor();assert.match(await overview.innerText(),/3\/3 câu chuyên môn đã điền/);
-    assert.match(await overview.innerText(),/4 câu tiếp nhận · 3 câu chuyên môn đã lưu/);
+    await overview.getByText('Hướng dẫn minh họa sau khám',{exact:true}).waitFor();assert.equal(await overview.locator('[data-record-question]:visible').count(),3);
+    assert.doesNotMatch(await overview.innerText(),/câu chuyên môn đã (điền|lưu)/i);
     assert(await page.locator('.rec-aftercare').evaluate(el=>Boolean(el.compareDocumentPosition(document.querySelector('.rp-disclosure'))&Node.DOCUMENT_POSITION_FOLLOWING)));
     assert.equal(await profile.getAttribute('open'),null);await profile.locator(':scope > summary').focus();await page.keyboard.press('Enter');assert.equal(await profile.getAttribute('open'),'');
     for(const tab of ['images','labs','prescriptions','lesions'])assert.equal(await page.locator('#rec-tab-'+tab+' .rec-progress').count(),0);
     for(const tab of ['uas7','lesions'])assert.match(await page.locator('#rec-tab-'+tab).textContent(),/Không áp dụng/);
     assert.equal(requests.some(x=>x.includes('/uas7-scores/')||x.includes('/lesion-episodes/')),false);
     await select('uas7');await overview.getByRole('button',{name:'Về tổng quan hồ sơ'}).click();await overview.getByText('Hướng dẫn minh họa sau khám',{exact:true}).waitFor();
-    await select('answers');await overview.getByRole('heading',{name:'Câu trả lời đã lưu (7)'}).waitFor();assert.match(await overview.innerText(),/4 câu tiếp nhận · 3 câu chuyên môn đã lưu/);
+    await select('answers');await overview.getByRole('heading',{name:'Câu trả lời đã lưu (7)'}).waitFor();assert.doesNotMatch(await overview.innerText(),/câu chuyên môn đã (điền|lưu)/i);
     assert.doesNotMatch(await overview.innerText(),/Tổng 7 câu đã lưu:|Tiến độ của phiếu chỉ tính/);
     assert.equal(new URL(page.url()).search,'?tab=answers');await page.locator('#btn-rec-copy').click();assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),origin+'/records/237?tab=answers');
     // Credentials are held in memory; a fresh page may legitimately require sign-in again.

@@ -43,6 +43,7 @@ try{
     else if(p==='/api/lesion-episodes/41')data={...episode,locations};
     else if(p==='/api/lesion-locations/episode/41')data=locations;
     else if(p==='/api/lesion-photos/location/9')data=photos;
+    else if(p==='/api/lesion-photos/location/10')data=photos.slice(0,1);
     else if(p==='/api/image-attachments/user/5')data=[{attachment_id:1,file_name:'Ảnh mẫu'}];
     else if(p==='/api/notifications'){
       const page=+u.searchParams.get('page')||1,limit=+u.searchParams.get('limit')||20;
@@ -171,16 +172,26 @@ try{
   await go('/patient/tracking/lesions');await page.click('[data-preview-episode="41"]');
   await page.locator('[data-open-loc="1"]').waitFor();
   assert.equal(await page.locator('[data-open-loc]').count(),8);
+  assert(await page.locator('#search-fold-les-episode-toggle').isVisible());
+  assert.match(await page.getByRole('navigation',{name:'Phân trang đợt tổn thương'}).innerText(),/Trang 1\/1/);
+  assert(await page.locator('#les-page-prev').isDisabled());
+  assert(await page.locator('#les-page-next').isDisabled());
+  assert(await page.locator('#les-page-go-page').isDisabled());
+  assert.equal(await page.locator('#search-fold-les-location-toggle').count(),0);
   await page.click('#pt-lesion-locations-next');
   assert.equal(await page.locator('[data-open-loc]').count(),3);
   assert.equal(await page.locator('#loc-part').count(),0);
   await page.click('[data-open-loc="9"]');await page.locator('[data-lp-view="1"]').waitFor();
   assert.equal(await page.locator('[data-lp-view]').count(),6);
+  assert.equal(await page.locator('#search-fold-les-photo-toggle').count(),0);
   await page.click('#pt-lesion-photos-next');
   assert.equal(await page.locator('[data-lp-view]').count(),6);await page.click('#pt-lesion-photos-next');
   assert.equal(await page.locator('[data-lp-view]').count(),3);
   assert.equal(await page.locator('#lp-itch').count(),0);
   assert(await page.locator('[data-lp-view="15"]').isVisible());
+  await page.click('[data-open-loc="10"]');await page.locator('[data-lp-view="1"]').waitFor();
+  assert.match(await page.getByRole('navigation',{name:'Phân trang ảnh tổn thương'}).innerText(),/Trang 1\/1/);
+  assert(await page.locator('#pt-lesion-photos-next').isDisabled());
   assert.deepEqual(errors,[]);
   await page.close();console.log('PASS inbox and patient lesion pagination',width,legacy?'legacy API':'paged API');
  }

@@ -37,7 +37,10 @@ for (const width of [1440,390]) {
   await page.click('#btn-login-submit');await ready();
   const fold=page.locator('#search-fold-queue-toggle');
   assert.equal(await fold.getAttribute('aria-expanded'),'false');
+  assert(await page.locator('#q-filter-form').isHidden());
   await fold.click();
+  assert(await page.locator('#q-filter-form').isVisible());
+  assert.equal(await page.getByRole('button',{name:'Xóa khoảng ngày',exact:true}).count(),0);
   const status=page.getByRole('combobox',{name:'Trạng thái'}),dates=page.getByRole('group',{name:'Ngày gửi phiếu'});
   const from=dates.getByLabel('Từ ngày'),to=dates.getByLabel('Đến ngày');
   assert.equal(await status.count(),1);assert.equal(await status.locator('option').count(),6);
@@ -65,8 +68,10 @@ for (const width of [1440,390]) {
   assert.equal(await from.getAttribute('aria-invalid'),'true');reply();
   await page.getByLabel('Tìm hồ sơ',{exact:true}).fill('mới');await page.waitForTimeout(310);
   assert.equal(queries.length,count);assert.equal(await page.locator('[data-open-record-btn]').count(),0);
-  await dates.getByRole('button',{name:'Xóa khoảng ngày'}).click();await ready();
-  assert.deepEqual(queries.at(-1),{page:'1',limit:'6',status:'pending',keyword:'mới'});
+  await page.locator('#btn-q-clear').click();await ready();
+  assert.deepEqual(queries.at(-1),{page:'1',limit:'6'});
+  assert.equal(await from.getAttribute('aria-invalid'),null);
+  assert.equal(await to.inputValue(),'');
   await from.fill('2026-12-16');await ready();assert.equal(queries.at(-1).submitted_from,'2026-12-16');assert.ok(!('submitted_to' in queries.at(-1)));
   await page.locator('#q-filter-sort').selectOption('oldest');await ready();
   assert.equal(queries.at(-1).sort,'oldest');assert.equal(queries.at(-1).page,'1');

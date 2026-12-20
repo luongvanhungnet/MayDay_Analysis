@@ -75,8 +75,7 @@ export function syncShell(user,items=[]) {
   owner=key;current=user;navItems=items;clearSearch();
   const btn=el('btn-header-profile'), identity=el('md-account-identity');
   if(!user){btn.replaceChildren();identity.replaceChildren();return;}
-  btn.innerHTML=avatar(user)+'<span class="md-avatar-caret" aria-hidden="true">⌄</span>'+
-    '<span class="admin-sidebar-profile"><strong>'+escapeHtml(user.name)+'</strong><small>'+escapeHtml(({patient:'Cổng bệnh nhân',doctor:'Không gian bác sĩ',nurse:'Không gian điều dưỡng',admin:'Không gian quản trị'})[user.role] || user.roleLabel)+'</small></span><img class="admin-sidebar-chevron" src="/figma-ui/admin-profile-chevron.svg" width="14" height="14" alt="">';
+  btn.innerHTML=avatar(user)+'<span class="md-avatar-caret" aria-hidden="true">⌄</span>';
   btn.setAttribute('aria-label','Tài khoản: '+user.name);
   identity.innerHTML=avatar(user)+'<div><strong id="md-account-name">'+escapeHtml(user.name)+'</strong><small>'+escapeHtml(user.roleLabel)+'</small></div>';
 }

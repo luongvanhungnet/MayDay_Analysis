@@ -142,11 +142,15 @@ async function test(role,{id,home,routes,excluded},width){
         assert(unobstructed,'Role dropdown covered by adjacent account-search button');
       }
       if(!baseline){
-        // 1040 px is the handoff from the scrollable touch tabs to a desktop rail.
-        // Routes missing from the Figma copy intentionally retain the existing top tabs.
-        const retained=path==='/care/prescriptions'||path==='/care/labs';
-        const direction=await page.locator('#nav-links').evaluate(el=>getComputedStyle(el).flexDirection);
-        assert.equal(direction,width>=1040&&!retained?'column':'row',role+' '+path+' navigation mode at '+width);
+        const layout=await page.locator('#nav-links').evaluate(nav=>{
+          const header=nav.closest('#app-header'), hdr=header?.getBoundingClientRect(), rect=nav.getBoundingClientRect();
+          const shell=document.querySelector('.shell-body');
+          return { direction:getComputedStyle(nav).flexDirection,
+            inHeader:nav.parentElement===header && rect.top>=hdr.top && rect.bottom<=hdr.bottom+1,
+            fullWidth:Math.abs(hdr.x)<1 && Math.abs(hdr.width-innerWidth)<2 && Math.abs(shell.getBoundingClientRect().x)<1,
+            rail:!!document.querySelector('.workspace-navigation,.admin-sidebar-brand') };
+        });
+        assert.deepEqual(layout,{direction:'row',inHeader:true,fullWidth:true,rail:false},role+' '+path+' common header at '+width);
       }
       navs++;
     }

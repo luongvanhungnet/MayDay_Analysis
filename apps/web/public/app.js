@@ -132,7 +132,7 @@ const adminIcons = {
   '/admin/roles': 'roles',
   '/admin/templates': 'templates',
 };
-const adminDateFormat = new Intl.DateTimeFormat('vi-VN', {
+const headerDateFormat = new Intl.DateTimeFormat('vi-VN', {
   weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh',
 });
 function sectionLabel(path) {
@@ -148,14 +148,14 @@ function sectionLabel(path) {
     '/admin/users':'Tài khoản', '/admin/roles':'Phân quyền', '/admin/templates':'Biểu mẫu',
     '/staff/templates':'Biểu mẫu', '/staff/patients':'Tra cứu' })[path] || 'Chi tiết';
 }
-// The shared Figma shell is used on represented clinical screens only.
-const copyWorkspaceTitles = Object.freeze({
+// Body styles are independent from the shared header and its role-based menu.
+const workspaceTitles = Object.freeze({
   patient: 'Cổng bệnh nhân',
   doctor: 'Không gian bác sĩ',
   nurse: 'Không gian điều dưỡng',
   admin: 'Không gian quản trị',
 });
-function hasCopyWorkspace(role, path) {
+function hasFigmaBody(role, path) {
   if (!['patient', 'doctor', 'nurse'].includes(role)) return false;
   return path === '/profile' || path === '/notifications' ||
     /^\/(?:patient\/(?:overview|records|intake(?:\/[^/]+)?|tracking\/(?:uas7|lesions))|staff\/(?:queue|patients(?:\/[^/]+)?|templates)|records\/[^/]+)$/.test(path);
@@ -170,8 +170,8 @@ function syncHeader(currentPath) {
   context.hidden = !user;
   appShell.classList.toggle('is-public', !user);
   appShell.classList.toggle('is-admin', user?.role === 'admin');
-  const copyWorkspace = hasCopyWorkspace(user?.role, currentPath);
-  appShell.classList.toggle('is-copy-workspace', copyWorkspace);
+  const figmaBody = hasFigmaBody(user?.role, currentPath);
+  appShell.classList.toggle('is-copy-view', figmaBody);
   if (!user) {
     appHeader.hidden = true;
     navLinksEl.replaceChildren();
@@ -179,17 +179,13 @@ function syncHeader(currentPath) {
   }
 
   appHeader.hidden = false;
-  if (user.role === 'admin' || copyWorkspace) {
-    const workspaceTitle = copyWorkspaceTitles[user.role];
-    document.getElementById('toolbar-workspace-label').textContent = workspaceTitle;
-    document.getElementById('sidebar-workspace-label').textContent = workspaceTitle;
-    document.getElementById('admin-toolbar-date-text').textContent = adminDateFormat.format(new Date());
-    document.getElementById('admin-toolbar-section').textContent =
-      items.find(({ path }) => currentPath === path || currentPath.startsWith(path + '/'))?.label || sectionLabel(currentPath);
-  }
+  const date = new Date();
+  const headerDate = document.getElementById('header-date-text');
+  headerDate.textContent = headerDateFormat.format(date);
+  headerDate.parentElement.dateTime = date.toISOString();
   if (envModePill) envModePill.hidden = !appState.fixtureConfig.fixtureMode;
 
-  document.getElementById('workspace-label').textContent = 'Không gian ' + user.roleLabel.toLocaleLowerCase('vi');
+  document.getElementById('workspace-label').textContent = workspaceTitles[user.role] ?? user.roleLabel;
   document.getElementById('section-label').textContent = sectionLabel(currentPath);
   for (const [route, button] of [['/notifications', headerNotiBtn], ['/profile', headerProfileBtn]]) {
     if (currentPath === route) button.setAttribute('aria-current', 'page');
@@ -197,11 +193,13 @@ function syncHeader(currentPath) {
   }
   updateNotificationBadge();
 
+  const navFocus = navLinksEl.contains(document.activeElement) ? document.activeElement.dataset.navPath : null;
+  const navScrollLeft = navLinksEl.scrollLeft;
   navLinksEl.innerHTML = items
     .map((it) => {
       const isActive = currentPath === it.path || (it.path !== '/' && currentPath.startsWith(`${it.path}/`));
       const adminIcon = user.role === 'admin' && adminIcons[it.path];
-      const patientIcon = copyWorkspace && user.role === 'patient' && patientCopyIcons[it.path];
+      const patientIcon = user.role === 'patient' && patientCopyIcons[it.path];
       const navImage = adminIcon ? `admin-nav-${adminIcon}` : patientIcon ? `copy-patient-${patientIcon}` : null;
       return `
         <button type="button" class="nav-item ${isActive ? 'active' : ''}" ${isActive ? 'aria-current="page"' : ''} data-nav-path="${escapeHtml(it.path)}">
@@ -211,11 +209,20 @@ function syncHeader(currentPath) {
     })
     .join('');
 
+  navLinksEl.scrollLeft = navScrollLeft;
   navLinksEl.querySelectorAll('[data-nav-path]').forEach((btn) => {
+    if (btn.dataset.navPath === navFocus) btn.focus({ preventScroll:true });
     btn.addEventListener('click', async () => {
       await navigate(btn.dataset.navPath);
     });
   });
+  const activeTab = navLinksEl.querySelector('[aria-current="page"]');
+  if (activeTab) {
+    const viewport = navLinksEl.getBoundingClientRect();
+    const item = activeTab.getBoundingClientRect();
+    if (item.left < viewport.left) navLinksEl.scrollLeft -= viewport.left - item.left;
+    else if (item.right > viewport.right) navLinksEl.scrollLeft += item.right - viewport.right;
+  }
 }
 
 async function hydrateSessionProfile() {

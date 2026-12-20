@@ -53,13 +53,24 @@ try {
       if (['/login', '/signup', '/forgot-password'].includes(path)) {
         assert.equal(await style('.auth-panel','backgroundColor'), width > 820 ? 'rgb(17, 63, 62)' : 'rgb(255, 255, 255)');
       } else if(role!=='admin'&&['/care/prescriptions','/care/labs','/library'].includes(path)){
-        // No corresponding Figma screen: keep legacy colours and navigation intact.
+        // No corresponding Figma screen: keep the original page colours, not a second header.
         assert.match(await style('.app-shell','backgroundImage'),/gradient/,path);
         assert.equal(await style('#nav-links','flexDirection'),'row',path+' retained nav');
       } else {
         assert.equal(await style('.app-shell','backgroundColor'),'rgb(245, 248, 250)',path);
       }
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,path+' overflow');
+      if (!['/login','/signup','/forgot-password'].includes(path)) {
+        assert.equal(await style('#app-header','backgroundColor'),'rgb(255, 255, 255)',path+' unified header surface');
+        assert.equal(await page.evaluate(()=>{
+          const header=document.querySelector('#app-header'), nav=document.querySelector('#nav-links');
+          const head=header.getBoundingClientRect(), menu=nav.getBoundingClientRect();
+          return nav.parentElement===header && getComputedStyle(nav).flexDirection==='row' &&
+            Math.abs(head.left)<1 && Math.abs(head.width-innerWidth)<2 &&
+            menu.y>=head.y && menu.bottom<=head.bottom+1 &&
+            !document.querySelector('.workspace-navigation,.admin-sidebar-brand');
+        }),true,path+' has no left sidebar');
+      }
       const heading = page.locator('#view-root h1').first();
       assert(await heading.isVisible(),path+' heading is not visible');
       const hBox=await heading.boundingBox();
@@ -71,7 +82,7 @@ try {
     await page.fill('#login-phone',actor.phone);await page.fill('#login-password','QaTest@2026');await page.click('#btn-login-submit');
     await page.waitForURL('**'+info.home);await check(info.home);
     assert.equal(await style('#app-header','backgroundColor'),'rgb(255, 255, 255)');
-    assert.equal(await style('#nav-links','flexDirection'),width>=1040?'column':'row');
+    assert.equal(await style('#nav-links','flexDirection'),'row');
     const current=page.locator('#nav-links .nav-item[aria-current="page"]');assert.equal(await current.count(),1);
     const [fg,bg]=await current.evaluate(el=>[getComputedStyle(el).color,getComputedStyle(el).backgroundColor].map(rgb=>{
       const channels=rgb.match(/[0-9.]+/g)?.map(Number);

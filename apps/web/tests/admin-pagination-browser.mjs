@@ -56,7 +56,8 @@ try{
       const {page,go,queries,end}=await session(width,1,true);
       await go('/admin/facilities');
       await page.getByRole('heading',{name:'Danh sách cơ sở',exact:true}).waitFor();
-      assert.equal(await page.locator('#nav-links').evaluate((nav)=>getComputedStyle(nav).flexDirection),width>=1040?'column':'row');
+      assert.equal(await page.locator('#nav-links').evaluate((nav)=>
+        nav.parentElement?.id==='app-header' && getComputedStyle(nav).flexDirection==='row'),true);
       await page.waitForFunction(()=>[...document.querySelectorAll('img.admin-nav-icon, .facility-stat-icon img')]
         .every((img)=>img.complete&&img.naturalWidth>0&&img.src.includes('/mayday-assets/')));
       if(process.env.MAYDAY_FACILITY_SCREENSHOT)await page.screenshot({path:`${process.env.MAYDAY_FACILITY_SCREENSHOT}-${width}.png`,animations:'disabled'});

@@ -605,9 +605,15 @@ async function main() {
 
     // Header popovers preserve the current route, and close by focus/Escape/outside click.
     const navGeometry = await dPage.locator('#nav-links .nav-item').evaluateAll(items => items.map(it => {
-      const {left,top,height}=it.getBoundingClientRect();return {left,top,height};
+      const {left,top,width}=it.getBoundingClientRect();return {left,top,width};
     }));
-    assert(navGeometry.length > 1 && navGeometry.every(({left,top},i) => Math.abs(left-navGeometry[0].left)<=1 && (!i || top >= navGeometry[i-1].top+navGeometry[i-1].height-1)), 'Desktop role navigation must have distinct vertically stacked targets');
+    assert(navGeometry.length > 1 && navGeometry.every(({left,top},i) => Math.abs(top-navGeometry[0].top)<=1 && (!i || left >= navGeometry[i-1].left+navGeometry[i-1].width-1)), 'Desktop role navigation must have distinct horizontal targets in one row');
+    assert(await dPage.locator('#nav-links').evaluate(nav=>{
+      const header=nav.closest('#app-header');
+      return !!header && Math.abs(header.getBoundingClientRect().left)<1 &&
+        nav.getBoundingClientRect().top>=header.getBoundingClientRect().top &&
+        !document.querySelector('.workspace-navigation,.admin-sidebar-brand');
+    }),'Navigation must be inside the full-width common header with no left sidebar');
     const beforeBell = dPage.url();
     await dPage.click('#btn-header-notifications');
     await dPage.waitForSelector('#md-notification-preview [data-open-notification]');

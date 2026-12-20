@@ -583,7 +583,7 @@ export async function renderAdminUsersView(root) {
     const sortUnavailable=uRes.ok&&sort&&uRes.sortApplied!==sort;
     if(!uRes.ok||sortUnavailable){
       const results=mounted?root.querySelector('#u-list-body'):root;
-      const message=sortUnavailable?'Máy chủ chưa hỗ trợ cách sắp xếp này. Chọn Mặc định hoặc thử lại sau khi cập nhật máy chủ.':uRes.message;
+      const message=sortUnavailable?'Máy chủ chưa hỗ trợ cách sắp xếp này. Chọn Mới nhất trước hoặc thử lại sau khi cập nhật máy chủ.':uRes.message;
       results.innerHTML=`<div class="card"><div class="inline-notice notice-danger" role="alert">${escapeHtml(message)}</div><button type="button" class="btn btn-outline btn-sm">${sortUnavailable?'Về mặc định':'Thử lại'}</button></div>`;
       results.querySelector('button').onclick=()=>{
         if(sortUnavailable){cache.sort='';cache.page=1;const field=root.querySelector('#u-sort');if(field)field.value='';}
@@ -739,7 +739,7 @@ export async function renderAdminUsersView(root) {
           <div class="field"><label for="u-active">Trạng thái</label><select id="u-active">
             <option value="">Tất cả</option><option value="1" ${cache.active==='1'?'selected':''}>Hoạt động</option>
             <option value="0" ${cache.active==='0'?'selected':''}>Ngừng hoạt động</option></select></div>
-          ${adminSortField('u-sort',cache.sort||'',{dates:[['newest','Tài khoản mới nhất'],['oldest','Tài khoản cũ nhất']]})}
+          ${adminSortField('u-sort',cache.sort||'',{defaultLabel:'Tài khoản mới nhất',dates:[['oldest','Tài khoản cũ nhất']]})}
           <small id="u-search-help" class="field-help">Kết quả tự cập nhật khi bạn nhập hoặc đổi bộ lọc.</small>
           <button type="button" id="u-clear" class="btn btn-outline btn-sm">Xóa bộ lọc</button>
         </form>`)}
@@ -762,8 +762,10 @@ export async function renderAdminUsersView(root) {
             <span>Trang ${cache.page}/${totalPages} (Tổng ${totalUsers})</span>
             <div class="pagination-controls">
               ${pageJumpMarkup('u', cache.page, totalPages)}
-              <button type="button" class="btn btn-outline btn-sm" id="u-prev" ${cache.page <= 1 ? 'disabled' : ''}>Trang trước</button>
-              <button type="button" class="btn btn-outline btn-sm" id="u-next" ${cache.page >= totalPages ? 'disabled' : ''}>Trang sau</button>
+              <span class="pagination-steps">
+                <button type="button" class="btn btn-outline btn-sm" id="u-prev" ${cache.page <= 1 ? 'disabled' : ''}>Trang trước</button>
+                <button type="button" class="btn btn-outline btn-sm" id="u-next" ${cache.page >= totalPages ? 'disabled' : ''}>Trang sau</button>
+              </span>
             </div>
           </div>
         </div>
@@ -1573,7 +1575,7 @@ export async function renderAdminTemplatesListView(root) {
     const sortUnavailable=res.ok&&sort&&res.sortApplied!==sort;
     if (!res.ok||sortUnavailable) {
       const list=mounted?root.querySelector('#tpl-list-results'):root;
-      const message=sortUnavailable?'Máy chủ chưa hỗ trợ cách sắp xếp này. Chọn Mã mẫu hoặc thử lại sau khi cập nhật máy chủ.':res.message;
+      const message=sortUnavailable?'Máy chủ chưa hỗ trợ cách sắp xếp này. Chọn Mới nhất trước hoặc thử lại sau khi cập nhật máy chủ.':res.message;
       list.innerHTML=`<div class="inline-notice notice-danger" role="alert">${escapeHtml(message)}</div><button type="button" class="btn btn-outline">${sortUnavailable?'Về mặc định':'Thử lại'}</button>`;
       const status=document.querySelector('#dialog-root #catalog-match-count');if(status)status.textContent=message;
       list.querySelector('button').onclick=()=>{
@@ -1636,8 +1638,10 @@ export async function renderAdminTemplatesListView(root) {
           <span>Trang ${cache.page}/${totalPages} (Tổng ${total} mẫu)</span>
           <div class="pagination-controls">
             ${pageJumpMarkup('tpl', cache.page, totalPages)}
-            <button type="button" class="btn btn-outline btn-sm" id="tpl-prev" ${cache.page <= 1 ? 'disabled' : ''}>Trang trước</button>
-            <button type="button" class="btn btn-outline btn-sm" id="tpl-next" ${cache.page >= totalPages ? 'disabled' : ''}>Trang sau</button>
+            <span class="pagination-steps">
+              <button type="button" class="btn btn-outline btn-sm" id="tpl-prev" ${cache.page <= 1 ? 'disabled' : ''}>Trang trước</button>
+              <button type="button" class="btn btn-outline btn-sm" id="tpl-next" ${cache.page >= totalPages ? 'disabled' : ''}>Trang sau</button>
+            </span>
           </div>
         </div>
       </div></section>
@@ -1650,7 +1654,7 @@ export async function renderAdminTemplatesListView(root) {
       root.innerHTML=html;focusHeadingOrMain();
       const opener=root.querySelector('#tpl-search-open');
       opener.onclick=()=>openCatalogSearch(opener,{id:'tpl-search',label:'Tìm mẫu khám',value:cache.keyword,sort:cache.sort||'',
-        sortOptions:{defaultLabel:'Mã mẫu',dates:[['newest','Cập nhật mới nhất'],['oldest','Cập nhật cũ nhất']]},count:()=>total+' mẫu phù hợp',
+        sortOptions:{defaultLabel:'Mẫu tạo mới nhất',dates:[['newest','Cập nhật mới nhất'],['oldest','Cập nhật cũ nhất']]},count:()=>total+' mẫu phù hợp',
         change:(value,sort,{immediate})=>{cache.keyword=value;cache.sort=sort;cache.page=1;live.schedule(null,{immediate});}});
     }
 

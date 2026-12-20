@@ -74,7 +74,7 @@
 .ps-lesion-workbench .card-header,.ps-lesion-workbench .page-actions{flex-wrap:wrap;gap:8px}
 @media(max-width:760px){.ps-lesion-workbench .lesion-workspace{grid-template-columns:minmax(0,1fr)}.ps-lesion-workbench .lesion-photo-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .patient-records-pager .page-jump{padding:4px 8px;border:1px solid #c7ded8;border-radius:8px;background:#f3f8f6}
-.patient-records-pager .page-jump input{inline-size:4.5rem;text-align:center;color:#183139;background:#fff}
+.patient-records-pager .page-jump input{color:#183139;background:#fff}
 
 /* Workflow hierarchy: keep the controls beside the results they affect. */
 .view-root .ps-record-header~.ps-record-reminder {

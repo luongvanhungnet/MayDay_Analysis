@@ -178,6 +178,25 @@ try{
   assert(await page.locator('#les-page-next').isDisabled());
   assert(await page.locator('#les-page-go-page').isDisabled());
   assert.equal(await page.locator('#search-fold-les-location-toggle').count(),0);
+  for (const prefix of ['les-page','pt-lesion-locations']) {
+    const prev=page.locator('#'+prefix+'-prev'),next=page.locator('#'+prefix+'-next');
+    const steps=prev.locator('..');
+    const rect=await steps.boundingBox(),a=await prev.boundingBox(),b=await next.boundingBox();
+    assert(Math.abs(a.y-b.y)<1 && a.x+a.width<=b.x, prefix+' buttons must stay side by side');
+    const nav=prev.locator('xpath=ancestor::nav');
+    const bounds=await nav.boundingBox();
+    assert(rect.x>=bounds.x-1 && rect.x+rect.width<=bounds.x+bounds.width+1);
+    const input=await page.locator('#'+prefix+'-page-number').boundingBox();
+    assert(input.width<=55 && input.width>=42, 'compact, usable page-number field');
+  }
+  // Force the narrow-card breakpoint without changing the page's layout elsewhere.
+  const episodeNav=page.locator('#les-page-prev').locator('xpath=ancestor::nav');
+  await episodeNav.evaluate(el=>{el.style.maxInlineSize='240px';});
+  const narrowBefore=await page.locator('#les-page-prev').boundingBox();
+  const narrowAfter=await page.locator('#les-page-next').boundingBox();
+  assert(Math.abs(narrowBefore.y-narrowAfter.y)<1 && narrowAfter.x>narrowBefore.x);
+  assert(await episodeNav.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await episodeNav.evaluate(el=>{el.style.removeProperty('max-inline-size');});
   await page.click('#pt-lesion-locations-next');
   assert.equal(await page.locator('[data-open-loc]').count(),3);
   assert.equal(await page.locator('#loc-part').count(),0);

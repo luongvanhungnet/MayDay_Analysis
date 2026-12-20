@@ -4,7 +4,7 @@ import {bindSearchInput, createLiveSearch, matchesSearch, preserveSearchFocus, s
 import {bindDateRange,clinicDay,dateInRange,dateRangeError,dateRangeMarkup} from '../date-range.js';
 import {doctorDisplay} from './doctor-label.js';
 import {formatMilestone} from './record-timeline.js';
-import { attachListPagination, examDetails, followUpBadge, listPage, listPageControls, patientDemographics } from './patient.js';
+import { attachListPagination, examDetails, followUpBadge, listPage, listPageControls, patientDemographics, sortPatientRows } from './patient.js';
 import {
   apiRequest,
   escapeHtml,
@@ -285,8 +285,10 @@ export async function renderStaffQueueView(root) {
           <span>Trang ${cache.page}/${totalPages} (Tổng ${total} hồ sơ)</span>
           <div class="pagination-controls">
             ${pageJumpMarkup('q', cache.page, totalPages)}
-            <button type="button" class="btn btn-outline btn-sm" id="q-prev" ${cache.page <= 1 ? 'disabled' : ''}>Trang trước</button>
-            <button type="button" class="btn btn-outline btn-sm" id="q-next" ${cache.page >= totalPages ? 'disabled' : ''}>Trang sau</button>
+            <span class="pagination-steps">
+              <button type="button" class="btn btn-outline btn-sm" id="q-prev" ${cache.page <= 1 ? 'disabled' : ''}>Trang trước</button>
+              <button type="button" class="btn btn-outline btn-sm" id="q-next" ${cache.page >= totalPages ? 'disabled' : ''}>Trang sau</button>
+            </span>
           </div>
         </div>
       </div>`;
@@ -467,8 +469,10 @@ export async function renderPatientSearchView(root, { forceReadback = false } = 
               <span>Trang ${cache.results.page}/${cache.results.total_pages} (Tổng ${cache.results.total})</span>
               <div class="pagination-controls">
                 ${pageJumpMarkup('ps', cache.results.page, cache.results.total_pages)}
-                <button type="button" class="btn btn-outline btn-sm" id="ps-prev" ${cache.results.page <= 1 ? 'disabled' : ''}>Trang trước</button>
-                <button type="button" class="btn btn-outline btn-sm" id="ps-next" ${cache.results.page >= cache.results.total_pages ? 'disabled' : ''}>Trang sau</button>
+                <span class="pagination-steps">
+                  <button type="button" class="btn btn-outline btn-sm" id="ps-prev" ${cache.results.page <= 1 ? 'disabled' : ''}>Trang trước</button>
+                  <button type="button" class="btn btn-outline btn-sm" id="ps-next" ${cache.results.page >= cache.results.total_pages ? 'disabled' : ''}>Trang sau</button>
+                </span>
               </div>
             </div>
           `
@@ -758,7 +762,7 @@ export async function renderPatientHistoryView(root, patientId) {
   const matchedPatient = appState.viewCache.patientSearch.results?.items.find(p => String(p.patient_id)===String(patientId));
   const patientName = items[0]?.patient_name || matchedPatient?.full_name || `Bệnh nhân #${patientId}`;
   const doctorHistory = appState.user.role === 'doctor';
-  const latestRecord = items[0];
+  const latestRecord = sortPatientRows(items,'newest',r=>r.exam_started_at||r.exam_date||r.intake_submitted_at||r.created_at)[0];
   const historyInitials = patientName.trim().split(/\s+/).slice(-2).map(x=>Array.from(x)[0]||'').join('').toLocaleUpperCase('vi');
   const cache = appState.viewCache.patientSearch;
   if (cache.history?.patientId !== patientId) cache.history = {patientId,page:1};
@@ -788,14 +792,8 @@ export async function renderPatientHistoryView(root, patientId) {
       box.innerHTML=`<p class="inline-notice notice-danger" role="alert">${escapeHtml(error)}</p>`;
       return;
     }
-    const direction=cache.history.sort==='oldest'?1:-1;
-    const filtered=items.filter(r=>dateInRange(r.exam_date||r.exam_started_at,cache.history.dateRange)&&matchesSearch(cache.history.keyword,formatRecordCode(r.medical_record_id),r.medical_record_id,r.template_id,r.assigned_doctor_name,statusLabel(r.status),examDetails(r)));
-    filtered.sort((a,b)=>{
-      const ad=clinicDay(a.exam_started_at)||clinicDay(a.exam_date)||clinicDay(a.created_at);
-      const bd=clinicDay(b.exam_started_at)||clinicDay(b.exam_date)||clinicDay(b.created_at);
-      if(Boolean(ad)!==Boolean(bd)) return ad?-1:1;
-      return direction*(ad.localeCompare(bd)||Number(a.medical_record_id)-Number(b.medical_record_id));
-    });
+    const filtered=sortPatientRows(items.filter(r=>dateInRange(r.exam_date||r.exam_started_at,cache.history.dateRange)&&matchesSearch(cache.history.keyword,formatRecordCode(r.medical_record_id),r.medical_record_id,r.template_id,r.assigned_doctor_name,statusLabel(r.status),examDetails(r))),cache.history.sort||'newest',
+      r=>r.exam_started_at||r.exam_date||r.intake_submitted_at||r.created_at);
     const page = listPage(filtered,cache.history.page,6);
     cache.history.page = page.current;
     count.textContent=` (${filtered.length})`;

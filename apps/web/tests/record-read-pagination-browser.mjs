@@ -31,7 +31,7 @@ try {
     else if(p==='/api/medical_records/211/answers')data=answers;
     else if(p==='/api/answer-images/1')data=seq(8,i=>({id:i,attachment_id:i,option_value:'Ảnh '+i}));
     else if(p==='/api/image-attachments/record/211')data=seq(25,i=>({attachment_id:i,file_name:'Ảnh hồ sơ '+i}));
-    else if(p==='/api/lab-results/211')data=seq(nLabs,i=>({id:i,test_name:'Xét nghiệm '+i,lab_request_id:100+i}));
+    else if(p==='/api/lab-results/211')data=seq(nLabs,i=>({id:i,test_name:'Xét nghiệm '+i,lab_request_id:100+i,...(nLabs===8?{ordered_on:'2026-12-'+String(i).padStart(2,'0')}:{})}));
     else if(p.startsWith('/api/uas7-scores/week/'))data={items:[]};
     else if(p==='/api/lesion-episodes/record/211')data=seq(6,i=>({episode_id:i,name:'Đợt '+i}));
     else if(/^\/api\/lesion-episodes\/\d+$/.test(p)){
@@ -65,7 +65,8 @@ try {
   assert(await page.locator('#rec-list-labs-next').isDisabled());
   assert(await page.locator('#rec-list-labs-prev').evaluate(el=>el===document.activeElement));
   nLabs=8;await page.click('#btn-orders-reload');await panel.getByText('Xét nghiệm 1',{exact:true}).waitFor();
-  assert.equal(await panel.locator('.list-card').count(),8);assert.equal(await page.locator('#rec-list-labs-next').count(),0);
+  assert.equal(await panel.locator('.list-card').count(),8);assert(await page.locator('#rec-list-labs-next').isDisabled());
+  await panel.locator('.list-card').first().getByText('Xét nghiệm 8',{exact:true}).waitFor();
   await tab('answers');
   assert.equal(await panel.locator('.rec-answer-list dt').count(),10);
   if(!native){assert.equal(await panel.locator('.image-tile').count(),6);await next('answer-images-1');assert.equal(await panel.locator('.image-tile').count(),2);}
@@ -77,7 +78,7 @@ try {
   await tab('images');assert.equal(await panel.locator('.image-tile').count(),12);
   await next('images');await next('images');assert.equal(await panel.locator('.image-tile').count(),1);await panel.locator('[data-view-img="25"]').waitFor();
   await tab('lesions');assert.equal(await panel.locator('.list-card').count(),5);
-  await next('episodes');await panel.getByText('Đợt 6',{exact:true}).waitFor();
+  await panel.locator('.list-card').first().getByText('Đợt 6',{exact:true}).waitFor();
   await panel.locator('[data-rec-location-add="6"]').click();
   const locationDialog=page.getByRole('dialog');
   await locationDialog.locator('select[name="body_part"]').selectOption({label:'Bàn chân trái'});
@@ -87,11 +88,12 @@ try {
   await next('photos-5');assert.equal(await panel.locator('.image-tile').count(),1);await panel.locator('[data-view-img="7"]').waitFor();
   assert(await page.locator('#rec-lesion-from').isHidden());
   await page.click('#search-fold-rec-lesions-toggle');
-  await page.selectOption('#rec-lesion-sort','newest');
-  await panel.locator('.list-card').first().getByText('Đợt 6',{exact:true}).waitFor();
+  assert.equal(await page.inputValue('#rec-lesion-sort'),'newest');
+  await page.selectOption('#rec-lesion-sort','oldest');
+  await panel.locator('.list-card').first().getByText('Đợt 1',{exact:true}).waitFor();
   await page.click('#search-fold-rec-lesions-toggle');
   await page.click('#rec-lesion-reset');
-  await panel.locator('.list-card').first().getByText('Đợt 1',{exact:true}).waitFor();
+  await panel.locator('.list-card').first().getByText('Đợt 6',{exact:true}).waitFor();
   await page.click('#search-fold-rec-lesions-toggle');
   await page.fill('#rec-lesion-from','2026-12-19');
   assert.equal(await panel.locator('#rec-lesion-results .initial-orbit').count(),1);

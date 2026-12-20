@@ -135,8 +135,10 @@ export async function renderOrderTracking(root, kind) {
         `<p class="empty-state">${active(q)?'Không có kết quả phù hợp với bộ lọc.':rx?'Chưa có toa thuốc để theo dõi.':'Chưa có xét nghiệm để theo dõi.'}</p>`)
         +`<nav class="ot-pager" aria-label="Phân trang ${unit}"><span>Trang ${page}/${last}</span>
           ${pageJumpMarkup('ot-feed',page,last)}
-          <button type="button" id="ot-feed-prev" class="btn btn-outline btn-sm" ${page===1?'disabled':''}>Trước</button>
-          <button type="button" id="ot-feed-next" class="btn btn-outline btn-sm" ${page>=last?'disabled':''}>Sau</button></nav>`;
+          <span class="pagination-steps">
+            <button type="button" id="ot-feed-prev" class="btn btn-outline btn-sm" ${page===1?'disabled':''}>Trước</button>
+            <button type="button" id="ot-feed-next" class="btn btn-outline btn-sm" ${page>=last?'disabled':''}>Sau</button>
+          </span></nav>`;
       bindPageJump(box,'ot-feed',target=>schedule(target,true,true));
       byId('ot-feed-prev')?.addEventListener('click',()=>schedule(page-1,true,true));
       byId('ot-feed-next')?.addEventListener('click',()=>schedule(page+1,true,true));

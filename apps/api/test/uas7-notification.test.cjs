@@ -104,5 +104,20 @@ for(const native of [true,false])test(`${native?'native':'compatibility'} UAS7 a
    await db.exec('drop table thongbao');
    assert.equal((await save(patient,'2026-01-09')).daily_score,'2');
   });
+  await t.test('calendar Monday starts at Vietnam midnight, not UTC midnight',async boundary=>{
+   const endpoint='uas7-scores/week/81';
+   const week=start_date=>call(patient,'GET',endpoint,{},start_date?{start_date}:{});
+   boundary.mock.timers.enable({apis:['Date'],now:new Date('2026-12-20T16:59:59Z')});
+   await assert.rejects(week('2026-12-21'),{code:1004});
+   boundary.mock.timers.setTime(Date.parse('2026-12-20T17:00:00Z'));
+   assert.deepEqual((await week('2026-12-21')).items,[]);
+   await assert.rejects(week('2026-12-22'),{code:1004});
+   await assert.rejects(week('2026-12-32'),{code:1004});
+   await assert.rejects(save(patient,'2026-12-22'),{code:1004});
+   const recorded=await save(patient,'2026-12-21');
+   assert.equal(recorded.daily_score,'2');
+   assert.equal((await week()).completed_days,'1');
+   assert.equal((await week('2026-12-21')).completed_days,'1');
+  });
  }finally{pool.query=originalQuery;pool.connect=originalConnect;await db.close();}
 });

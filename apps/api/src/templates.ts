@@ -58,7 +58,7 @@ async function list(c:Context) {
   const foldedName=`lower(translate(normalize(name,NFD),'đĐ\u0300\u0301\u0303\u0309\u0323\u0306\u0302\u031b','dd'))`;
   const codeOrder='code_template COLLATE "C"';
   const updated='coalesce(updated_at,created_at)';
-  const orders:Record<string,string>={'':codeOrder,
+  const orders:Record<string,string>={'':`coalesce(created_at,updated_at) DESC NULLS LAST,${codeOrder}`,
     newest:`${updated} DESC NULLS LAST,${codeOrder}`,oldest:`${updated} ASC NULLS LAST,${codeOrder}`,
     name_asc:`${foldedName} COLLATE "C" ASC NULLS LAST,${codeOrder}`,name_desc:`${foldedName} COLLATE "C" DESC NULLS LAST,${codeOrder}`};
   check(typeof sort==='string'&&Object.hasOwn(orders,sort),1004);

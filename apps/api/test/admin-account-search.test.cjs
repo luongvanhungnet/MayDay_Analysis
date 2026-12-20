@@ -23,10 +23,10 @@ test('admin account search: whole authorized list, exact counts, literal text an
     assert.equal((await get({active:'1'})).total,18);
     await assert.rejects(get({active:'2'}),{code:1004});
     const first=await get({keyword:'do nguyen',limit:8}),second=await get({keyword:'Đỗ NGUYỄN',page:2,limit:8});
-    assert.deepEqual([first.total,first.rows.length,Number(first.rows[0].user_id)],[11,8,9]);
-    assert.deepEqual(second.rows.map(r=>Number(r.user_id)),[17,18,19]);
+    assert.deepEqual([first.total,first.rows.length,Number(first.rows[0].user_id)],[11,8,19]);
+    assert.deepEqual(second.rows.map(r=>Number(r.user_id)),[11,10,9]);
     const subset=await get({keyword:'do nguyen',role_id:2});assert.equal(subset.total,5);
-    assert.deepEqual(subset.rows.map(r=>Number(r.user_id)),[10,12,14,16,18]);
+    assert.deepEqual(subset.rows.map(r=>Number(r.user_id)),[18,16,14,12,10]);
     assert.equal((await get({keyword:'090 000 0019'})).total,1);
     assert.equal((await get({keyword:'0019'})).total,1);
     for(const keyword of ['0020','%', '_', 'không tìm được'])assert.equal((await get({keyword})).total,0);
@@ -43,6 +43,9 @@ test('admin account search: whole authorized list, exact counts, literal text an
     assert.equal((await get({sort:'name_desc',limit:1})).rows[0].user_id,1);
     assert.equal((await get({sort:'newest',limit:1})).rows[0].user_id,19);
     assert.equal((await get({sort:'oldest',limit:1})).rows[0].user_id,1);
+    await db.exec("update taikhoan set thoi_diem_tao='2026-12-20' where ma_tai_khoan=3; update taikhoan set thoi_diem_tao=null where ma_tai_khoan=19;");
+    assert.deepEqual((await get({limit:2})).rows.map(r=>Number(r.user_id)),[3,18]);
+    assert.deepEqual((await get({limit:2,page:2})).rows.map(r=>Number(r.user_id)),[17,16]);
     await assert.rejects(get({sort:'unsupported'}),{code:1004});
     await assert.rejects(get({sort:['oldest','newest']}),{code:1004});
   } finally {pool.query=orig;await db.close();}

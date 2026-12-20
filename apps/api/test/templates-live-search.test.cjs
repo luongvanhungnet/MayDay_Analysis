@@ -26,6 +26,9 @@ test('template search filters authorized latest versions before paging; hidden t
     await assert.rejects(get({keyword:'x'.repeat(101)}),{code:1004});
     await db.exec(`update maubieu set ten_mau='A - Mẫu da liễu',thoi_diem_cap_nhat='2026-08-01' where ma_mau=2;
       update maubieu set thoi_diem_cap_nhat='2026-09-01' where ma_mau=1;`);
+    await db.exec("update maubieu set thoi_diem_tao='2026-06-02' where ma_mau=2; update maubieu set thoi_diem_tao='2026-06-01' where ma_mau=1;");
+    assert.equal((await get({limit:1})).rows[0].code_template,'SKIN_B');
+    assert.equal((await get({limit:1,page:2})).rows[0].code_template,'SKIN_A');
     const byName=await get({sort:'name_asc',keyword:'da lieu',limit:1});
     assert.equal(byName.sort,'name_asc');assert.equal(byName.total,2);
     assert.equal(byName.rows[0].code_template,'SKIN_B');

@@ -1030,8 +1030,10 @@ export async function renderNotificationsView(root, onUnreadChange) {
   const pageControls = () => `<nav class="pagination" aria-label="Phân trang thông báo">
     <span>Trang ${cache.page}</span><div class="pagination-controls">
       ${pageJumpMarkup('noti', cache.page, hasMore ? undefined : cache.page)}
-      <button type="button" class="btn btn-outline btn-sm" id="noti-prev" ${cache.page<=1?'disabled':''}>Trang trước</button>
-      <button type="button" class="btn btn-outline btn-sm" id="noti-next" ${!hasMore?'disabled':''}>Trang sau</button>
+      <span class="pagination-steps">
+        <button type="button" class="btn btn-outline btn-sm" id="noti-prev" ${cache.page<=1?'disabled':''}>Trang trước</button>
+        <button type="button" class="btn btn-outline btn-sm" id="noti-next" ${!hasMore?'disabled':''}>Trang sau</button>
+      </span>
     </div>
     ${pageProbeFailed?'<span class="muted" role="status">Chưa xác định được còn thông báo hay không. Nhấn Tải lại để thử lại.</span>':''}
   </nav>`;

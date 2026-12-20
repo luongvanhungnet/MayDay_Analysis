@@ -325,7 +325,7 @@ export async function accounts(c:Context){
    and ($2::text='' or strpos(${foldedName},$2)>0 or a.ma_tai_khoan::text=$2 or ($3::text<>'' and strpos(n.so_dien_thoai,$3)>0))
    and ($4::boolean is null or a.trang_thai_hoat_dong=$4)`;
  const sort=q.sort??'';
- const orders:Record<string,string>={'':'user_id asc',newest:'a.thoi_diem_tao desc nulls last,user_id asc',
+ const orders:Record<string,string>={'':'a.thoi_diem_tao desc nulls last,user_id desc',newest:'a.thoi_diem_tao desc nulls last,user_id desc',
    oldest:'a.thoi_diem_tao asc nulls last,user_id asc',name_asc:`${foldedName} collate "C" asc nulls last,user_id asc`,
    name_desc:`${foldedName} collate "C" desc nulls last,user_id asc`};
  check(typeof sort==='string'&&Object.hasOwn(orders,sort),1004);

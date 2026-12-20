@@ -690,11 +690,14 @@ table.data-table tr.selected {
   display: flex;
   gap: 6px;
   align-items: center;
+  flex-wrap: wrap;
 }
 
-.page-jump{display:inline-flex;align-items:center;gap:.375rem;flex-wrap:wrap}
-.page-jump input{inline-size:5.25rem;min-inline-size:0}
-.pagination-controls{flex-wrap:wrap}
+/* On narrow cards the two groups may move to separate rows, but the step buttons never split. */
+.page-jump,.pagination-steps{display:inline-flex;align-items:center;gap:6px;flex:none;flex-wrap:nowrap;white-space:nowrap}
+.page-jump input{box-sizing:border-box;inline-size:3.25rem;min-inline-size:0;min-block-size:2rem;padding-inline:.3rem;text-align:center;appearance:textfield}
+.page-jump input::-webkit-inner-spin-button,.page-jump input::-webkit-outer-spin-button{appearance:none;margin:0}
+.pagination-steps .btn{padding-inline:.6rem;white-space:nowrap}
 
 .tabs-bar {
   display: flex;

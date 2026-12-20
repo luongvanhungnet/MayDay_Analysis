@@ -62,9 +62,9 @@ async function readEpisode(c:Context,key:any,write=false){
   return e;
 }
 
-const readPhotos=(key:number)=>sql(`${photoSource} where p.ma_vi_tri_ton_thuong=$1 order by p.thoi_diem_chup desc,p.ma_anh desc`,[key]);
+const readPhotos=(key:number)=>sql(`${photoSource} where p.ma_vi_tri_ton_thuong=$1 order by coalesce(p.thoi_diem_chup,p.thoi_diem_tao) desc nulls last,p.ma_anh desc`,[key]);
 async function readLocations(key:number){
-  const locations=await sql(`${locationSource} where v.ma_dot_ton_thuong_da=$1 order by v.ma_vi_tri_ton_thuong`,[key]);
+  const locations=await sql(`${locationSource} where v.ma_dot_ton_thuong_da=$1 order by v.thoi_diem_tao desc nulls last,v.ma_vi_tri_ton_thuong desc`,[key]);
   return Promise.all(locations.map(async v=>({...v,photos:await readPhotos(Number(v.lesion_location_id))})));
 }
 
@@ -76,11 +76,11 @@ export async function nativeLesions(c:Context){
     check(actor.role==='patient',1009);
     const target=query.medical_record_id==null?null:id(query.medical_record_id);
     return sql(`${episodeSource} where e.ma_benh_nhan=$1 and ($2::bigint is null or e.ma_ho_so_man=$2)
-      and not exists(select 1 from hosobenhan h where h.ma_ho_so=e.ma_ho_so_man and h.trang_thai='cancelled') order by e.ma_dot_ton_thuong_da desc`,[actor.person,target]);
+      and not exists(select 1 from hosobenhan h where h.ma_ho_so=e.ma_ho_so_man and h.trang_thai='cancelled') order by e.thoi_diem_tao desc nulls last,e.ma_dot_ton_thuong_da desc`,[actor.person,target]);
   }
   if(method==='GET'&&episode&&key==='record'){
     await nativeRecord(actor,id(sub));
-    return sql(`${episodeSource} where e.ma_ho_so_man=$1 order by e.ma_dot_ton_thuong_da desc`,[id(sub)]);
+    return sql(`${episodeSource} where e.ma_ho_so_man=$1 order by e.thoi_diem_tao desc nulls last,e.ma_dot_ton_thuong_da desc`,[id(sub)]);
   }
   if(method==='GET'&&!episode&&key==='episode'){
     await readEpisode(c,sub);

@@ -41,7 +41,8 @@ try{
    });
    await page.goto(base+'/login');
    await page.fill('#login-phone',patient.phone);await page.fill('#login-password','FixtureOnly!1');await page.click('#btn-login-submit');
-   await page.locator('[data-rec-card="1"]').waitFor();
+   await page.locator('[data-rec-card="16"]').waitFor();
+   assert.equal(await page.locator('[data-rec-card]').first().getAttribute('data-rec-card'),'16');
    async function dateFilter(prefix,zone,old,newItem){
      const toggle=page.locator('#search-fold-'+(prefix==='pr-date'?'pr':prefix)+'-toggle');
      const field=page.locator('#'+prefix+'-from');
@@ -76,6 +77,7 @@ try{
    await new Promise(r=>setTimeout(r,750));
    assert.equal(await page.locator('#uas-week-results .day-card strong').first().textContent(),latest);
    if(width===390)await page.selectOption('#mob-uas-tab','history');else await page.click('[data-uas-tab=history]');
+   assert.match(await page.locator('#uas-history-results .list-card').first().innerText(),/Tổng 16 điểm/);
    await dateFilter('uas-history','#uas-history-results','.list-card:has-text("Tổng 1 điểm")','.list-card:has-text("Tổng 16 điểm")');
    assert.match(await page.getByRole('navigation',{name:'Phân trang lịch sử UAS7'}).innerText(),/Trang 1\/1/);
    assert(await page.locator('#uas-page-next').isDisabled());
@@ -83,15 +85,16 @@ try{
    assert.equal(await page.locator('#uas-history-results .list-card').count(),0);
    await page.click('#uas-history-reset');await page.locator('#uas-history-results .list-card').first().waitFor();
    assert.equal(await page.inputValue('#uas-history-from'),'');assert.equal(await page.inputValue('#uas-history-to'),'');
-   await page.selectOption('#uas-history-sort','newest');
-   assert.match(await page.locator('#uas-history-results .list-card').first().textContent(),/Tổng 16 điểm/);
-   await page.click('#uas-history-reset');await page.locator('#uas-history-results .list-card').first().waitFor();
-   assert.equal(await page.inputValue('#uas-history-sort'),'default');
+   await page.selectOption('#uas-history-sort','oldest');
    assert.match(await page.locator('#uas-history-results .list-card').first().textContent(),/Tổng 1 điểm/);
+   await page.click('#uas-history-reset');await page.locator('#uas-history-results .list-card').first().waitFor();
+   assert.equal(await page.inputValue('#uas-history-sort'),'newest');
+   assert.match(await page.locator('#uas-history-results .list-card').first().textContent(),/Tổng 16 điểm/);
    assert.match(await page.getByRole('navigation',{name:'Phân trang lịch sử UAS7'}).innerText(),/Trang 1\/2/);
    await page.click('#uas-page-next');
    assert.equal(await page.locator('#uas-history-results .list-card').count(),2);
    await page.locator('[data-nav-path="/patient/tracking/lesions"]').first().evaluate(el=>el.click());
+   assert.equal(await page.locator('[data-preview-episode]').first().getAttribute('data-preview-episode'),'16');
    await dateFilter('les-episode','#les-episode-results','[data-preview-episode="1"]','[data-preview-episode="16"]');
    await page.click('#btn-open-add-ep');
    await page.fill('#ep-name','Nháp đợt');
@@ -101,10 +104,11 @@ try{
    await page.click('#open-add-loc');await page.selectOption('#loc-part','Cẳng tay trái');await page.keyboard.press('Escape');
    assert.equal(await page.locator('#search-fold-les-location-toggle').count(),0);
    assert.equal(await page.locator('#loc-part').count(),0);
-   await page.click('#pt-lesion-locations-next');
+   assert.equal(await page.locator('[data-open-loc]').first().getAttribute('data-open-loc'),'16');
    await page.click('[data-open-loc="16"]');await page.locator('#open-add-photo').waitFor();
    assert.equal(await page.locator('#search-fold-les-photo-toggle').count(),0);
    assert.equal(await page.locator('#lesion-photo-grid [data-lp-view]').count(),6);
+   assert.equal(await page.locator('[data-lp-view]').first().getAttribute('data-lp-view'),'16');
    assert.equal(await page.locator('#lesion-episode-detail').count(),1);
    assert.deepEqual(errs,[]);
    await page.close();

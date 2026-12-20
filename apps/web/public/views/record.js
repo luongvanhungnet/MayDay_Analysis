@@ -37,7 +37,7 @@ import {
   focusHeadingOrMain,
   navigate,
 } from '../router.js';
-import { buildUas7WeekModel, openAuthImageViewer, listPage, listPageControls } from './patient.js';
+import { buildUas7WeekModel, openAuthImageViewer, listPage, listPageControls, sortPatientRows } from './patient.js';
 import { explicitVisitTypeLabel } from './visit-type.js';
 import { bindEncounterForm, renderEncounterSections } from './encounter-form.js';
 import { bindRecordQuestions, recordQuestionProgress, renderRecordQuestions } from './record-progress.js';
@@ -98,7 +98,7 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
   let prescriptionFixture = null;
   let prescriptionSubmittedLocal = null; // In-memory confirmation right after POST /api/prescriptions
   let uas7WeekApi = null;
-  let lesionRange={}, lesionSearchOpen=false, lesionSort='default';
+  let lesionRange={}, lesionSearchOpen=false, lesionSort='newest';
   let lesionEpisodes = [];
   let lesionError = '';
   let recordTabDataLoaded = false;
@@ -1013,7 +1013,7 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
                   <dl class="rec-answer-list">
                     ${entries.map(({ answer: a, meta }) => {
                       const aid = String(a.answer_id || a.id);
-                      const imgs = pageRows('answer-images-'+aid, answerImagesMap.get(aid), 6, 'Phân trang ảnh của câu trả lời');
+                      const imgs = pageRows('answer-images-'+aid, sortPatientRows(answerImagesMap.get(aid)||[],'newest',im=>im.created_at), 6, 'Phân trang ảnh của câu trả lời');
                       const optLabel = a.question_option_id && meta?.question?.options
                         ? meta.question.options.find((o) => Number(o.id) === Number(a.question_option_id))?.option_text
                         : '';
@@ -1046,7 +1046,7 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
         `;
       }
     } else if (activeTab === 'images') {
-      const imagePage = pageRows('images', allLinkedImages, 12, 'Phân trang ảnh hồ sơ');
+      const imagePage = pageRows('images', sortPatientRows(allLinkedImages,'newest',im=>im.created_at), 12, 'Phân trang ảnh hồ sơ');
       tabBodyHtml = `
         <div class="card">
           <div class="card-header">
@@ -1115,14 +1115,7 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
         `;
       }
     } else if (activeTab === 'lesions') {
-      const matchingEpisodes=lesionEpisodes.filter(ep=>dateInRange(ep.created_at,lesionRange));
-      const dayOrder=lesionSort==='oldest'?1:-1;
-      if(lesionSort!=='default')matchingEpisodes.sort((a,b)=>{
-        const lhs=Date.parse(a.created_at),rhs=Date.parse(b.created_at);
-        if(!Number.isFinite(lhs))return Number.isFinite(rhs)?1:0;
-        if(!Number.isFinite(rhs))return -1;
-        return (lhs-rhs)*dayOrder;
-      });
+      const matchingEpisodes=sortPatientRows(lesionEpisodes.filter(ep=>dateInRange(ep.created_at,lesionRange)),lesionSort,ep=>ep.created_at);
       const episodePage = pageRows('episodes', matchingEpisodes, 5, 'Phân trang đợt tổn thương');
       tabBodyHtml = `
         <div class="card">
@@ -1130,12 +1123,12 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
             <h2 class="card-title">Đợt tổn thương gắn với ${escapeHtml(formatRecordCode(record.medical_record_id))}${eligibleTracking && !lesionError ? ' ('+lesionEpisodes.length+')':''}</h2>
             <div class="page-actions">
               ${!lesionError&&eligibleTracking?searchFoldButton('rec-lesions','Tìm đợt tổn thương',lesionSearchOpen):''}
-              ${(lesionRange.from||lesionRange.to||lesionRange.invalid||lesionSort!=='default')?'<button type="button" id="rec-lesion-reset" class="btn btn-outline btn-sm">Bỏ lọc</button>':''}
+              ${(lesionRange.from||lesionRange.to||lesionRange.invalid||lesionSort!=='newest')?'<button type="button" id="rec-lesion-reset" class="btn btn-outline btn-sm">Bỏ lọc</button>':''}
               ${perms.canEditLesions ? '<button type="button" id="btn-rec-lesion-add" class="btn btn-primary btn-sm">Thêm đợt tổn thương</button>' : ''}
             </div>
           </div>
           ${!lesionError&&eligibleTracking?searchFoldPanel('rec-lesions',dateRangeMarkup('rec-lesion',lesionRange,'Ngày tạo đợt')+
-            `<div class="field"><label for="rec-lesion-sort">Sắp xếp</label><select id="rec-lesion-sort"><option value="default">Mặc định</option><option value="newest" ${lesionSort==='newest'?'selected':''}>Mới nhất trước</option><option value="oldest" ${lesionSort==='oldest'?'selected':''}>Cũ nhất trước</option></select></div>`,lesionSearchOpen):''}
+            `<div class="field"><label for="rec-lesion-sort">Sắp xếp</label><select id="rec-lesion-sort"><option value="newest" ${lesionSort==='newest'?'selected':''}>Mới nhất trước</option><option value="oldest" ${lesionSort==='oldest'?'selected':''}>Cũ nhất trước</option></select></div>`,lesionSearchOpen):''}
           <div id="rec-lesion-results">
           ${
             lesionError ? `<div class="inline-notice notice-danger" role="alert">${escapeHtml(lesionError)}</div>` : matchingEpisodes.length === 0
@@ -1144,7 +1137,7 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
                   ${episodePage.rows
                     .map(
                       (ep) => {
-                        const locations = pageRows('locations-'+ep.episode_id, ep.locations, 4, 'Phân trang vị trí của đợt tổn thương');
+                        const locations = pageRows('locations-'+ep.episode_id, sortPatientRows(ep.locations||[],'newest',l=>l.created_at), 4, 'Phân trang vị trí của đợt tổn thương');
                         return `
                     <div class="list-card">
                       <strong class="md-staff-icon-label">${staffRecord ? staffAsset(staffPhotoIcon) : ''}${escapeHtml(ep.name)}</strong>
@@ -1159,7 +1152,7 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
                           : locations.rows
                               .map(
                                 (loc) => {
-                                  const photos = pageRows('photos-'+loc.lesion_location_id, loc.photos, 6, 'Phân trang ảnh tại vị trí tổn thương');
+                                  const photos = pageRows('photos-'+loc.lesion_location_id, sortPatientRows(loc.photos||[],'newest',p=>p.taken_at||p.created_at), 6, 'Phân trang ảnh tại vị trí tổn thương');
                                   return `
                             <div style="margin-top:8px; padding-left:10px; border-left:3px solid var(--color-primary);">
                               <strong>Vị trí: ${escapeHtml(loc.body_part)}</strong> (${(loc.photos || []).length} ảnh)
@@ -1207,11 +1200,12 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
       // A linked order can be on a later page. Select it once, never trap the
       // user on that page when they use Previous/Next after opening the link.
       const linked = related;
+      const orderedLabs=sortPatientRows(labResults,'newest',row=>row.ordered_on||row.created_at);
       if (activeTab === 'labs' && !pageNumbers.has('labs') && String(linked?.recordId)===recKey && linked?.tab==='labs' && linked.itemId) {
-        const index = labResults.findIndex(row => String(row.lab_request_id)===String(linked.itemId));
+        const index = orderedLabs.findIndex(row => String(row.lab_request_id)===String(linked.itemId));
         if (index >= 0) pageNumbers.set('labs', Math.floor(index/labSize)+1);
       }
-      const labsPage = activeTab === 'labs' ? pageRows('labs', labResults, labSize, 'Phân trang kết quả xét nghiệm') : null;
+      const labsPage = activeTab === 'labs' ? pageRows('labs', orderedLabs, labSize, 'Phân trang kết quả xét nghiệm') : null;
       const latestRx = prescriptionSubmittedLocal || prescriptionFixture;
       const targetRx = related?.tab === 'prescriptions' && related.itemId;
       const targetLab = related?.tab === 'labs' && related.itemId;
@@ -1873,7 +1867,7 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
         void recordLesionSearch.schedule({box:root.querySelector('#rec-lesion-results')},{immediate:true});
     });
     root.querySelector('#rec-lesion-reset')?.addEventListener('click',()=>{
-      lesionSort='default';
+      lesionSort='newest';
       root.querySelector('#search-fold-rec-lesions-toggle')?.focus();
       root.querySelector('#rec-lesion-clear')?.click();
     });

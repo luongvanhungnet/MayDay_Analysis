@@ -39,7 +39,7 @@ export async function nativeTemplateStudio(c:Context){
     // Doctors can browse active shared clinical templates, but can mutate only their own.
     const scope="($1::boolean OR ma_nguoi_tao=$2 OR (trang_thai='DANG_DUNG' AND pham_vi_chia_se='CONG_KHAI'))";
     const readable=`select ${columns},($1::boolean OR coalesce(ma_nguoi_tao=$2,false)) as can_edit from maubieu where loai_mau='BENH_AN' and ${scope}`;
-    if(!key)return sql(readable+' order by ma_code,phien_ban desc',[admin,actor.person]);
+    if(!key)return sql(readable+' order by coalesce(thoi_diem_tao,thoi_diem_cap_nhat) desc nulls last,ma_mau desc',[admin,actor.person]);
     const t=await one(readable+' and ma_mau=$3',[admin,actor.person,id(key)]);
     check(t,9992);
     return {...t,sections:await nativeTemplateSections(t.id)};

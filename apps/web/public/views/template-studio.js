@@ -153,7 +153,7 @@ export async function renderTemplateStudio(root,{startId=null,back=null}={}) {
       };
       const live=createLiveSearch({pending(){out.innerHTML=searchSpinner();},run(q,{isCurrent}){if(isCurrent()&&out.isConnected)draw(q);}});
       const search=root.querySelector('#studio-search-open');
-      search.onclick=()=>openCatalogSearch(search,{id:'studio-search',label:'Tìm mẫu khám',value:keyword,sort:catalogSort,sortOptions:{defaultLabel:'Mã mẫu'},
+      search.onclick=()=>openCatalogSearch(search,{id:'studio-search',label:'Tìm mẫu khám',value:keyword,sort:catalogSort,sortOptions:{defaultLabel:'Mẫu tạo mới nhất'},
         count:()=>matchCount+' mẫu phù hợp',change:(value,sort,{immediate})=>{keyword=value.trim();catalogSort=sort;catalogPage=1;live.schedule(keyword,{immediate});}});
       draw(keyword);
       const create=root.querySelector('#studio-open-create');

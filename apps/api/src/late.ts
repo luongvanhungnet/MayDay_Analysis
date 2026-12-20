@@ -148,14 +148,15 @@ async function orders(c:Context){
       from chitietdonthuoc i left join thuoc t using(ma_thuoc) where i.ma_don_thuoc=d.ma_don_thuoc),'[]') as items
     from donthuoc d left join taikhoan u on u.ma_tai_khoan=d.created_by left join nguoi n using(ma_nguoi)
     where d.ma_ho_so=$1 and ($2::bigint is null or (d.ma_don_thuoc=$2 and d.trang_thai_don is distinct from 'HUY'))
-    order by d.ma_don_thuoc desc`,r.ma_ho_so);
+    order by d.thoi_diem_tao desc nulls last,d.ma_don_thuoc desc`,r.ma_ho_so);
  }
  if(key==='lab-results'&&m==='GET'){
  const r=await record(c,k)
  return sql(`select i.id,i.test_name,i.lab_request_id,v.result_value,v.unit,v.reference_range,v.note,
     ((to_jsonb(p)->>'created_at')::timestamptz at time zone 'Asia/Ho_Chi_Minh')::date::text as ordered_on
     from ${compatibleLabSource}
-      left join lab_results v on v.lab_request_item_id=i.id where p.medical_record_id=$1 order by i.id`,[r.ma_ho_so]);
+      left join lab_results v on v.lab_request_item_id=i.id where p.medical_record_id=$1
+    order by (to_jsonb(p)->>'created_at')::timestamptz desc nulls last,p.id desc,i.id`,[r.ma_ho_so]);
  }
  check(m==='POST'&&!k&&key!=='lab-results',9992);check(a.role==='doctor',1009)
  required(b,'medical_record_id','items')
@@ -181,9 +182,16 @@ async function orders(c:Context){
  return {medical_record_id:rid,created_by:a.id,...(rx?{prescription_id:row.id}:{id:row.id,status:'pending',items})}
  })
 }
-function dateString(value:any){
+const uas7ClinicCalendar=new Intl.DateTimeFormat('en-CA',{
+ timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit',
+});
+function uas7ClinicDate(){
+ const fields=Object.fromEntries(uas7ClinicCalendar.formatToParts(new Date()).map(part=>[part.type,part.value]));
+ return `${fields.year}-${fields.month}-${fields.day}`;
+}
+function dateString(value:any,today=new Date().toISOString().slice(0,10)){
  check(typeof value==='string',1003)
- check(/^\d{4}-\d\d-\d\d$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value&&Date.parse(value)<=Date.now())
+ check(/^\d{4}-\d\d-\d\d$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value&&value<=today)
  return value
 }
 async function scores(c:Context){
@@ -211,7 +219,7 @@ async function scores(c:Context){
  for(const val of [b.iss7,b.hss7]){
  check(typeof val==='string',1003);check(/^[0-3]$/.test(val))
  }
- const scoreDate=dateString(b.score_date)
+ const scoreDate=dateString(b.score_date,uas7ClinicDate())
  const values=[native?r.ma_benh_nhan:a.person,r.loai_benh_an==='MAN'?r.ma_ho_so:null,scoreDate,b.iss7,b.hss7];
  const row=native?await one(`insert into nhatkyuashangngay(ma_benh_nhan,ma_ho_so_man,ngay_cham_diem,diem_ngua_iss,diem_san_phu_hss)
    values($1,$2,$3,$4,$5) on conflict do nothing returning ${fields}`,values):
@@ -223,9 +231,10 @@ async function scores(c:Context){
  check(m==='GET'&&['week','patient'].includes(k),9992)
  const owner=await one("select ma_nguoi from taikhoan a where ma_tai_khoan=$1 and to_jsonb(a)->>'deleted_at' is null",[id(v)])
  check(owner,9992);await (native?nativePatientAccess:assertPatientScope)(a,Number(v))
- const start=q.start_date?dateString(q.start_date):null
+ const today=uas7ClinicDate();
+ const start=q.start_date?dateString(q.start_date,today):null;
  const active=native?`trang_thai_ngay='HOP_LE' and not exists(select 1 from hosobenhan h where h.ma_ho_so=ma_ho_so_man and h.trang_thai='cancelled')`:'archived_at is null';
- const rawItems=(await sql('select '+fields+' from nhatkyuashangngay where ma_benh_nhan=$1 and '+active+' '+(k==='week'?'and ngay_cham_diem between coalesce($2::date,current_date-6) and coalesce($2::date+6,current_date)':'')+' order by ngay_cham_diem desc',k==='week'?[owner.ma_nguoi,start]:[owner.ma_nguoi])).map(row=>({...row,patient_id:String(v)}))
+ const rawItems=(await sql('select '+fields+' from nhatkyuashangngay where ma_benh_nhan=$1 and '+active+' '+(k==='week'?'and ngay_cham_diem between coalesce($2::date,$3::date-6) and coalesce($2::date+6,$3::date)':'')+' order by ngay_cham_diem desc',k==='week'?[owner.ma_nguoi,start,today]:[owner.ma_nguoi])).map(row=>({...row,patient_id:String(v)}))
  let items=rawItems
  if(a.role==='doctor'||a.role==='nurse'){
   const scoped:any[]=[]
@@ -290,14 +299,14 @@ async function attachments(c:Context){
   const r=native?await nativeRecord(a,id(v)):await record(c,v);
   const uploader=!native&&a.role==='patient'?a.id:null;
   return sql(`select ${fileCols} from tepdinhkem where ma_ho_so=$1 and dinh_dang_tep in ('image/jpeg','image/png','image/webp')
-    and ($2::bigint is null or ma_tai_khoan=$2) order by ma_tep_dinh_kem desc`,[r.ma_ho_so,uploader]);
+    and ($2::bigint is null or ma_tai_khoan=$2) order by thoi_diem_tao desc nulls last,ma_tep_dinh_kem desc`,[r.ma_ho_so,uploader]);
  }
  if(m==='GET'&&k==='user'){
  const uid=id(v);mayRead(c,uid)
  check(await one("select 1 from taikhoan a where ma_tai_khoan=$1 and to_jsonb(a)->>'deleted_at' is null",[uid]),9992)
  await (native?nativePatientAccess:assertPatientScope)(a,uid)
  const rows=await sql('select ma_tep_dinh_kem,ma_tai_khoan,ma_ho_so,'+fileCols+' from tepdinhkem where ma_tai_khoan=$1'+
-   (native?" and dinh_dang_tep in ('image/jpeg','image/png','image/webp')":'')+' order by ma_tep_dinh_kem desc',[uid])
+   (native?" and dinh_dang_tep in ('image/jpeg','image/png','image/webp')":'')+' order by thoi_diem_tao desc nulls last,ma_tep_dinh_kem desc',[uid])
  const out:any[]=[]
  for(const row of rows){
   if(a.role==='doctor'||a.role==='nurse'){
@@ -351,7 +360,7 @@ async function answerImages(c:Context){
  const aid=id(m==='POST'?b.answer_id:link?.answer_id??k)
  const ans=await one('select * from answers where answer_id=$1',[aid]);check(ans,9992)
  const r=await record(c,ans.medical_record_id,m!=='GET')
- if(m==='GET')return sql('select i.id::text,i.answer_id::text,i.attachment_id::text,i.option_value,t.duong_dan_url file_url,i.created_at from answer_images i join tepdinhkem t on t.ma_tep_dinh_kem=i.attachment_id where i.answer_id=$1 order by i.id',[aid])
+ if(m==='GET')return sql('select i.id::text,i.answer_id::text,i.attachment_id::text,i.option_value,t.duong_dan_url file_url,i.created_at from answer_images i join tepdinhkem t on t.ma_tep_dinh_kem=i.attachment_id where i.answer_id=$1 order by i.created_at desc nulls last,i.id desc',[aid])
  if(m==='DELETE'){await sql('delete from answer_images where id=$1',[link.id]);return {}}
  const items=k==='bulk'?b.attachments:[b]
  check(Array.isArray(items),1003);check(items.length);check(items.length<=10,1008)
@@ -406,11 +415,11 @@ async function episode(c:Context,key:any,write=false){
  check(row,9992);await record(c,row.medical_record_id,write);return unpack(row)
 }
 async function locations(ep:any){
- const list=await sql(locSelect+'where ma_dot_ton_thuong_da=$1 order by thoi_diem_tao,ma_vi_tri_ton_thuong',[ep])
+ const list=await sql(locSelect+'where ma_dot_ton_thuong_da=$1 order by thoi_diem_tao desc nulls last,ma_vi_tri_ton_thuong desc',[ep])
  return Promise.all(list.map(async x=>({...unpack(x),photos:await photos(x.lesion_location_id)})))
 }
 async function photos(loc:any){
- return (await sql(photoSelect+'where p.ma_vi_tri_ton_thuong=$1 order by p.thoi_diem_chup desc,p.ma_anh desc',[loc])).map(unpack)
+ return (await sql(photoSelect+'where p.ma_vi_tri_ton_thuong=$1 order by coalesce(p.thoi_diem_chup,p.thoi_diem_tao) desc nulls last,p.ma_anh desc',[loc])).map(unpack)
 }
 async function lesions(c:Context){
  const {parts:[key,k,v],method:m,body:b,actor:a,query:q}=c
@@ -426,7 +435,7 @@ async function lesions(c:Context){
  }else await record(c,key)
  }
  const active=" and exists(select 1 from hosobenhan h where h.ma_ho_so=coalesce(e.ma_ho_so,e.ma_ho_so_man) and h.deleted_at is null)"
- const rows=await sql(episodeSelect+(rid!=null?'where coalesce(e.ma_ho_so,e.ma_ho_so_man)=$1':'where e.ma_benh_nhan=$1')+active+' order by e.thoi_diem_tao desc,e.ma_dot_ton_thuong_da desc',[rid??a.person])
+ const rows=await sql(episodeSelect+(rid!=null?'where coalesce(e.ma_ho_so,e.ma_ho_so_man)=$1':'where e.ma_benh_nhan=$1')+active+' order by e.thoi_diem_tao desc nulls last,e.ma_dot_ton_thuong_da desc',[rid??a.person])
  return rows.map(unpack)
  }
  if(m==='GET'&&k==='episode'&&!ep){await episode(c,v);return locations(v)}

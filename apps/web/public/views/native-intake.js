@@ -58,6 +58,15 @@ export async function renderNativeIntake(root) {
       <div id="native-template-field" class="field">
       <label for="native-intake-template">Mẫu khám</label>
       <select id="native-intake-template" required>${templates.length ? templates.map((t) => `<option value="${escapeHtml(t.code)}">${escapeHtml(t.name)}</option>`).join('') : '<option value="">Chưa có mẫu</option>'}</select></div></div>
+      <section id="native-selected-template" class="care-panel" aria-labelledby="native-selected-title">
+        <h2 id="native-selected-title">Câu hỏi theo mẫu khám</h2>
+        <p class="muted">Xem trước bộ câu hỏi của mẫu đã chọn. Bác sĩ điền bộ này sau khi tiếp nhận hồ sơ.</p>
+        <p id="native-template-status" role="status" aria-live="polite"></p>
+        <div id="native-template-preview"></div>
+        <button type="button" id="native-template-retry" class="btn btn-outline btn-sm" hidden>Thử tải lại câu hỏi</button>
+      </section>
+      <h2 class="care-intake-screening-title">Câu hỏi tiếp nhận</h2>
+      <p class="muted">Bộ câu hỏi chung được lưu riêng khi gửi phiếu.</p>
       <nav class="care-intake-jump" aria-label="Phần trong phiếu tiếp nhận">${(screening.phan||[]).map((section, si) => `<button type="button" class="btn btn-outline btn-sm" data-intake-jump="${si}">${si+1}. ${escapeHtml(section.tieu_de)}</button>`).join('')}</nav>
       ${(screening.phan||[]).map((section, si) => `<fieldset class="care-section" id="intake-section-${si}" tabindex="-1"><legend><span class="care-kicker">Phần ${si + 1}</span>${escapeHtml(section.tieu_de)}</legend><div class="care-input-grid">${section.cau_hoi.map((q, qi) =>
         `<fieldset class="field" data-question-key="${si}:${qi}"><legend>${escapeHtml(q.noi_dung)}${q.bat_buoc && !q.dieu_kien_hien_thi ? ' *' : ''}</legend>${input(q)}</fieldset>`) .join('')}</div></fieldset>`).join('')}
@@ -74,10 +83,64 @@ export async function renderNativeIntake(root) {
   }));
   const recordType = form.querySelector('#native-record-type');
   const template = form.querySelector('#native-intake-template');
-  recordType?.addEventListener('change', () => {
-    template.required = recordType.value === 'TUY_CHINH';
-    form.querySelector('#native-template-field').hidden = !template.required;
-  });
+  const selectedPanel = form.querySelector('#native-selected-template');
+  const status = form.querySelector('#native-template-status');
+  const preview = form.querySelector('#native-template-preview');
+  const retry = form.querySelector('#native-template-retry');
+  const button = form.querySelector('#btn-native-intake-send');
+  const error = form.querySelector('#native-intake-error');
+  const usesTemplate = () => !recordType || recordType.value === 'TUY_CHINH';
+  let loadId = 0, loaded = null, submitting = false;
+  const syncSendButton = () => {
+    button.disabled = submitting || (usesTemplate() && (!loaded || loaded.code !== template.value));
+  };
+  const loadTemplate = async () => {
+    const current = ++loadId;
+    const uses = usesTemplate(), code = template.value;
+    loaded = null;
+    template.required = uses;
+    template.disabled = submitting || !uses;
+    form.querySelector('#native-template-field').hidden = !uses;
+    selectedPanel.hidden = !uses;
+    preview.replaceChildren();
+    status.textContent = uses && !code ? 'Chưa có mẫu khám đang sử dụng.' : '';
+    retry.hidden = true;
+    preview.removeAttribute('aria-busy');
+    syncSendButton();
+    if (!uses || !code) return;
+    status.textContent = 'Đang tải câu hỏi của mẫu đã chọn…';
+    preview.setAttribute('aria-busy','true');
+    const query = new URLSearchParams({template_code:code});
+    if (patient) query.set('patient_id',String(patient));
+    let response;
+    try {response = await apiRequest(`${path}?${query}`);} catch {}
+    if (current !== loadId || !form.isConnected || !usesTemplate() || template.value !== code) return;
+    preview.removeAttribute('aria-busy');
+    const data = response?.data;
+    const sections = response?.ok && data?.code === code && data.id != null &&
+      Array.isArray(data.sections) ? data.sections.filter(s=>s.questions?.length) : [];
+    if (!sections.length) {
+      status.textContent = response?.ok ? 'Mẫu này chưa có câu hỏi có thể hiển thị.' : 'Không tải được câu hỏi của mẫu đã chọn.';
+      retry.hidden = false;
+      return;
+    }
+    loaded = data;
+    const count = sections.reduce((sum,s)=>sum+s.questions.length,0);
+    status.textContent = `${data.name} · ${count} câu hỏi`;
+    preview.innerHTML = sections.map((section,i) => `<details class="care-section"${i===0?' open':''}>
+      <summary>${escapeHtml(section.title)} · ${section.questions.length} câu</summary>
+      <ol>${section.questions.map(q=>`<li><strong>${escapeHtml(q.question_text)}</strong>
+        ${[true,1,'1','true'].includes(q.is_required)?'<small> · Bắt buộc</small>':''}
+        ${q.parent_question_id||q.visibility?'<small> · Theo câu trả lời trước</small>':''}
+        ${q.unit?`<small> · ${escapeHtml(q.unit)}</small>`:''}
+        ${q.options?.length?`<div class="muted">${q.options.map(o=>escapeHtml(o.option_text)).join(' · ')}</div>`:''}
+      </li>`).join('')}</ol></details>`).join('');
+    syncSendButton();
+  };
+  const changeTemplate = () => {dirty = true; error.hidden = true; void loadTemplate();};
+  recordType?.addEventListener('change',changeTemplate);
+  template.addEventListener('change',changeTemplate);
+  retry.addEventListener('click',()=>void loadTemplate());
   const summary = form.querySelector('#intake-check-summary');
   const meter = form.querySelector('#intake-check-meter');
   const list = form.querySelector('#intake-check-list');
@@ -118,11 +181,11 @@ export async function renderNativeIntake(root) {
   };
   form.addEventListener('input', () => {dirty = true; updateChecklist();});
   form.addEventListener('change', updateChecklist);
+  void loadTemplate();
   updateChecklist();
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const button = form.querySelector('#btn-native-intake-send');
-    const error = form.querySelector('#native-intake-error');
+    if (submitting || (usesTemplate() && loaded?.code !== template.value)) return;
     const data = new FormData(form);
     const answers = {};
     for (const q of screening.phan.flatMap((s) => s.cau_hoi)) {
@@ -130,14 +193,25 @@ export async function renderNativeIntake(root) {
       if (!values.length) continue;
       answers[q.ma_code] = q.loai === 'CHON_NHIEU' ? values : q.loai === 'SO' ? Number(values[0]) : q.loai === 'CO_KHONG' ? values[0] === 'true' : values[0].trim();
     }
-    button.disabled = true;
+    submitting = true;
+    syncSendButton();
+    template.disabled = true;
+    if (recordType) recordType.disabled = true;
     error.hidden = true;
-    const result = await apiRequest(path,{method:'POST',body:{template_id:template.value,record_type:recordType?.value,
-      screening_version:screening.ma_mau,screening_answers:answers,
-      ...(patient ? {patient_id:patient,patient_phone:form.querySelector('#native-patient-phone').value.trim()} : {})}});
-    button.disabled = false;
+    let result;
+    try {
+      result = await apiRequest(path,{method:'POST',body:{
+        ...(usesTemplate() ? {template_id:loaded.code,template_version:loaded.id} : {}),
+        record_type:recordType?.value,screening_version:screening.ma_mau,screening_answers:answers,
+        ...(patient ? {patient_id:patient,patient_phone:form.querySelector('#native-patient-phone').value.trim()} : {})}});
+    } catch {result = {ok:false,message:'Không gửi được phiếu. Vui lòng thử lại.'};}
+    submitting = false;
+    template.disabled = !usesTemplate();
+    if (recordType) recordType.disabled = false;
+    syncSendButton();
     if (!result.ok) {
-      error.textContent = result.code === 1010 ? 'Bệnh nhân đã có phiếu chờ tiếp nhận hoặc bộ câu hỏi đã thay đổi. Vui lòng kiểm tra lại trước khi gửi.' : result.message;
+      if (String(result.code) === '1010' && usesTemplate()) void loadTemplate();
+      error.textContent = String(result.code) === '1010' ? 'Bệnh nhân đã có phiếu chờ tiếp nhận hoặc mẫu câu hỏi đã thay đổi. Vui lòng kiểm tra lại trước khi gửi.' : result.message;
       error.hidden = false;
       return;
     }

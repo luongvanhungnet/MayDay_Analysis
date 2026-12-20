@@ -44,9 +44,16 @@ try{
   assert(await pg.locator('#pr-date-from').isHidden());
   assert(await pg.locator('#pr-search').isHidden());
   const pageControl=await pg.locator('#pr-page-number').boundingBox(), firstRecord=await pg.locator('[data-rec-card="1"]').boundingBox();
+  const previousPage=pg.getByRole('button',{name:'Trang trước',exact:true});
+  const nextPage=pg.getByRole('button',{name:'Trang sau',exact:true});
+  assert(await previousPage.isDisabled());
+  assert.equal(await previousPage.innerText(),'Trang trước');
+  assert.equal(await nextPage.innerText(),'Trang sau');
+  assert((await previousPage.boundingBox()).x < pageControl.x && pageControl.x < (await nextPage.boundingBox()).x);
   assert(pageControl.y<firstRecord.y && (width!==1440 || pageControl.y<900));
-  await pg.fill('#pr-page-number','3');await pg.click('#pr-go-page');await pg.locator('[data-rec-card="13"]').waitFor();
-  await pg.fill('#pr-page-number','99');await pg.click('#pr-go-page');assert.equal(await pg.locator('#pr-page-number').evaluate(e=>e.validity.rangeOverflow),true);assert(await pg.locator('[data-rec-card="13"]').isVisible());
+  await pg.fill('#pr-page-number','3');await pg.press('#pr-page-number','Enter');await pg.locator('[data-rec-card="13"]').waitFor();
+  await pg.fill('#pr-page-number','99');await pg.press('#pr-page-number','Enter');assert.equal(await pg.locator('#pr-page-number').evaluate(e=>e.validity.rangeOverflow),true);assert(await pg.locator('[data-rec-card="13"]').isVisible());
+  await pg.press('#pr-page-number','Escape');assert.equal(await pg.inputValue('#pr-page-number'),'3');
   await pg.fill('#pr-page-number','2');await pg.press('#pr-page-number','Enter');await pg.locator('[data-rec-card="7"]').waitFor();
   await pg.locator('#search-fold-pr-toggle').press('Enter');
   assert.equal(await pg.locator('#pr-search').evaluate(el=>el===document.activeElement),true);

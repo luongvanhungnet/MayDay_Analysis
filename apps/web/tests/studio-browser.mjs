@@ -8,7 +8,7 @@ await new Promise(r=>web.listen(0,'127.0.0.1',r));
 const chromiumPath=process.env.CHROMIUM_EXECUTABLE_PATH;
 const browser=await chromium.launch({...(chromiumPath?{executablePath:chromiumPath}:{}),headless:true});
 try {
- for(const width of [1440,390]){
+ for(const width of process.argv.includes('--desktop-only')?[1440]:[1440,390]){
   const page=await browser.newPage({viewport:{width,height:900}});page.setDefaultTimeout(5500);
   const writes=[];let template;
   const doctor={user_id:3,role_id:2,full_name:'Bác sĩ mẫu',phone:'0900000003',is_active:1};
@@ -24,7 +24,7 @@ try {
     else {
      const body=req.postDataJSON();writes.push(body);
      if(body.code==='TRUNG_MA') code=9996;
-     else {template={...body,id:55,version:1,status:'NHAP',sections:[{section_id:1,title:'Phần thử',questions:[]}]};data=template;}
+     else {template={...body,id:55,version:1,status:'NHAP',can_edit:true,sections:[{section_id:1,title:'Phần thử',questions:[]}]};data=template;}
     }
    } else if(path==='/api/templates/studio/55') data=template;
    else if(path==='/api/templates/studio/55/questions'){writes.push(req.postDataJSON());data={id:22};}

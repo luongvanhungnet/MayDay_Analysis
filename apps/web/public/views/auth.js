@@ -1,4 +1,4 @@
-import {bindPageJump, pageJumpMarkup} from '../page-jump.js';
+import {bindPageJump, paginationControls} from '../page-jump.js';
 import { createLiveSearch, searchSpinner } from '../live-search.js';
 import { bindDateRange, dateRangeMarkup } from '../date-range.js';
 import { searchFoldButton, searchFoldPanel, bindSearchFold } from '../search-fold.js';
@@ -1028,11 +1028,7 @@ export async function renderNotificationsView(root, onUnreadChange) {
   }
 
   const pageControls = () => `<nav class="pagination" aria-label="Phân trang thông báo">
-    <span>Trang ${cache.page}</span><div class="pagination-controls">
-      ${pageJumpMarkup('noti', cache.page, hasMore ? undefined : cache.page)}
-      <button type="button" class="btn btn-outline btn-sm" id="noti-prev" ${cache.page<=1?'disabled':''}>Trang trước</button>
-      <button type="button" class="btn btn-outline btn-sm" id="noti-next" ${!hasMore?'disabled':''}>Trang sau</button>
-    </div>
+    <span>Trang ${cache.page}</span>${paginationControls('noti', cache.page, hasMore ? undefined : cache.page, hasMore)}
     ${pageProbeFailed?'<span class="muted" role="status">Chưa xác định được còn thông báo hay không. Nhấn Tải lại để thử lại.</span>':''}
   </nav>`;
 

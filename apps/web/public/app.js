@@ -154,7 +154,7 @@ function sectionLabel(path) {
   if (path.startsWith('/patient/tracking/')) return 'Theo dõi';
   if (path.startsWith('/staff/patients/')) return 'Lịch sử khám';
   if (path.startsWith('/admin/templates/')) return 'Chi tiết mẫu';
-  return ({ '/patient/overview':'Tổng quan', '/patient/records':'Hồ sơ của tôi', '/staff/queue':'Tiếp nhận', '/library':'Hình ảnh',
+  return ({ '/patient/overview':'Tổng quan', '/patient/records':'Hồ sơ của tôi', '/staff/queue':'Hàng đợi khám', '/library':'Hình ảnh',
     '/notifications':'Hộp thư', '/profile':'Tài khoản', '/admin/overview':'Tổng quan', '/admin/facilities':'Tổ chức',
     '/admin/users':'Tài khoản', '/admin/roles':'Phân quyền', '/admin/templates':'Biểu mẫu',
     '/staff/templates':'Biểu mẫu', '/staff/patients':'Bệnh nhân' })[path] || 'Chi tiết';
@@ -210,8 +210,12 @@ function syncHeader(currentPath) {
   const navScrollLeft = navLinksEl.scrollLeft;
   const underRecord = /^\/records\/[^/]+(?:\/doctor)?$/.test(currentPath);
   const recordOrigin = underRecord ? getCurrentOrigin() : null;
-  const inPatientHistory = recordOrigin?.type === 'patient-history' || recordOrigin?.path?.startsWith('/staff/patients/');
-  const fallbackActive = underRecord ? (user.role==='patient' ? '/patient/records' : inPatientHistory && items.some(it=>it.path==='/staff/patients') ? '/staff/patients' : '/staff/queue') : '';
+  const inPatientHistory = ['patient-history','patient-search'].includes(recordOrigin?.type) || recordOrigin?.path?.startsWith('/staff/patients/');
+  const inOrderTracking = recordOrigin?.type === 'order-tracking' && items.some(it=>it.path===recordOrigin.path);
+  const adminPatientHistory = user.role === 'admin' && currentPath.startsWith('/staff/patients/');
+  const fallbackActive = inOrderTracking ? recordOrigin.path : adminPatientHistory ? '/staff/queue' : underRecord
+    ? (user.role==='patient' ? '/patient/records' : inPatientHistory && items.some(it=>it.path==='/staff/patients') ? '/staff/patients' : '/staff/queue')
+    : '';
   navLinksEl.innerHTML = items
     .map((it) => {
       const parentActive = fallbackActive === it.path;

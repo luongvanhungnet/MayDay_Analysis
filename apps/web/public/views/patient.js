@@ -1,6 +1,6 @@
 import {openAuthImageViewer} from './image-viewer.js';
 import {searchFoldButton,searchFoldPanel,bindSearchFold} from '../search-fold.js';
-import {bindPageJump, pageJumpMarkup} from '../page-jump.js';
+import {bindPageJump, paginationControls} from '../page-jump.js';
 import { explicitVisitTypeLabel } from './visit-type.js';
 import { publicTemplateLabel } from './intake-template-label.js';
 import {doctorDisplay} from './doctor-label.js';
@@ -58,16 +58,18 @@ export function displayDate(value) {
   return `${day}/${month}/${year}`;
 }
 
-export function patientDemographics(record) {
+export function patientDemographics(record,{knownOnly=false}={}) {
   const year = Number(record.patient_year_of_birth ?? record.year_of_birth);
   const currentYear = Number(clinicDateKey().slice(0,4));
   const reportedAge = Number(record.patient_age ?? record.age ?? NaN);
   const knownAge = Number.isInteger(reportedAge) && reportedAge >= 0 && reportedAge <= 130;
   const birthText = Number.isInteger(year) && year >= 1900 && year <= currentYear
     ? `Sinh năm ${year} · ${knownAge ? reportedAge : `khoảng ${currentYear - year}`} tuổi`
-    : knownAge ? `${reportedAge} tuổi · Chưa cập nhật năm sinh` : 'Chưa cập nhật năm sinh';
+    : knownAge ? `${reportedAge} tuổi${knownOnly?'':' · Chưa cập nhật năm sinh'}` : knownOnly ? '' : 'Chưa cập nhật năm sinh';
   const gender = record.patient_gender ?? record.gender;
-  return `${genderLabel(({Nam:'male',Nu:'female',Khac:'other'})[gender] ?? gender)} · ${birthText}`;
+  const normalizedGender = ({Nam:'male',Nu:'female',Khac:'other'})[gender] ?? gender;
+  const genderText = knownOnly && !['male','female','other'].includes(normalizedGender) ? '' : genderLabel(normalizedGender);
+  return [genderText,birthText].filter(Boolean).join(' · ');
 }
 
 export function examDetails(record) {
@@ -118,11 +120,7 @@ export function listPage(items, page, pageSize) {
 export function listPageControls(page, prefix, label) {
   return `<nav class="pagination" aria-label="${escapeHtml(label)}">
     <span>Trang ${page.current}/${page.totalPages}</span>
-    <div class="pagination-controls">
-      ${pageJumpMarkup(prefix,page.current,page.totalPages)}
-      <button type="button" class="btn btn-outline btn-sm" id="${prefix}-prev" ${page.current <= 1 ? 'disabled' : ''}>Trang trước</button>
-      <button type="button" class="btn btn-outline btn-sm" id="${prefix}-next" ${page.current >= page.totalPages ? 'disabled' : ''}>Trang sau</button>
-    </div>
+    ${paginationControls(prefix,page.current,page.totalPages)}
   </nav>`;
 }
 
@@ -383,11 +381,7 @@ export async function renderPatientRecordsView(root) {
             : `
           <nav class="pagination patient-records-pager" aria-label="Phân trang hồ sơ của tôi">
             <span class="ps-results-range">${(cache.page-1)*PAGE_LIMIT+1}–${(cache.page-1)*PAGE_LIMIT+pageItems.length} / ${total} hồ sơ · Trang ${cache.page}/${totalPages}</span>
-            <div class="pagination-controls">
-              ${pageJumpMarkup('pr', cache.page, totalPages)}
-              <button type="button" class="btn btn-outline btn-sm" id="pr-prev" ${cache.page <= 1 ? 'disabled' : ''}>Trang trước</button>
-              <button type="button" class="btn btn-outline btn-sm" id="pr-next" ${cache.page >= totalPages ? 'disabled' : ''}>Trang sau</button>
-            </div>
+            ${paginationControls('pr', cache.page, totalPages)}
           </nav>
           <div class="ps-table-wrap"><table><thead><tr><th scope="col">Hồ sơ</th><th scope="col">Lần khám</th><th scope="col">Trạng thái</th><th scope="col"><span class="sr-only">Thao tác</span></th></tr></thead><tbody>
             ${pageItems.map(r=>`<tr data-rec-card="${escapeHtml(r.medical_record_id)}">
@@ -1566,11 +1560,7 @@ export async function renderImageLibraryView(root) {
   const recordControls = () => {
     const pages=Math.max(1,Math.ceil(recordTotal/recordPageSize));
     return `<nav class="pagination" aria-label="Phân trang hồ sơ tải ảnh">
-      <span>Trang ${recordPage}/${pages}</span><div class="pagination-controls">
-        ${pageJumpMarkup('lib-record', recordPage, pages)}
-        <button type="button" class="btn btn-outline btn-sm" id="lib-record-prev" ${recordPage<=1?'disabled':''}>Trước</button>
-        <button type="button" class="btn btn-outline btn-sm" id="lib-record-next" ${recordPage>=pages?'disabled':''}>Sau</button>
-      </div>
+      <span>Trang ${recordPage}/${pages}</span>${paginationControls('lib-record', recordPage, pages)}
     </nav>`;
   };
 

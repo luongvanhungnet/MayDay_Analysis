@@ -85,7 +85,7 @@ try{
   const unreadStyle=await styleOf('[data-noti-select="2"]'),readStyle=await styleOf('[data-noti-select="4"]');
   assert(unreadStyle.weight>readStyle.weight);
   assert.notEqual(unreadStyle.bg,readStyle.bg);
-  await page.fill('#noti-page-number','2');await page.click('#noti-go-page');await heading(2,10);
+  await page.fill('#noti-page-number','2');await page.press('#noti-page-number','Enter');await heading(2,10);
   assert(await page.locator('#noti-next').isDisabled());
   if(width===1440&&process.env.MAYDAY_INBOX_SCREENSHOT)await page.screenshot({path:process.env.MAYDAY_INBOX_SCREENSHOT});
   await page.click('#noti-prev');await heading(1,10);

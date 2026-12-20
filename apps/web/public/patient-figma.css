@@ -73,8 +73,6 @@
 .ps-lesion-workbench .image-tile-body small{display:block;color:#455f6a}
 .ps-lesion-workbench .card-header,.ps-lesion-workbench .page-actions{flex-wrap:wrap;gap:8px}
 @media(max-width:760px){.ps-lesion-workbench .lesion-workspace{grid-template-columns:minmax(0,1fr)}.ps-lesion-workbench .lesion-photo-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.patient-records-pager .page-jump{padding:4px 8px;border:1px solid #c7ded8;border-radius:8px;background:#f3f8f6}
-.patient-records-pager .page-jump input{inline-size:4.5rem;text-align:center;color:#183139;background:#fff}
 
 /* Workflow hierarchy: keep the controls beside the results they affect. */
 .view-root .ps-record-header~.ps-record-reminder {
@@ -89,8 +87,6 @@
 .ps-record-list .ps-record-filters .ps-status-tabs{margin:0}
 .ps-record-list .patient-records-pager{margin-block:10px 0;padding-block:0}
 .ps-record-list .patient-records-pager .ps-results-range{font-variant-numeric:tabular-nums;color:#455f6a}
-.ps-record-list .patient-records-pager input{min-height:34px;padding:0 4px;border:1px solid #9eb5bc;border-radius:6px}
-.ps-record-list .patient-records-pager :is(.btn,input){min-height:34px}
 .ps-record-list .ps-status-tabs button,.ps-lesion-workbench .lesion-regions button{min-height:36px}
 .ps-record-list .ps-table-wrap{margin-top:10px}
 .ps-search-heading,.ps-search-actions{display:flex;align-items:center;gap:8px}
@@ -109,7 +105,6 @@
 .ps-lesion-workbench .ps-gallery-guide p{margin:3px 0 0;color:#455f6a}
 @media(max-width:820px){
   .ps-record-list .ps-record-filters{grid-template-columns:minmax(0,1fr);align-items:start}
-  .ps-record-list .patient-records-pager :is(.btn,input){min-height:40px}
 }
 @media(max-width:480px){
   .view-root .ps-record-header~.ps-record-reminder{grid-template-columns:auto minmax(0,1fr)}

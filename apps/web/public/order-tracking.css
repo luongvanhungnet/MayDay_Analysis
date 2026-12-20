@@ -2,7 +2,7 @@
 .ot-kicker{display:flex;align-items:center;gap:7px;color:#0d6f69;font-size:.75rem;font-weight:750;letter-spacing:.04em}
 .ot-kicker .ui-icon{width:16px;height:16px}
 .ot-grid{display:grid;grid-template-columns:minmax(235px,1fr) minmax(0,2.7fr);align-items:start;gap:18px}
-.ot-panel-heading,.ot-order-heading,.ot-pager,.ot-lab-tools,.ot-status,.ot-filter>div{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.ot-panel-heading,.ot-order-heading,.ot-lab-tools,.ot-status,.ot-filter>div{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .ot-panel-heading{margin-bottom:15px}
 .ot-panel-heading p,.ot-order-heading p{margin:2px 0 0;color:#4c6371;font-size:.86rem}
 .ot-record-list,.ot-order-list{display:grid;gap:8px;list-style:none;margin:0;padding:0}
@@ -17,8 +17,7 @@
 .ot-filter>div{margin-top:4px;flex-wrap:nowrap}
 .ot-filter input,.ot-lab-tools select{border:1px solid #c6d8df;border-radius:8px;padding:8px;background:#fff;color:#153944;font:inherit;min-width:0}
 .ot-filter input{flex:1;width:0}.ot-filter button{flex:none;white-space:nowrap}
-.ot-pager{justify-content:flex-end;margin-top:9px;color:#4b6470;font-size:.8rem}
-.ot-pager[hidden]{display:none}
+.ot-pager{margin-top:9px}
 .ot-order{border:1px solid #d9e7eb;border-radius:12px;padding:13px 14px;min-width:0;background:#fff;overflow-wrap:anywhere}
 .ot-order-heading{align-items:flex-start}
 .ot-order-heading h3{font-size:1rem;color:#174051;margin:0}
@@ -77,3 +76,84 @@
 .ot-filter-dialog .ot-panel-actions {margin-top:.25rem;display:flex;justify-content:flex-end;gap:.6rem}
 #ot-count {font-size:.85rem}
 #ot-order-dialog input[type=search]{width:100%;min-height:42px}
+
+/* The doctor's feed keeps order selection and readback on the same page. */
+.ot-split {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  align-items:start;
+  gap:18px;
+  margin-top:1rem;
+}
+@media(min-width:900px) {
+  .ot-split {grid-template-columns:minmax(320px,.85fr) minmax(0,1.75fr)}
+}
+.ot-split > .card {
+  min-width:0;
+  padding:0;
+  margin:0;
+  border-radius:16px;
+  border-color:var(--form-line,#d1e0e4);
+  box-shadow:none;
+}
+.ot-split-tools {padding:16px;border-bottom:1px solid var(--form-line,#d1e0e4)}
+.ot-split-tools label {display:block;font-weight:650;font-size:.85rem;margin-bottom:5px}
+.ot-inline-search-row {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.ot-inline-search-row input {
+  width:100%;
+  min-height:40px;
+  min-width:0;
+  padding:8px 10px;
+  border:1px solid var(--form-line,#d1e0e4);
+  border-radius:8px;
+  font:inherit;
+}
+.ot-applied {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:.79rem}
+.ot-applied:has(#ot-clear-quick:not([hidden])) {margin-top:8px}
+.ot-applied #ot-filter-summary:empty {display:none}
+.ot-split .ot-panel-heading {padding:12px 16px;margin:0}
+.ot-split .ot-panel-heading h2 {margin:0}
+.ot-order-choices {list-style:none;padding:0;margin:0}
+.ot-order-choices li {border-top:1px solid var(--form-line,#d1e0e4)}
+.ot-order-choice {
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:8px;
+  width:100%;
+  padding:11px 13px;
+  border:0;
+  border-inline-start:3px solid transparent;
+  background:transparent;
+  color:inherit;
+  text-align:start;
+  font:inherit;
+  cursor:pointer;
+}
+.ot-order-choice:hover {background:var(--form-soft,#f0f6f7)}
+.ot-order-choice[aria-pressed="true"] {background:var(--form-mint,#e2f1ec);border-color:var(--form-accent,#12756c)}
+.ot-order-choice:focus-visible {outline-offset:-4px}
+.ot-choice-content {display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}
+.ot-choice-context,.ot-choice-date {color:var(--form-muted,#4c6371);font-size:.76rem}
+.ot-choice-context:empty {display:none}
+.ot-order-choice .badge {flex-shrink:0}
+.ot-split #ot-payload > :is(.pagination,.live-search-progress,.inline-notice,.btn) {margin:12px 16px}
+.ot-split .ot-pager {flex-wrap:wrap;gap:6px}
+.ot-detail-empty {padding:20px}
+.ot-detail-empty p {margin:8px 0 0}
+.ot-selected-title {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  flex-wrap:wrap;
+  padding:14px 18px;
+  background:var(--form-soft,#f0f6f7);
+  border-bottom:1px solid var(--form-line,#d1e0e4);
+  border-radius:15px 15px 0 0;
+}
+.ot-selected-title h2 {margin:0}
+.ot-detail-panel .ot-order {padding:18px;border:0;background:transparent}
+.ot-detail-panel .ot-order-heading h3 {font-size:1.25rem;line-height:1.4}
+.ot-detail-panel .ot-table-wrap,.ot-detail-panel .ot-result {margin-top:16px}
+.ot-pending-note {margin:0 18px 16px}

@@ -1,5 +1,6 @@
 import { Context, check, fail, id, one, required, sql, str, tx } from './core';
-import {nativeTemplateSections, nativeTemplateStudio} from './native-template-studio';
+import {nativeTemplateStudio} from './native-template-studio';
+import {nativeTemplateDetail, nativeTemplateMutation} from './native-templates';
 
 const codePattern = /^[A-Z][A-Z0-9_]{2,49}$/;
 const flags = ['0','1'];
@@ -47,12 +48,14 @@ async function list(c:Context) {
   const norm=(v:any)=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[đĐ]/g,'d').toLowerCase();
   const terms=norm(keyword).trim().split(/\s+/).filter(Boolean);
   const legacy=await templatesInstalled();
-  const prefix=legacy?'WITH available AS (SELECT * FROM templates)':nativeTemplates;
+  const prefix=legacy?"WITH available AS (SELECT *, CASE WHEN is_active::text='1' THEN 'DANG_DUNG' ELSE 'NGUNG_DUNG' END AS status FROM templates)":nativeTemplates;
   const params:any[]=legacy?[]:[c.actor.role==='admin',c.actor.person];
   const idx=params.length+1;
   // A single scoped snapshot supplies the count and page. Match literal, accent-insensitive
   // tokens across metadata. Never enumerate templates from a different visibility scope.
-  const source="concat_ws(' ',code_template,name,description,version,record_type,case when is_active::text='1' then 'Hoạt động' else 'Tạm ẩn' end)";
+  const source="concat_ws(' ',code_template,name,description,version,record_type,case status when 'DANG_DUNG' then 'Đang dùng' when 'NHAP' then 'Bản nháp' else 'Ngừng dùng' end)";
+  const filter=(name:string,valid:string[])=>{const v=c.query[name];if(v==null||v==='')return null;check(typeof v==='string'&&valid.includes(v),1004);return v;};
+  const status=filter('status',['NHAP','DANG_DUNG','NGUNG_DUNG']), kind=filter('type',['BENH_AN','PHAN_LOAI','CAP','MAN']), active=filter('is_active',['0','1']);
   const folded=`lower(translate(normalize(${source},NFD),'đĐ\u0300\u0301\u0303\u0309\u0323\u0306\u0302\u031b','dd'))`;
   const sort=c.query.sort??'';
   const foldedName=`lower(translate(normalize(name,NFD),'đĐ\u0300\u0301\u0303\u0309\u0323\u0306\u0302\u031b','dd'))`;
@@ -64,17 +67,21 @@ async function list(c:Context) {
   check(typeof sort==='string'&&Object.hasOwn(orders,sort),1004);
   const order=orders[sort];
   if(sort)c.extra.sort_applied=sort;
-  const r=await one(`${prefix}, filtered AS (
+  const r=await one(`${prefix}, matched AS (
     SELECT * FROM available WHERE NOT EXISTS (
       SELECT 1 FROM unnest($${idx}::text[]) AS tokens(term) WHERE strpos(${folded},term)=0
-    )
+    ) AND ($${idx+5}::text IS NULL OR record_type=$${idx+5})
+  ), filtered AS (
+    SELECT * FROM matched WHERE ($${idx+3}::text IS NULL OR status=$${idx+3}) AND ($${idx+4}::text IS NULL OR is_active::text=$${idx+4})
   ), page_rows AS (
     SELECT * FROM filtered ORDER BY ${order} LIMIT $${idx+1} OFFSET $${idx+2}
   )
   SELECT (SELECT count(*) FROM filtered)::int AS total,
+    (SELECT coalesce(json_object_agg(status,n),'{}'::json) FROM (SELECT status,count(*)::int n FROM matched GROUP BY status) x) AS counts,
     coalesce((SELECT json_agg(to_jsonb(page_rows)${legacy?'':" - 'ma_mau'"} ORDER BY ${order}) FROM page_rows),'[]'::json) AS items`,
-    [...params,terms,limit,(page-1)*limit]);
+    [...params,terms,limit,(page-1)*limit,status,active,kind]);
   c.extra.total=r.total;
+  c.extra.status_counts=r.counts;
   return r.items;
 }
 
@@ -85,20 +92,16 @@ async function templatesInstalled() {
 const nativeTemplates=`WITH available AS (
   SELECT DISTINCT ON (m.ma_code) m.ma_mau, m.ma_code AS code_template, m.ten_mau AS name,
     m.mo_ta AS description, m.phien_ban::text AS version, (m.trang_thai='DANG_DUNG')::int::text AS is_active,
-    NULL::text AS record_type, case when m.loai_mau='BENH_AN' then m.ma_mau end as studio_id, m.thoi_diem_tao AS created_at, m.thoi_diem_cap_nhat AS updated_at
+    m.trang_thai AS status, m.loai_mau AS record_type, case when m.loai_mau='BENH_AN' then m.ma_mau end as studio_id,
+    (SELECT count(*) FROM phanmau s WHERE s.ma_mau=m.ma_mau)::int AS section_count,
+    (SELECT count(*) FROM cauhoi q WHERE q.ma_mau=m.ma_mau)::int AS question_count,
+    (SELECT max(x.phien_ban) FROM maubieu x WHERE x.ma_code=m.ma_code AND x.trang_thai='DANG_DUNG')::text AS active_version,
+    m.thoi_diem_tao AS created_at, m.thoi_diem_cap_nhat AS updated_at
   FROM maubieu m WHERE $1::boolean OR m.ma_nguoi_tao=$2 OR
     (m.trang_thai='DANG_DUNG' AND m.pham_vi_chia_se='CONG_KHAI')
   ORDER BY m.ma_code, m.phien_ban DESC
 )`;
 
-async function nativeTemplateDetail(c:Context,code:string) {
-  const template=await one(`${nativeTemplates}
-    SELECT ma_mau,studio_id,code_template,code_template AS template_id,name,description,version,is_active,record_type,created_at,updated_at
-    FROM available WHERE code_template=$3`,[c.actor.role==='admin',c.actor.person,code]);
-  check(template,9992);
-  const {ma_mau,...data}=template;
-  return {...data,sections:await nativeTemplateSections(ma_mau)};
-}
 
 // Lock the same template across all structural edits and reject edits once used.
 async function editable(code:string) {
@@ -235,6 +238,7 @@ export async function templates(c:Context):Promise<any>{
   if(p[1]==='studio'&&!await templatesInstalled())return nativeTemplateStudio(c);
   if(method!=='GET') check(actor.role==='admin',1009);
   if(method==='GET'&&p.length===2&&p[1]==='all')return list(c);
+  if(method!=='GET'&&!await templatesInstalled())return nativeTemplateMutation(c);
   if(p.length===2){
     if(/^\d+$/.test(p[1]))fail(9992);
     const code=text(p[1],codePattern);

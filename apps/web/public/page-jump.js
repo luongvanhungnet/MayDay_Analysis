@@ -7,6 +7,17 @@ export function pageJumpMarkup(prefix, page, lastPage) {
   </span>`;
 }
 
+export function paginationControls(prefix, page, lastPage, hasNext = lastPage == null || page < lastPage) {
+  return `<div class="pagination-controls" role="group" aria-label="Chuyển trang">
+    <button type="button" class="pagination-step" id="${prefix}-prev" ${page <= 1 ? 'disabled' : ''}>Trang trước</button>
+    <input class="pagination-current" id="${prefix}-page-number" type="number" inputmode="numeric" enterkeyhint="go"
+      aria-label="Trang hiện tại" aria-describedby="${prefix}-page-hint" title="Nhập số trang rồi nhấn Enter"
+      min="1" step="1" ${lastPage == null ? '' : `max="${lastPage}"`} value="${page}">
+    <button type="button" class="pagination-step pagination-step-next" id="${prefix}-next" ${hasNext ? '' : 'disabled'}>Trang sau</button>
+    <span class="sr-only" id="${prefix}-page-hint">Nhập số trang rồi nhấn Enter để chuyển trang.</span>
+  </div>`;
+}
+
 export function bindPageJump(root, prefix, go) {
   const input = root.querySelector('#' + CSS.escape(prefix + '-page-number'));
   if (!input) return;
@@ -19,12 +30,15 @@ export function bindPageJump(root, prefix, go) {
       input.setCustomValidity('');
       return;
     }
-    go(page);
+    if (page !== Number(input.defaultValue)) go(page);
   };
   input.addEventListener('keydown', event => {
-    if (event.key !== 'Enter' || event.isComposing) return;
-    event.preventDefault();
-    jump();
+    if (event.isComposing) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      jump();
+    } else if (event.key === 'Escape' && input.value !== input.defaultValue) {
+      input.value = input.defaultValue;
+    }
   });
-  root.querySelector('#' + CSS.escape(prefix + '-go-page'))?.addEventListener('click', jump);
 }

@@ -1,6 +1,7 @@
 import {newestCreatedRows} from '../list-order.js';
 import {publicTemplateLabel} from './intake-template-label.js';
 import {bindPageJump} from '../page-jump.js';
+import {icon} from '../ui-kit.js';
 import {renderAdministrativeProfile} from './record-profile.js';
 import {openLabResultEntry} from './lab-result-entry.js';
 import {doctorDisplay, doctorName} from './doctor-label.js';
@@ -115,7 +116,7 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
   const pageNumbers = new Map();
   let subMode = null; // null | 'edit_answers' | 'rx_form' | 'rx_review' | 'lab_form' | 'lab_review'
   let dirty = false;
-  let profileExpanded = false;
+  let profileExpanded = true;
   const mayLeave = async () => !dirty || await confirmDialog({
     title:'Rời phiếu chưa lưu?', message:'Các thay đổi chưa lưu trên trang sẽ bị bỏ.', confirmLabel:'Bỏ thay đổi', cancelLabel:'Tiếp tục điền', danger:true,
   });
@@ -860,13 +861,13 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
       .map(file=>({...file,questionLabel:file.file_name})));
 
     const tabs = [
-      { id: 'overview', label: 'Tổng quan' },
-      { id: 'answers', label: 'Phiếu bệnh án' },
-      { id: 'images', label: 'Ảnh' },
-      { id: 'uas7', label: 'UAS7' },
-      { id: 'lesions', label: 'Tổn thương' },
-      { id: 'prescriptions', label: 'Toa thuốc' },
-      { id: 'labs', label: 'Xét nghiệm' },
+      { id:'overview', label:'Tổng quan', glyph:'layers' },
+      { id:'answers', label:'Phiếu bệnh án', glyph:'record' },
+      { id:'images', label:'Ảnh', glyph:'photos' },
+      { id:'uas7', label:'UAS7', glyph:'chart' },
+      { id:'lesions', label:'Tổn thương', glyph:'shield' },
+      { id:'prescriptions', label:'Toa thuốc', glyph:'pill' },
+      { id:'labs', label:'Xét nghiệm', glyph:'lab' },
     ];
 
     if (!tabs.some((t) => t.id === activeTab)) activeTab = 'overview';
@@ -910,6 +911,7 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
     const p=profile??{};
     const birth=record.patient_year_of_birth??(p.date_of_birth && String(p.date_of_birth).slice(0,4));
     const birthAge=[birth,notBlank(record.patient_age)?record.patient_age+' tuổi':''].filter(notBlank).join(' · ');
+    const followUpDate=calendarDate(record.follow_up_date);
     const visitNumber=Number(record.visit_number);
     const visitLabel=explicitVisitTypeLabel(record.visit_type) || (Number.isInteger(visitNumber)&&visitNumber>0?(visitNumber>1?'Tái khám':'Khám lần đầu'):'');
     const detailProfile = canSeeProfile ? renderAdministrativeProfile({
@@ -917,36 +919,27 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
       birthDate:calendarDate(p.date_of_birth), gender:sexLabel(record.patient_gender),
       insuranceUntil:calendarDate(p.health_insurance_valid_until), examDate:calendarDate(record.exam_date),
       firstVisitAt:record.exam_started_at ? formatTime(record.exam_started_at) : '',
-      followUp:calendarDate(record.follow_up_date),
+      followUp:followUpDate,
     }) : '';
-    const openFormAction=editorAllowed||answers.length||sections.length||answerError||templateError
-      ? `<button class="btn btn-primary btn-sm" type="button" data-open-clinical-form>${editorAllowed?'Mở phiếu khám':'Xem phiếu bệnh án'}</button>`
-      : '';
-
-
     if (activeTab === 'overview') {
-      tabBodyHtml = `
-        ${perms.isAdmin ? detailProfile : ''}
-        ${(record.instructions?.trim() || (!perms.isAdmin && record.status === 'completed')) ? `
-          <section class="card rec-aftercare" aria-label="Hướng dẫn sau khám">
-            <div class="card-header"><h2 class="card-title">Hướng dẫn sau khám</h2>${record.status==='completed'?'<span class="badge badge-ok">Phiếu chuyên môn đã hoàn tất · Chỉ xem</span>':''}</div>
-            <p class="rec-instructions${record.instructions?.trim() ? '' : ' muted'}">${escapeHtml(record.instructions?.trim() || 'Không có')}</p>
-          </section>` : ''}
-        ${perms.isAdmin ? '' : `
-          ${openFormAction ? `<div class="cw-intro"><span class="care-kicker">Phiếu chuyên môn</span>${openFormAction}</div>` : ''}
-          ${detailProfile}
-          ${answerError ? `<div class="inline-notice notice-danger" role="alert">${escapeHtml(answerError)}</div>` : ''}
-          ${sectionChecklist}`}
-        <div class="rec-overview ${staffRecord?'md-staff-visit-overview':''}">
-          <section class="card md-staff-timeline">
-            <div class="card-header"><h2 class="card-title">${staffRecord?'Dòng thời gian':'Mốc thời gian'}</h2><small class="muted">Giờ Việt Nam (UTC+7)</small></div>
-            <dl class="rec-milestones">
-              <div><dt>Tạo hồ sơ</dt><dd>${escapeHtml(formatMilestone(record.created_at))}</dd></div>
-              <div><dt>Cập nhật gần nhất</dt><dd>${escapeHtml(formatMilestone(record.updated_at))}</dd></div>
-              ${record.completed_at ? `<div><dt>Hoàn tất hồ sơ</dt><dd>${escapeHtml(formatMilestone(record.completed_at))}</dd></div>` : ''}
-            </dl>
-          </section>
-          ${staffRecord && eligibleTracking && uas7WeekApi ? `<section class="card md-staff-uas-summary">
+      const aftercare=record.instructions?.trim();
+      const aftercareCard=aftercare || followUpDate || (!perms.isAdmin && record.status === 'completed') ? `
+        <section class="card rec-aftercare" aria-labelledby="rec-aftercare-title">
+          <div class="card-header rec-overview-heading"><span class="rec-overview-icon">${icon('record')}</span>
+            <h2 class="card-title" id="rec-aftercare-title">Hướng dẫn sau khám</h2></div>
+          <p class="rec-instructions${aftercare ? '' : ' muted'}">${escapeHtml(aftercare || 'Chưa ghi nhận hướng dẫn sau khám.')}</p>
+          ${followUpDate ? `<dl class="rec-follow-up"><div><dt>Ngày hẹn tái khám</dt><dd>${escapeHtml(followUpDate)}</dd></div></dl>` : ''}
+        </section>` : '';
+      const timeline=`<section class="card rec-timeline" aria-labelledby="rec-timeline-title">
+        <div class="card-header rec-overview-heading"><span class="rec-overview-icon">${icon('clock')}</span>
+          <h2 class="card-title" id="rec-timeline-title">Dòng thời gian</h2><small class="muted rec-time-zone">UTC+7</small></div>
+        <dl class="rec-milestones">
+          <div><dt>Tạo hồ sơ</dt><dd>${escapeHtml(formatMilestone(record.created_at))}</dd></div>
+          <div><dt>Cập nhật gần nhất</dt><dd>${escapeHtml(formatMilestone(record.updated_at))}</dd></div>
+          ${record.completed_at ? `<div><dt>Hoàn tất hồ sơ</dt><dd>${escapeHtml(formatMilestone(record.completed_at))}</dd></div>` : ''}
+        </dl>
+      </section>`;
+      const uasSummary=staffRecord && eligibleTracking && uas7WeekApi ? `<section class="card md-staff-uas-summary">
             <div class="card-header"><h2 class="card-title">Theo dõi UAS7</h2></div>
             ${(() => {
               const week=buildUas7WeekModel(appState.viewCache.uas7.startDate,uas7WeekApi);
@@ -959,10 +952,13 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
                 </ul>
                 <button type="button" class="btn btn-outline btn-sm" data-md-open-uas7>Xem nhật ký UAS7</button>`;
             })()}
-          </section>` : ''}
-        </div>
-
-      `;
+          </section>` : '';
+      const main=detailProfile || aftercareCard;
+      const context=(detailProfile ? aftercareCard : '')+timeline+uasSummary;
+      tabBodyHtml=`<div class="rec-overview-layout${main?'':' rec-overview-single'}">
+        ${main ? `<div class="rec-overview-main">${main}</div>` : ''}
+        <div class="rec-overview-context">${context}</div>
+      </div>`;
     } else if (activeTab === 'answers') {
       if (subMode === 'edit_answers') {
         // Older records only allow editing previously saved answers.
@@ -1334,12 +1330,12 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
       : escapeHtml(doctorDisplay(record));
 
     root.innerHTML = `
-      ${staffRecord ? '<section class="md-staff-view md-staff-record">' : ''}
-      <div class="back-bar">
+      <section class="rec-detail${staffRecord?' md-staff-view md-staff-record':''}">
+      <div class="back-bar rec-utilities">
         ${showOriginBack ? `<button type="button" id="btn-record-back" class="btn btn-outline btn-sm">← ${escapeHtml(origin.label)}</button>` : ''}
         <div class="page-actions">
-          <button type="button" id="btn-record-reload" class="btn btn-outline btn-sm">${perms.isAdmin ? 'Tải lại' : 'Tải lại toàn bộ hồ sơ'}</button>
-          <button type="button" id="btn-rec-copy" class="btn btn-outline btn-sm" title="Sao chép liên kết đến mục hiện tại; người mở vẫn cần quyền xem hồ sơ.">Sao chép liên kết mục</button>
+          <button type="button" id="btn-record-reload" class="btn btn-outline btn-sm">${icon('reload')} Tải lại hồ sơ</button>
+          <button type="button" id="btn-rec-copy" class="btn btn-outline btn-sm" title="Sao chép liên kết đến mục hiện tại; người mở vẫn cần quyền xem hồ sơ.">${icon('link')} Sao chép liên kết</button>
         </div>
       </div>
 
@@ -1353,12 +1349,7 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
                 <span class="badge badge-${escapeHtml(record.status)}" id="rec-status-badge">${escapeHtml(statusLabel(record.status))}</span>
               </div>
               <h1 class="page-title" id="rec-title"><span class="sr-only">Hồ sơ bệnh nhân: </span>${escapeHtml(patientName)}</h1>
-              <div class="rec-key-facts">
-                <span>Bác sĩ phụ trách <strong id="rec-header-doctor">${doctorLink}</strong></span>
-                ${(birthAge||record.patient_gender) ? `<span>Tuổi · Giới tính <strong>${escapeHtml([birthAge,sexLabel(record.patient_gender)].filter(notBlank).join(' · '))}</strong></span>` : ''}
-                ${notBlank(visitLabel) ? `<span>Lượt khám <strong>${escapeHtml(visitLabel)}</strong></span>` : ''}
-                ${record.exam_date ? `<span>Ngày khám <strong>${escapeHtml(calendarDate(record.exam_date))}</strong></span>` : ''}
-              </div>
+              ${(birthAge||record.patient_gender) ? `<p class="rec-demographics">${escapeHtml([birthAge,sexLabel(record.patient_gender)].filter(notBlank).join(' · '))}</p>` : ''}
             </div>
           </div>
           <div class="page-actions rec-actions">
@@ -1372,17 +1363,25 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
           </div>
         </div>
 
+        <dl class="rec-key-facts">
+          <div><dt>${icon('user')} Bác sĩ phụ trách</dt><dd id="rec-header-doctor">${doctorLink}</dd></div>
+          ${notBlank(visitLabel) ? `<div><dt>${icon('record')} Lượt khám</dt><dd>${escapeHtml(visitLabel)}</dd></div>` : ''}
+          ${record.exam_date ? `<div><dt>${icon('calendar')} Ngày khám</dt><dd>${escapeHtml(calendarDate(record.exam_date))}</dd></div>` : ''}
+        </dl>
         <dl class="rec-facts">
           <div><dt>Mã bệnh nhân</dt><dd class="mono">${record.patient_id != null ? `#${escapeHtml(record.patient_id)}` : '—'}</dd></div>
           <div><dt>Mẫu phiếu</dt><dd>${escapeHtml(publicTemplateLabel({code:record.template_id,name:template?.name||record.template_name},record.template_id?'Mẫu khám chưa có tên hiển thị':'Chưa ghi nhận'))}</dd></div>
           ${appState.nativeSchema ? `<div><dt>Loại bệnh án</dt><dd class="rec-kind-value"><span id="rec-record-kind">${escapeHtml(recordKindLabel(record.record_type))}</span>${perms.canEditRecordKind ? recordKindEditButton() : ''}</dd></div>` : ''}
         </dl>
+      </section>
 
         ${tabs.length > 1 ? `
+          <div class="card rec-navigation">
           <div class="tabs-bar rec-tabs" role="tablist" aria-label="Mục hồ sơ">
             ${tabs.map((t) => `
               <button type="button" role="tab" id="rec-tab-${t.id}" aria-controls="record-tab-content" aria-selected="${t.id === activeTab}" tabindex="${t.id === activeTab ? 0 : -1}" class="tab-btn ${t.id === activeTab ? 'active' : ''}" data-rec-tab="${t.id}">
-                ${escapeHtml(t.label)} ${progress(progressByTab[t.id])}${tabHint(t.id)?`<small class="rec-tab-hint">${escapeHtml(tabHint(t.id))}</small>`:''}
+                ${icon(t.glyph)} <span>${escapeHtml(t.label)}${tabHint(t.id)?`<small class="rec-tab-hint">${escapeHtml(tabHint(t.id))}</small>`:''}</span>
+                ${progress(progressByTab[t.id])}
               </button>`).join('')}
           </div>
           <div class="mobile-tab-select rec-tab-select">
@@ -1394,13 +1393,12 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
               }).join('')}
             </select>
             ${progress(progressByTab[activeTab])}
-          </div>` : ''}
-      </section>
+          </div></div>` : ''}
 
       ${conflictBanner ? `<div class="inline-notice notice-warn" role="alert">${escapeHtml(conflictBanner)}</div>` : ''}
 
       <div id="record-tab-content" data-active-tab="${escapeHtml(activeTab)}" ${tabs.length > 1 ? `role="tabpanel" tabindex="0" aria-labelledby="rec-tab-${activeTab}"` : ''}>${tabBodyHtml}</div>
-      ${staffRecord ? '</section>' : ''}
+      </section>
     `;
 
     let retainedPageButton = null;
@@ -1482,14 +1480,6 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
       const tab=root.querySelector('#rec-tab-uas7');
       if (tab) tab.click();
     });
-    root.querySelector('[data-open-clinical-form]')?.addEventListener('click', async () => {
-      activeTab = 'answers';
-      subMode = editorAllowed ? 'edit_answers' : null;
-      await loadTabData();
-      await render();
-    });
-
-
     root.querySelector('#btn-rec-copy').addEventListener('click', async e => {
       const link=linkForTab(activeTab), opener=e.currentTarget;
       try {

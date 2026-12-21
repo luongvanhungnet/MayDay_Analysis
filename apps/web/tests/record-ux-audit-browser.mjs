@@ -12,9 +12,14 @@ const origin='http://127.0.0.1:'+host.address().port;
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE_PATH});
 const questions=Array.from({length:3},(_,i)=>({question_id:'Q'+i,question_text:'Câu chuyên môn '+(i+1),type_question:'text',options:[]}));
 const answers=[...questions.map(q=>({...q,form_type:'BENH_AN'})),...Array.from({length:4},(_,i)=>({question_id:'I'+i,question_text:'Câu tiếp nhận '+(i+1),form_type:'PHAN_LOAI'}))].map((q,i)=>({...q,answer_id:i+1,answer_text:'Dữ liệu minh họa'}));
-const record={medical_record_id:237,patient_id:9,assigned_doctor_id:3,patient_name:'Người bệnh minh họa',patient_profile:{city_address:'Hà Nội'},status:'completed',record_type:'CAP',template_id:'TEST',instructions:'Hướng dẫn minh họa sau khám'};
+const record={medical_record_id:237,patient_id:9,assigned_doctor_id:3,assigned_doctor_name:'Bác sĩ minh họa',patient_name:'Người bệnh minh họa',
+  patient_profile:{city_address:'Hà Nội',date_of_birth:'1993-07-21',phone:'0900000009'},patient_year_of_birth:1993,patient_age:33,patient_gender:'Nu',
+  status:'completed',record_type:'CAP',template_id:'TEST',template_name:'Phiếu khám mẫu',visit_number:1,exam_date:'2026-12-19',
+  created_at:'2026-12-18T10:05:00Z',updated_at:'2026-12-19T08:10:00Z',completed_at:'2026-12-19T08:10:00Z',
+  instructions:'Hướng dẫn minh họa sau khám',follow_up_date:'2027-01-08'};
 try{
- for(const [width,role] of [[1440,'patient'],[390,'doctor'],[1440,'nurse'],[1440,'admin'],[390,'admin']]){
+ const desktop=[[1440,'patient'],[1440,'doctor'],[1440,'nurse'],[1440,'admin']];
+ for(const [width,role] of process.argv.includes('--desktop-only')?desktop:[...desktop,[390,'doctor'],[390,'admin']]){
   const ctx=await browser.newContext({viewport:{width,height:960},permissions:['clipboard-read','clipboard-write'],reducedMotion:'reduce'});
   const page=await ctx.newPage();page.setDefaultTimeout(6500);
   const user={user_id:{patient:9,doctor:3,nurse:7,admin:1}[role],role_id:{patient:8,doctor:2,nurse:3,admin:1}[role],phone:'0900000001',full_name:'Người dùng minh họa',is_active:1};
@@ -56,15 +61,31 @@ try{
   {
     const overview=page.locator('#record-tab-content'),profile=page.locator('.rp-disclosure');
     await overview.getByText('Hướng dẫn minh họa sau khám',{exact:true}).waitFor();
-    assert.equal(await overview.locator('[data-record-question]:visible').count(),role==='admin'?0:3);
+    assert.match(await overview.locator('.rec-follow-up').innerText(),/08\/01\/2027/);
+    assert.match(await page.locator('.rec-key-facts').innerText(),/19\/12\/2026/);
+    assert.equal(await page.locator('#rec-assigned-doctor').getAttribute('href'),'/records/237/doctor');
+    assert(await overview.getByRole('heading',{name:'Dòng thời gian'}).isVisible());
+    if(role==='doctor' && width===1440){
+      const administrative=await profile.boundingBox();
+      const context=await overview.locator('.rec-overview-context').boundingBox();
+      assert(administrative && context && administrative.x+administrative.width<context.x);
+      assert.equal(await page.locator('#btn-rec-complete,[data-edit-question]').count(),0);
+      if(process.env.RECORD_DETAIL_SCREENSHOT)await page.screenshot({path:process.env.RECORD_DETAIL_SCREENSHOT});
+    }
+    assert.equal(await overview.locator('[data-record-question], [data-open-clinical-form]').count(),0);
     assert.doesNotMatch(await overview.innerText(),/câu chuyên môn đã (điền|lưu)/i);
-    assert.equal(await page.locator('.rec-aftercare').evaluate(el=>Boolean(el.compareDocumentPosition(document.querySelector('.rp-disclosure'))&Node.DOCUMENT_POSITION_FOLLOWING)),role!=='admin');
-    assert.equal(await profile.getAttribute('open'),null);await profile.locator(':scope > summary').focus();await page.keyboard.press('Enter');assert.equal(await profile.getAttribute('open'),'');
+    assert.equal(await profile.getAttribute('open'),'');
+    assert(await profile.locator('.rp-grid').isVisible());
+    if(role==='doctor' && width===1440 && process.env.RECORD_PROFILE_SCREENSHOT){
+      await profile.screenshot({path:process.env.RECORD_PROFILE_SCREENSHOT});
+    }
     for(const tab of ['images','labs','prescriptions','lesions'])assert.equal(await page.locator('#rec-tab-'+tab+' .rec-progress').count(),0);
     for(const tab of ['uas7','lesions'])assert.match(await page.locator('#rec-tab-'+tab).textContent(),/Không áp dụng/);
     assert.equal(requests.some(x=>x.includes('/uas7-scores/')||x.includes('/lesion-episodes/')),false);
     await select('uas7');await overview.getByRole('button',{name:'Về tổng quan hồ sơ'}).click();await overview.getByText('Hướng dẫn minh họa sau khám',{exact:true}).waitFor();
-    await select('answers');await overview.getByRole('heading',{name:'Câu trả lời đã lưu (7)'}).waitFor();assert.doesNotMatch(await overview.innerText(),/câu chuyên môn đã (điền|lưu)/i);
+    await select('answers');
+    await overview.getByRole('heading',{name:'Câu trả lời đã lưu (7)'}).waitFor();assert.doesNotMatch(await overview.innerText(),/câu chuyên môn đã (điền|lưu)/i);
+    assert.equal(await overview.locator('[data-record-question]:visible').count(),3);
     assert.doesNotMatch(await overview.innerText(),/Tổng 7 câu đã lưu:|Tiến độ của phiếu chỉ tính/);
     assert.equal(new URL(page.url()).search,'?tab=answers');await page.locator('#btn-rec-copy').click();assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),origin+'/records/237?tab=answers');
     // Credentials are held in memory; a fresh page may legitimately require sign-in again.

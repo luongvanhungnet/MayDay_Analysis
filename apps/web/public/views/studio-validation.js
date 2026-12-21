@@ -10,17 +10,25 @@ export function suggestCode(name) {
   return (codePattern.test(result.slice(0,50)) ? result : 'MAU_'+result).slice(0,50).replace(/_+$/,'');
 }
 
-export function validateOptions(raw) {
+export function validateOptions(raw, {autoCode = false} = {}) {
   const seen = new Set();
   const options = [];
-  for (const [index,line] of String(raw || '').split(/\r?\n/).entries()) {
+  const lines=String(raw || '').split(/\r?\n/);
+  const explicitCodes=new Set(autoCode ? lines.filter(line=>line.includes(':')).map(line=>line.split(':',1)[0].trim()) : []);
+  let suggestedNumber=1;
+  for (const [index,line] of lines.entries()) {
     if (!line.trim()) continue;
-    const at = line.indexOf(':'), code = line.slice(0,at).trim(), text = line.slice(at+1).trim();
+    const at = line.indexOf(':');
+    let code = line.slice(0,at).trim();
+    const text = line.slice(at+1).trim();
     const where = 'Dòng '+(index+1)+': ';
-    if (at < 0) return {error:where+'thiếu dấu hai chấm. Ví dụ: LUA_CHON_1: Có.'};
+    if (at < 0) {
+      if(!autoCode)return {error:where+'thiếu dấu hai chấm. Ví dụ: LUA_CHON_1: Có.'};
+      do { code='LUA_CHON_'+suggestedNumber++; } while(explicitCodes.has(code));
+    }
     if (!codePattern.test(code)) return {error:where+'mã lựa chọn chưa đúng. '+CODE_HINT+' Ví dụ: LUA_CHON_1.'};
     if (seen.has(code)) return {error:where+'mã '+code+' đã xuất hiện ở dòng trước. Hãy dùng mã khác.'};
-    if (!text || text.length > 200 || /[<>]/.test(text)) return {error:where+'nội dung sau dấu hai chấm phải có 1–200 ký tự và không dùng < hoặc >.'};
+    if (!text || text.length > 200 || /[<>]/.test(text)) return {error:where+'nội dung đáp án phải có 1–200 ký tự và không dùng < hoặc >.'};
     if (options.length >= 50) return {error:'Mỗi câu hỏi chỉ nhận tối đa 50 lựa chọn.'};
     seen.add(code); options.push({code,text});
   }
@@ -39,7 +47,7 @@ export function validateStudioForm(fields, type) {
     else if (v.length>max || /[<>]/.test(v)) errors[key]=label+' tối đa '+max+' ký tự và không dùng < hoặc >.';
   }
   if (isChoice(type)) {
-    const {error}=validateOptions(fields.options);
+    const {error}=validateOptions(fields.options,{autoCode:'type' in fields});
     if (error) errors.options=error;
   }
   return errors;
@@ -49,10 +57,11 @@ export function setupStudioValidation(form) {
   const byName = name => form.elements.namedItem(name);
   const getType = () => byName('type')?.value || form.dataset.questionType;
   const options = byName('options');
+  const optionGroup = options?.closest('[data-quiz-options]') || options?.closest('label');
   const updateOptions = () => {
     if (!options) return;
     options.disabled = !isChoice(getType());
-    options.closest('label').hidden = options.disabled;
+    optionGroup.hidden = options.disabled;
   };
   byName('type')?.addEventListener('change',updateOptions);
   updateOptions();
@@ -70,7 +79,8 @@ export function setupStudioValidation(form) {
   };
   const check = (focus=true) => {
     const fields=Object.fromEntries(new FormData(form));
-    const errors=validateStudioForm(fields,getType());
+    const type=form.dataset.questionType && options?.value===options?.defaultValue ? null : getType();
+    const errors=validateStudioForm(fields,type);
     let first;
     for (const field of form.elements) {
       if (!field.name || !['INPUT','TEXTAREA','SELECT'].includes(field.tagName)) continue;
@@ -78,7 +88,7 @@ export function setupStudioValidation(form) {
       if (msg && !first) first=field;
       if (msg || field.getAttribute('aria-invalid')==='true') showError(field,msg);
     }
-    if (focus && first) first.focus();
+    if (focus && first) (first===options ? optionGroup.querySelector('[data-quiz-option-text]') || first : first).focus();
     return !first;
   };
   form.addEventListener('input',e=>{

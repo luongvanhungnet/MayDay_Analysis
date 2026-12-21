@@ -1,4 +1,4 @@
-// Regression of the Figma template workspace against deterministic local API fixtures.
+// Regression of the doctor template workspace against deterministic local API fixtures.
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {createWebServer} from '../server.mjs';
@@ -38,26 +38,29 @@ try {
     await page.click('[data-studio-open="41"]');
     await page.getByRole('heading',{name:'Mẫu 41',exact:true}).waitFor();
     assert.equal(await page.locator('.tw-head .tw-status').innerText(),'Đang dùng');
-    assert.equal(await page.locator('.tws-sections > section').count(),4);
-    const columns=await page.locator('.tws-sections').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length);
+    assert.equal(await page.locator('[data-studio-section]').count(),4);
+    assert.equal(await page.locator('#studio-panel .tw-main').count(),1);
+    const columns=await page.locator('#studio-panel .tw-split').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length);
     assert.equal(columns,width===1440?2:1);
     await page.click('#studio-sections-next'); await page.getByRole('heading',{name:'Phần 5'}).waitFor();
     await page.click('[data-studio-action="archive"]');
     let dialog=page.getByRole('dialog'); await dialog.getByText('Ngừng dùng mẫu khám?').waitFor();
     await dialog.getByText('Mẫu 41').waitFor(); await page.keyboard.press('Escape');
     await page.click('#studio-back');
-    assert.equal(await page.inputValue('#studio-search'),'MAU_41');await page.fill('#studio-search','');
+    assert.equal(await page.inputValue('#studio-search'),'MAU_41');await page.click('#studio-search-clear');
     await page.locator('[data-studio-open="42"]').waitFor();await page.click('[data-studio-open="42"]');
+    await page.click('[data-studio-action="publish"]'); await dialog.getByText('Phát hành mẫu khám?').waitFor();
+    await dialog.getByRole('button',{name:'Hủy',exact:true}).click();
+    await page.getByRole('tab',{name:'Cấu trúc'}).press('End');
     await page.getByRole('heading',{name:'Thông tin mẫu'}).waitFor();
     await page.fill('#studio-metadata [name=name]','Tên chưa lưu');
     await page.getByRole('tab',{name:'Xem trước'}).click();
     await page.locator('[data-pv-q="Q_0"]').check();
     await page.click('[data-preview-section="1"]');await page.click('[data-preview-section="0"]');
     assert(await page.locator('[data-pv-q="Q_0"]').isChecked());
-    await page.getByRole('tab',{name:'Cấu trúc'}).click();
+    await page.getByRole('tab',{name:'Thông tin mẫu'}).click();
     assert.equal(await page.inputValue('#studio-metadata [name=name]'),'Tên chưa lưu');
-    await page.click('[data-studio-action="publish"]'); await dialog.getByText('Phát hành mẫu khám?').waitFor();
-    await dialog.getByRole('button',{name:'Hủy',exact:true}).click();
+    await page.click('[data-studio-action="publish"]'); await page.getByText('Hãy lưu các thay đổi đang soạn trước khi phát hành.').waitFor();
     await page.click('[data-studio-action="delete"]'); await dialog.getByText('Xóa bản nháp?',{exact:true}).waitFor();
     await dialog.getByRole('button',{name:'Hủy',exact:true}).click();
     assert.equal(await page.locator('[data-studio-action="delete"]').evaluate(e=>e===document.activeElement),true);

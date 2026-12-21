@@ -24,10 +24,18 @@ try {
     else {
      const body=req.postDataJSON();writes.push(body);
      if(body.code==='TRUNG_MA') code=9996;
-     else {template={...body,id:55,version:1,status:'NHAP',can_edit:true,sections:[{section_id:1,title:'Phần thử',questions:[]}]};data=template;}
+     else {template={...body,id:55,version:1,status:'NHAP',can_edit:true,sections:[]};data=template;}
     }
    } else if(path==='/api/templates/studio/55') data=template;
-   else if(path==='/api/templates/studio/55/questions'){writes.push(req.postDataJSON());data={id:22};}
+   else if(path==='/api/templates/studio/55/sections'){
+    const body=req.postDataJSON();writes.push(body);
+    template.sections.push({section_id:1,title:body.title,questions:[]});data={id:1};
+   }
+   else if(path==='/api/templates/studio/55/questions'){
+    const body=req.postDataJSON();writes.push(body);data={id:22};
+    template.sections[0].questions.push({id:22,question_id:'Q_TRIEU_CHUNG',question_text:body.text,type_question:'radio',
+     options:body.options.map(option=>({option_value:option.code,option_text:option.text}))});
+   }
    await route.fulfill({json:{code:String(code),message:code===1000?'OK':'Value already in use',data}});
   });
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -52,21 +60,48 @@ try {
   await form.getByRole('button',{name:'Tạo mẫu',exact:true}).click();
   await page.getByRole('heading',{name:'Khám mày đay'}).waitFor();
   assert.equal(writes.at(-1).name,'Khám mày đay');
-  await page.locator('summary').filter({hasText:'Thêm câu hỏi'}).click();
+  assert(await page.locator('[data-studio-action="publish"]').isDisabled());
+  assert.equal(await page.locator('#studio-panel .pagination').count(),0);
+  await page.fill('#studio-new-section [name=title]','Triệu chứng và diễn biến');
+  await page.locator('#studio-new-section button[type=submit]').click();
+  await page.getByRole('heading',{name:'Triệu chứng và diễn biến'}).waitFor();
   const q=page.locator('#studio-new-question-1');
-  assert(await q.locator('[name="options"]').isHidden());
+  await q.waitFor();
+  assert.equal(await q.locator('[data-quiz-option-text]').count(),2);
+  await q.locator('[name="type"]').selectOption('CHU');
+  assert(await q.locator('[data-quiz-options]').isHidden());
   await q.locator('[name="type"]').selectOption('CHON_MOT');
   assert.equal(await q.locator('[name="code"]').count(),0);
-  await q.locator('[name="text"]').fill('Chọn mục');
-  await q.locator('[name="options"]').fill('CO: Có');
+  assert(await q.locator('[data-quiz-option-code]').first().isHidden());
+  await q.getByText('Hiện mã đáp án',{exact:true}).click();
+  assert(await q.locator('[data-quiz-option-code]').first().isVisible());
+  await q.getByText('Hiện mã đáp án',{exact:true}).click();
+  await q.locator('[name="text"]').fill('Bạn có bị ngứa không?');
   await q.getByRole('button',{name:'Thêm câu hỏi',exact:true}).click();
-  assert.equal(writes.length,2);
-  assert.match(await q.locator('[aria-live="polite"]').innerText(),/Dòng 1/);
-  await q.locator('[name="options"]').fill('LUA_CHON_1: Có\nLUA_CHON_2: Không');
+  assert.equal(writes.length,3);
+  assert.match(await q.locator('[aria-live="polite"]').innerText(),/ít nhất/);
+  assert(await q.locator('[data-quiz-option-text]').first().evaluate(field=>document.activeElement===field));
+  await q.getByRole('textbox',{name:'Đáp án 1',exact:true}).fill('Có');
+  await q.getByRole('textbox',{name:'Đáp án 2',exact:true}).fill('Không');
+  await q.getByRole('button',{name:'Thêm đáp án',exact:true}).click();
+  await q.getByRole('textbox',{name:'Đáp án 3',exact:true}).fill('Chưa rõ');
+  await q.getByRole('button',{name:'Xóa đáp án 3',exact:true}).click();
+  await page.getByRole('tab',{name:'Xem trước'}).click();
+  await page.getByRole('tab',{name:'Cấu trúc'}).click();
+  assert.equal(await q.getByRole('textbox',{name:'Đáp án 1',exact:true}).inputValue(),'Có');
+  if(width===1440 && process.env.STUDIO_SCREENSHOT){
+    await page.evaluate(()=>window.scrollTo(0,0));
+    await page.screenshot({path:process.env.STUDIO_SCREENSHOT,style:'#toast-container { visibility: hidden; }'});
+  }
   await q.getByRole('button',{name:'Thêm câu hỏi',exact:true}).click();
   await q.waitFor({state:'hidden'});
-  assert.equal(Object.hasOwn(writes[2],'code'),false);
-  assert.deepEqual(writes[2].options,[{code:'LUA_CHON_1',text:'Có'},{code:'LUA_CHON_2',text:'Không'}]);
+  assert.equal(Object.hasOwn(writes[3],'code'),false);
+  assert.deepEqual(writes[3].options,[{code:'LUA_CHON_1',text:'Có'},{code:'LUA_CHON_2',text:'Không'}]);
+  await page.locator('.tw-q-text',{hasText:'Bạn có bị ngứa không?'}).waitFor();
+  assert(await page.locator('[data-studio-action="publish"]').isEnabled());
+  await page.getByRole('tab',{name:'Xem trước'}).click();
+  await page.locator('[data-pv-q="Q_TRIEU_CHUNG"][value="LUA_CHON_1"]').check();
+  assert.equal(writes.length,4);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
   assert.deepEqual(errors,[]);
   await page.close();

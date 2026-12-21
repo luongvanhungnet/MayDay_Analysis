@@ -105,7 +105,7 @@ try {
     assert.equal(payloads.at(-1).template_version,103);
     assert.deepEqual(payloads.at(-1).screening_answers,{TRUNG_MA:'Đáp án tiếp nhận'});
     if (actor === doctor) {
-      await page.selectOption('#native-record-type','MAN');
+      await page.check('[name=\"native-record-type\"][value=\"MAN\"]');
       assert(await page.locator('#native-selected-template').isHidden());
       assert(await send.isEnabled());
       await send.click();

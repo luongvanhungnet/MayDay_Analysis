@@ -7,7 +7,7 @@ const web = createWebServer({apiUrl:'http://127.0.0.1:1',fixtureMode:false,stati
 await new Promise((resolve) => web.listen(0,'127.0.0.1',resolve));
 const browser = await chromium.launch({headless:true,...(process.env.CHROMIUM_EXECUTABLE_PATH ? {executablePath:process.env.CHROMIUM_EXECUTABLE_PATH} : {})});
 try {
-  for (const width of [1440,390]) {
+  for (const width of process.argv.includes('--desktop-only') ? [1440] : [1440,390]) {
     const page = await browser.newPage({viewport:{width,height:950}});
     const errors = [];
     const scoreRequests = [];
@@ -89,11 +89,11 @@ try {
     await go('/staff/patients/8');
     await page.click('#btn-doc-new-intake');
     const type = page.getByLabel('Loại bệnh án do bác sĩ chọn',{exact:true});
-    await type.selectOption('MAN');
+    await page.getByRole('radio',{name:/Mạn tính/}).check();
     assert.equal(await type.getAttribute('aria-describedby'),'native-record-type-help');
     assert((await page.locator('#native-record-type-help').textContent()).includes('chỉ loại Mạn tính'));
     assert(await page.locator('#native-template-field').isHidden());
-    await type.selectOption('TUY_CHINH');
+    await page.getByRole('radio',{name:/Theo mẫu khám/}).check();
     assert(await page.locator('#native-template-field').isVisible());
     assert.deepEqual(errors,[]);
     await page.close();

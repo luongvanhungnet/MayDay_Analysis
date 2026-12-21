@@ -74,7 +74,7 @@ try {
   const quickAccept=page.getByLabel('Tiếp nhận và điền phần chuyên môn',{exact:true});
   if(actor===doctor){
    assert(!await quickAccept.isChecked(),'classic flow is the default');
-   await page.selectOption('#native-record-type','MAN');
+   await page.check('[name=\"native-record-type\"][value=\"MAN\"]');
    assert(await page.locator('#native-template-field').isHidden());
    await quickAccept.check();
    await page.selectOption('#native-visit-type','DA_TUNG_KHAM');

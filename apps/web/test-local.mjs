@@ -1173,7 +1173,9 @@ async function main() {
           assert((await pBS1.textContent('.notice-danger[role="alert"]')).includes('9996'), 'Duplicate fixture phone must show 9996');
           recordEvidence(evidenceMap, 'POST /api/doctor/patients', 'FIXTURE_ISOLATED', 'Isolated /api/web-fixtures/doctor/patients duplicate=9996');
 
+          // Create patient is a dialog over the directory; cancelling closes it.
           await pBS1.click('#btn-cp-cancel');
+          await pBS1.waitForSelector('#create-pat-form',{state:'detached'});
           if(await pBS1.locator('#ps-keyword').isHidden())await pBS1.click('#search-fold-patient-directory-toggle');
           await pBS1.fill('#ps-keyword', 'Nguyễn Mẫu An');
           await pBS1.waitForSelector('[data-open-pat-history]');

@@ -126,10 +126,32 @@ try{
   assert.equal(await page.locator('#ps-results .initial-orbit').count(),1);
   await page.locator('[data-pick-patient]').waitFor();
   assert.equal(await page.locator('#ps-keyword').inputValue(),'do ');
-  await page.getByRole('button',{name:'Thêm năm kết thúc',exact:true}).click();
+  await page.selectOption('#ps-gender','female');
+  const exactYearRequest=page.waitForRequest(request=>{
+    const url=new URL(request.url()), query=url.searchParams;
+    return url.pathname==='/api/doctor/patients' && query.get('min_year')==='1994' && !query.has('max_year');
+  });
+  await page.fill('#ps-min-year','1994');
+  const exactYearParams=new URL((await exactYearRequest).url()).searchParams;
+  assert.equal(exactYearParams.get('gender'),'female');
+  assert.equal(exactYearParams.get('page'),'1');
+  assert.equal(exactYearParams.get('limit'),'6');
+  assert.equal(await page.locator('#ps-filter-count').textContent(),'2');
+  await page.locator('[data-pick-patient]').waitFor();
+  await page.getByRole('button',{name:'Khoảng năm',exact:true}).click();
   assert.equal(await directoryFold.getAttribute('aria-expanded'),'true');
   assert.equal(await page.locator('#ps-max-year').evaluate(e=>e===document.activeElement),true);
+  const rangeRequest=page.waitForRequest(request=>{
+    const url=new URL(request.url()), query=url.searchParams;
+    return url.pathname==='/api/doctor/patients' && query.get('min_year')==='1990' && query.get('max_year')==='2000';
+  });
   await page.fill('#ps-min-year','1990');await page.fill('#ps-max-year','2000');
+  await rangeRequest;
+  await page.locator('[data-pick-patient]').waitFor();
+  await page.fill('#ps-min-year','2001');
+  assert.match(await page.locator('#ps-err').innerText(),/Năm bắt đầu phải nhỏ hơn hoặc bằng/);
+  assert.equal(await page.locator('#ps-min-year').getAttribute('aria-invalid'),'true');
+  await page.fill('#ps-min-year','1990');
   await directoryFold.click();
   assert.equal(await directoryFold.getAttribute('aria-expanded'),'false');
   await page.locator('[data-pick-patient]').waitFor();
@@ -167,7 +189,8 @@ try{
   assert.equal(await page.locator('[data-pick-patient="9"]').getAttribute('aria-pressed'),'true');
 
   // The separate history route from the queue remains available.
-  await page.click('#btn-ps-back-queue');
+  assert.equal(await page.getByRole('button',{name:/Quay lại hàng đợi/}).count(),0);
+  await page.locator('#nav-links [data-nav-path="/staff/queue"]').click();
   await page.locator('[data-queue-patient="9"]').click();
   await page.waitForURL('**/staff/patients/9');
   await page.locator('[data-open-hist-rec="8"]').waitFor();
@@ -217,7 +240,9 @@ try{
   await page.fill('#cp-name','Bệnh Nhân Mới');
   await page.fill('#cp-phone','0900000077');
   await page.fill('#cp-password','Fixture!123');
+  assert.equal(await page.getByRole('dialog',{name:'Tạo bệnh nhân mới'}).count(),1);
   await page.click('#btn-cp-save');
+  await page.locator('#create-pat-form').waitFor({state:'detached'});
   await page.locator('#ps-detail-name').getByText('Bệnh Nhân Mới',{exact:true}).waitFor();
   assert.equal(await page.locator('[data-pick-patient="77"]').getAttribute('aria-pressed'),'true');
   assert.match(await page.locator('#ps-detail').innerText(),/••••0077/);

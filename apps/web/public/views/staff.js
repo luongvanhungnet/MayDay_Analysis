@@ -45,7 +45,7 @@ const staffLastExam = value => {
   return formatMilestone(value);
 };
 
-function startPatientIntake(patientId, origin) {
+function startPatientIntake(patientId, origin, patientSummary = null) {
   appState.drafts.intake = {
     intakeToken: `int_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     step: 'screening',
@@ -59,6 +59,7 @@ function startPatientIntake(patientId, origin) {
     selectedAnswerId: null,
     focusSectionId: null,
     forPatientId: Number(patientId),
+    patientSummary,
     origin,
     hasFormInHistory: false,
   };
@@ -502,12 +503,11 @@ export async function renderPatientSearchView(root, { forceReadback = false } = 
 
   const cache = appState.viewCache.patientSearch;
   const directoryOrigin = {type:'patient-search', label:'Quay lại danh sách bệnh nhân', path:'/staff/patients'};
-  let createMode = false;
   let filterOpen = cache.directoryFilterOpen === true;
-  let createError = '';
-  let createDraft = { full_name: '', phone: '', gender: fixture ? 'female' : '', year_of_birth: fixture ? '1994' : '' };
+  let createDraft = { full_name: '', phone: '', gender: fixture ? 'female' : '', year_of_birth: fixture ? '1994' : '', extra: {} };
 
   const PAGE_LIMIT = 6;
+  const filterCount = () => Number(cache.gender !== 'all') + Number(Boolean(cache.minYear || cache.maxYear));
   const activeFilters = () => ({
     keyword: cache.keyword.trim(),
     gender: cache.gender,
@@ -571,7 +571,8 @@ export async function renderPatientSearchView(root, { forceReadback = false } = 
     panel.querySelector('#ps-detail-retry')?.addEventListener('click',()=>void selectPatient(patient,{retry:true}));
     panel.querySelector('#ps-create-intake')?.addEventListener('click',()=>{
       cache.scrollY=window.scrollY;
-      void startPatientIntake(patient.patient_id,directoryOrigin);
+      void startPatientIntake(patient.patient_id,directoryOrigin,{name:patient.full_name,
+        detail:[{male:'Nam',female:'Nữ',other:'Khác'}[patient.gender],patient.year_of_birth?`Sinh năm ${patient.year_of_birth}`:'',`#${patient.patient_id}`].filter(Boolean).join(' · ')});
     });
     panel.querySelectorAll('[data-ps-open-record]').forEach(button=>button.addEventListener('click',()=>{
       cache.scrollY=window.scrollY;
@@ -595,7 +596,7 @@ export async function renderPatientSearchView(root, { forceReadback = false } = 
     if (!patient) return;
     const controller = detailRequest = new AbortController();
     const current = () => detailRequest === controller && !controller.signal.aborted &&
-      appState.user === currentUser && location.pathname === '/staff/patients' && !createMode;
+      appState.user === currentUser && location.pathname === '/staff/patients';
     const res = await apiRequest(`/api/medical_records/patients/${encodeURIComponent(id)}`, {
       signal:AbortSignal.any([controller.signal,AbortSignal.timeout(12000)]),
     });
@@ -667,7 +668,8 @@ export async function renderPatientSearchView(root, { forceReadback = false } = 
           ? `
         <div class="ps-directory-results">
           <div class="ps-directory-result-heading">
-            <h2 class="card-title" id="ps-results-heading" tabindex="-1">Bệnh nhân (${cache.results.total})</h2>
+            <h2 class="card-title" id="ps-results-heading" tabindex="-1">Bệnh nhân</h2>
+            <span class="ps-results-count" aria-label="${cache.results.total} bệnh nhân">${cache.results.total.toLocaleString('vi-VN')}</span>
             ${fixture ? '<span class="badge badge-warn">Dữ liệu thử nghiệm</span>' : ''}
           </div>
           ${
@@ -696,160 +698,304 @@ export async function renderPatientSearchView(root, { forceReadback = false } = 
       `
           : '';
 
-  const render = (moveFocus=true) => {
-    if (createMode) {
-      root.innerHTML = `
-        <div class="back-bar">
-          <button type="button" id="btn-create-back-search" class="btn btn-outline btn-sm">← Về kết quả tìm kiếm</button>
-          ${fixture ? '<span class="badge badge-warn">Dữ liệu thử nghiệm</span>' : ''}
-        </div>
-        <div class="page-header">
-          <div class="page-header-left">
-            <h1 class="page-title">Tạo bệnh nhân mới</h1>
+  // docpat02 · Create patient, as a dialog over the directory.
+  // Required: name, phone, initial password. Optional details are grouped so the
+  // required part stays short; field ids are kept for existing tests.
+  const careerOptions = [['Cong nhan','Công nhân'],['Nong dan','Nông dân'],['Hoc sinh - Sinh vien','Học sinh - Sinh viên'],['Can bo cong chuc','Cán bộ công chức'],['Khac','Khác']];
+  const extraInputs = [['#cp-career','career'],['#cp-ethnic','ethnic'],['#cp-hamlet','hamlet_address'],['#cp-commune','commune_address'],
+    ['#cp-city','city_address'],['#cp-work','work_place'],['#cp-bhyt','health_insurance_number'],['#cp-bhyt-until','health_insurance_validate'],
+    ['#cp-kin-name','next_of_kin_name'],['#cp-kin-phone','next_of_kin_phone']];
+  const phonePattern = /^0[35789][0-9]{8}$/;
+  const phoneHint = '10 chữ số, bắt đầu bằng 03, 05, 07, 08 hoặc 09.';
+  const field = (id, label, control, {required = false, hint = '', wide = false} = {}) => `
+    <div class="field cp-field${wide ? ' cp-wide' : ''}">
+      <label for="${id}">${label}${required ? ' <span class="req-mark" aria-hidden="true">*</span>' : ''}</label>
+      ${control}
+      ${hint ? `<span id="${id}-hint" class="field-help">${hint}</span>` : ''}
+      <span id="${id}-error" class="cp-field-error" hidden></span>
+    </div>`;
+  const createPatientForm = () => {
+    const d = createDraft, extra = d.extra ?? {};
+    const value = (v) => escapeHtml(v ?? '');
+    const filled = (...keys) => keys.some((key) => extra[key]);
+    const genders = [['', 'Chưa rõ'], ['male', 'Nam'], ['female', 'Nữ'], ...(appState.nativeSchema ? [] : [['other', 'Khác']])];
+    const career = appState.nativeSchema
+      ? `<select id="cp-career"><option value="">Chưa cập nhật</option>${careerOptions.map(([v,l])=>`<option value="${v}" ${extra.career===v?'selected':''}>${l}</option>`).join('')}</select>`
+      : `<input id="cp-career" type="text" maxlength="100" value="${value(extra.career)}" />`;
+    const age = /^\d{4}$/.test(String(d.year_of_birth)) ? new Date().getFullYear() - Number(d.year_of_birth) : null;
+    return `
+      <form id="create-pat-form" class="cp-form" novalidate>
+        <div id="cp-error" class="inline-notice notice-danger" role="alert" hidden></div>
+        <section class="cp-section" aria-labelledby="cp-sec-account">
+          <header class="cp-section-head"><span class="cp-step" aria-hidden="true">1</span>
+            <div><h3 id="cp-sec-account">Tài khoản đăng nhập</h3><p>Bệnh nhân đăng nhập bằng số điện thoại và mật khẩu ban đầu này.</p></div></header>
+          <div class="cp-grid">
+            ${field('cp-name', 'Họ và tên', `<input id="cp-name" type="text" maxlength="100" autocomplete="off" value="${value(d.full_name)}" required aria-describedby="cp-name-error" />`, {required: true, wide: true})}
+            ${field('cp-phone', 'Số điện thoại', `<input id="cp-phone" type="tel" inputmode="tel" maxlength="10" autocomplete="off" value="${value(d.phone)}" required aria-describedby="cp-phone-hint cp-phone-error" />`, {required: true, hint: phoneHint})}
+            ${fixture ? '' : field('cp-password', 'Mật khẩu ban đầu', `<div class="cp-password">
+                <span class="cp-pass-input"><input id="cp-password" type="password" autocomplete="new-password" minlength="6" maxlength="64" required aria-describedby="cp-password-hint cp-password-error" />
+                <button type="button" id="cp-password-toggle" class="cp-inline-btn" aria-controls="cp-password" aria-pressed="false">Hiện</button></span>
+                <button type="button" id="cp-password-generate" class="cp-inline-btn">Tạo ngẫu nhiên</button>
+              </div>`, {required: true, hint: 'Ít nhất 6 ký tự. Đưa cho bệnh nhân và nhắc đổi sau lần đăng nhập đầu.'})}
           </div>
-        </div>
-        <div class="card">
-          ${
-            createError
-              ? `<div class="inline-notice notice-danger" role="alert" style="margin-bottom:12px;">
-                  ${escapeHtml(createError)}
-                  <div style="margin-top:8px;">
-                    <button type="button" id="btn-dup-back-search" class="btn btn-outline btn-sm">Về kết quả tìm kiếm để đối chiếu</button>
-                  </div>
-                </div>`
-              : ''
-          }
-          <form id="create-pat-form" class="form-stack" novalidate>
-            <div class="field"><label for="cp-name">Họ và tên <span class="req-mark">*</span></label><input id="cp-name" type="text" value="${escapeHtml(createDraft.full_name)}" required /></div>
-            <div class="field"><label for="cp-phone">Số điện thoại <span class="req-mark">*</span></label><input id="cp-phone" type="tel" inputmode="tel" value="${escapeHtml(createDraft.phone)}" required /></div>
-            ${fixture ? '' : '<div class="field"><label for="cp-password">Mật khẩu ban đầu <span class="req-mark">*</span></label><input id="cp-password" type="password" autocomplete="new-password" minlength="6" required /></div>'}
-            <div class="two-col-grid">
-              <div class="field">
-                <label for="cp-gender">Giới tính</label>
-                <select id="cp-gender">
-                  <option value="">Chưa cập nhật</option>
-                  <option value="female" ${createDraft.gender === 'female' ? 'selected' : ''}>Nữ</option>
-                  <option value="male" ${createDraft.gender === 'male' ? 'selected' : ''}>Nam</option>
-                  ${appState.nativeSchema ? '' : `<option value="other" ${createDraft.gender === 'other' ? 'selected' : ''}>Khác</option>`}
-                </select>
+        </section>
+        <section class="cp-section" aria-labelledby="cp-sec-person">
+          <header class="cp-section-head"><span class="cp-step" aria-hidden="true">2</span>
+            <div><h3 id="cp-sec-person">Thông tin cá nhân</h3><p>Giúp phân biệt bệnh nhân trùng tên khi tìm kiếm.</p></div></header>
+          <div class="cp-grid">
+            <div class="field cp-field">
+              <span class="cp-label" id="cp-gender-label">Giới tính</span>
+              <div class="cp-segment" role="radiogroup" aria-labelledby="cp-gender-label">
+                ${genders.map(([v, l]) => `<label><input type="radio" name="cp-gender" value="${v}" ${(d.gender ?? '') === v ? 'checked' : ''} /><span>${l}</span></label>`).join('')}
               </div>
-              <div class="field"><label for="cp-year">Năm sinh</label><input id="cp-year" type="number" inputmode="numeric" value="${escapeHtml(createDraft.year_of_birth)}" /></div>
             </div>
-            <div class="form-actions">
-              <button type="button" id="btn-cp-cancel" class="btn btn-outline">Hủy</button>
-              <button type="submit" id="btn-cp-save" class="btn btn-primary">Lưu bệnh nhân</button>
-            </div>
-          </form>
+            ${field('cp-year', 'Năm sinh', `<input id="cp-year" type="number" inputmode="numeric" min="1900" max="${new Date().getFullYear()}" placeholder="VD: 1990" value="${value(d.year_of_birth)}" aria-describedby="cp-year-hint cp-year-error" />`,
+              {hint: `<span id="cp-age">${age != null && age >= 0 ? `${age} tuổi` : 'Không bắt buộc'}</span>`})}
+          </div>
+        </section>
+        ${fixture ? '' : `
+        <details class="cp-group" ${filled('career','ethnic','hamlet_address','commune_address','city_address','work_place') ? 'open' : ''}>
+          <summary><span class="cp-step" aria-hidden="true">3</span><span>Địa chỉ &amp; công việc</span><small>Không bắt buộc</small></summary>
+          <div class="cp-grid">
+            ${field('cp-career', 'Nghề nghiệp', career)}
+            ${field('cp-ethnic', 'Dân tộc', `<input id="cp-ethnic" type="text" maxlength="50" value="${value(extra.ethnic)}" />`)}
+            ${field('cp-hamlet', 'Số nhà, thôn/xóm', `<input id="cp-hamlet" type="text" maxlength="255" value="${value(extra.hamlet_address)}" />`, {wide: true})}
+            ${field('cp-commune', 'Xã/phường', `<input id="cp-commune" type="text" maxlength="100" value="${value(extra.commune_address)}" />`)}
+            ${field('cp-city', 'Tỉnh/thành phố', `<input id="cp-city" type="text" maxlength="100" value="${value(extra.city_address)}" />`)}
+            ${appState.nativeSchema ? '' : field('cp-work', 'Nơi làm việc', `<input id="cp-work" type="text" maxlength="255" value="${value(extra.work_place)}" />`, {wide: true})}
+          </div>
+        </details>
+        <details class="cp-group" ${filled('health_insurance_number','health_insurance_validate','next_of_kin_name','next_of_kin_phone') ? 'open' : ''}>
+          <summary><span class="cp-step" aria-hidden="true">4</span><span>BHYT &amp; người nhà</span><small>Không bắt buộc</small></summary>
+          <div class="cp-grid">
+            ${field('cp-bhyt', 'Số thẻ BHYT', `<input id="cp-bhyt" type="text" maxlength="30" value="${value(extra.health_insurance_number)}" />`)}
+            ${field('cp-bhyt-until', 'BHYT có giá trị đến', `<input id="cp-bhyt-until" type="date" value="${value(extra.health_insurance_validate)}" />`)}
+            ${field('cp-kin-name', 'Họ tên và địa chỉ người nhà', `<textarea id="cp-kin-name" rows="2" maxlength="255">${value(extra.next_of_kin_name)}</textarea>`)}
+            ${field('cp-kin-phone', 'Điện thoại người nhà', `<input id="cp-kin-phone" type="tel" inputmode="tel" maxlength="10" value="${value(extra.next_of_kin_phone)}" aria-describedby="cp-kin-phone-hint cp-kin-phone-error" />`, {hint: phoneHint})}
+          </div>
+        </details>`}
+        <div class="cp-footer">
+          <span class="cp-required-note"><span class="req-mark" aria-hidden="true">*</span> Thông tin bắt buộc</span>
+          <button type="button" id="btn-cp-cancel" class="btn btn-outline">Hủy</button>
+          <button type="submit" id="btn-cp-save" class="btn btn-primary">Lưu bệnh nhân</button>
         </div>
-      `;
-      focusHeadingOrMain();
-      const backToSearch = () => {
-        createMode = false;
-        createError = '';
-        render();
-        if(cache.hasSearched)void syncSelectedPatient();
-        else void runSearch();
-      };
-      root.querySelector('#btn-create-back-search').addEventListener('click', backToSearch);
-      root.querySelector('#btn-cp-cancel').addEventListener('click', backToSearch);
-      root.querySelector('#btn-dup-back-search')?.addEventListener('click', backToSearch);
-
-      root.querySelector('#create-pat-form').addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const form=e.currentTarget;
-        const button=form.querySelector('#btn-cp-save');
-        if(button.disabled)return;
-        button.disabled=true;
-        createDraft = {
-          full_name: root.querySelector('#cp-name').value.trim(),
-          phone: root.querySelector('#cp-phone').value.trim(),
-          gender: root.querySelector('#cp-gender').value,
-          year_of_birth: root.querySelector('#cp-year').value,
-        };
-        const res = await apiRequest(fixture ? '/api/web-fixtures/doctor/patients' : '/api/doctor/patients', {
-          method: 'POST',
-          body: {
-            full_name: createDraft.full_name,
-            phone: createDraft.phone,
-            gender: createDraft.gender || null,
-            year_of_birth: createDraft.year_of_birth ? Number(createDraft.year_of_birth) : null,
-            ...(fixture ? {} : { password: root.querySelector('#cp-password').value }),
-          },
-        });
-        if(!form.isConnected || appState.user!==currentUser)return;
-        if (!res.ok) {
-          createError = res.message;
-          render();
-          return;
-        }
-        createMode = false;
-        createError = '';
-        showToast('Đã tạo bệnh nhân', 'success');
-        const id=res.data?.patient_id??res.data?.user_id;
-        Object.assign(cache,{keyword:createDraft.phone,gender:'all',sort:directoryDefaultSort,minYear:'',maxYear:'',yearMode:'single',
-          page:1,selectedPatientId:id==null?null:String(id),selectedHistoryPage:1,
-          directoryFilterOpen:false,hasSearched:false,appliedFilters:null,results:null});
-        filterOpen=false;
-        render();
-        await runSearch(1,activeFilters());
-      });
-      return;
+      </form>`;
+  };
+  const readCreateDraft = (form) => {
+    const extra = {};
+    for (const [selector, key] of extraInputs) {
+      const v = form.querySelector(selector)?.value.trim();
+      if (v) extra[key] = v;
     }
+    return {
+      full_name: form.querySelector('#cp-name').value.trim(),
+      phone: form.querySelector('#cp-phone').value.trim(),
+      gender: form.querySelector('[name="cp-gender"]:checked')?.value ?? '',
+      year_of_birth: form.querySelector('#cp-year').value.trim(),
+      extra,
+    };
+  };
+  const setFieldError = (form, input, message) => {
+    const out = form.querySelector(`#${input.id}-error`);
+    if (message) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+    if (out) { out.textContent = message; out.hidden = !message; }
+  };
+  // Returns the first invalid control after marking every problem in place.
+  const validateCreateForm = (form) => {
+    const year = new Date().getFullYear();
+    const checks = [
+      ['#cp-name', (v) => !v ? 'Nhập họ và tên bệnh nhân.' : /[<>]/.test(v) ? 'Không dùng ký tự < hoặc >.' : ''],
+      ['#cp-phone', (v) => !v ? 'Nhập số điện thoại.' : !phonePattern.test(v) ? 'Số điện thoại cần ' + phoneHint.charAt(0).toLowerCase() + phoneHint.slice(1) : ''],
+      ['#cp-password', (v, el) => !el.value ? 'Nhập mật khẩu ban đầu.' : el.value.length < 6 ? 'Mật khẩu cần ít nhất 6 ký tự.' : ''],
+      ['#cp-year', (v, el) => el.validity.badInput || (v && !(/^\d{4}$/.test(v) && Number(v) >= 1900 && Number(v) <= year)) ? `Năm sinh từ 1900 đến ${year}.` : ''],
+      ['#cp-bhyt-until', (v, el) => el.validity.badInput || (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) ? 'Nhập đủ ngày, tháng, năm hết hạn BHYT.' : ''],
+      ['#cp-kin-phone', (v) => v && !phonePattern.test(v) ? 'Số người nhà cần ' + phoneHint.charAt(0).toLowerCase() + phoneHint.slice(1) : ''],
+      ...[['#cp-ethnic'],['#cp-hamlet'],['#cp-commune'],['#cp-city'],['#cp-work'],['#cp-bhyt'],['#cp-kin-name'],['#cp-career']]
+        .map(([sel]) => [sel, (v) => /[<>]/.test(v) ? 'Không dùng ký tự < hoặc >.' : '']),
+    ];
+    let first = null;
+    for (const [selector, rule] of checks) {
+      const input = form.querySelector(selector);
+      if (!input) continue;
+      const message = rule(input.value.trim(), input);
+      setFieldError(form, input, message);
+      if (message && !first) first = input;
+    }
+    return first;
+  };
+  const showFromPhone = async (phone, id = null) => {
+    Object.assign(cache,{keyword:phone,gender:'all',sort:directoryDefaultSort,minYear:'',maxYear:'',yearMode:'single',
+      page:1,selectedPatientId:id==null?null:String(id),selectedHistoryPage:1,
+      directoryFilterOpen:false,hasSearched:false,appliedFilters:null,results:null});
+    filterOpen=false;
+    render();
+    await runSearch(1,activeFilters());
+  };
+  const openCreatePatient = (opener) => {
+    const keyword = (cache.appliedFilters?.keyword || '').trim();
+    const isPhone = /^0\d{9}$/.test(keyword);
+    const fresh = !createDraft.full_name && !createDraft.phone;
+    // Reopening keeps what was typed; a fresh form starts from the current search.
+    if (fresh && keyword) createDraft = {...createDraft, full_name: isPhone ? '' : keyword, phone: isPhone ? keyword : ''};
+    let saved = false;
+    openDialog({
+      title: 'Tạo bệnh nhân mới',
+      kicker: 'Bệnh nhân đến khám trực tiếp',
+      description: 'Tạo tài khoản bệnh nhân để tạo phiếu khám và theo dõi điều trị.',
+      size: 'lg',
+      opener,
+      initialFocus: createDraft.full_name ? (createDraft.phone ? '#cp-password' : '#cp-phone') : '#cp-name',
+      bodyHtml: createPatientForm(),
+      onClose: () => {
+        const form = document.getElementById('create-pat-form');
+        if (!saved && form) createDraft = readCreateDraft(form);
+      },
+      onMount: (dialog, {close}) => {
+        dialog.querySelector('.modal-card').classList.add('cp-dialog');
+        const form = dialog.querySelector('#create-pat-form');
+        const error = form.querySelector('#cp-error');
+        const save = form.querySelector('#btn-cp-save');
+        form.querySelector('#btn-cp-cancel').addEventListener('click', close);
+        const password = form.querySelector('#cp-password');
+        const toggle = form.querySelector('#cp-password-toggle');
+        const reveal = (show) => {
+          password.type = show ? 'text' : 'password';
+          toggle.textContent = show ? 'Ẩn' : 'Hiện';
+          toggle.setAttribute('aria-pressed', String(show));
+        };
+        toggle?.addEventListener('click', () => reveal(password.type === 'password'));
+        form.querySelector('#cp-password-generate')?.addEventListener('click', () => {
+          const chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+          const bytes = crypto.getRandomValues(new Uint8Array(8));
+          password.value = [...bytes].map((b) => chars[b % chars.length]).join('');
+          reveal(true);
+          setFieldError(form, password, '');
+          password.focus();
+          password.select();
+        });
+        const year = form.querySelector('#cp-year'), age = form.querySelector('#cp-age');
+        year.addEventListener('input', () => {
+          const n = Number(year.value), now = new Date().getFullYear();
+          age.textContent = /^\d{4}$/.test(year.value) && n >= 1900 && n <= now ? `${now - n} tuổi` : 'Không bắt buộc';
+        });
+        // Clear a field's message as soon as it is edited; re-check on leave.
+        form.addEventListener('input', (e) => {
+          if (e.target.getAttribute?.('aria-invalid') === 'true') setFieldError(form, e.target, '');
+        });
+        form.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          if (save.disabled) return;
+          error.hidden = true;
+          const invalid = validateCreateForm(form);
+          if (invalid) {
+            const details = invalid.closest('details');
+            if (details) details.open = true;
+            invalid.focus();
+            return;
+          }
+          createDraft = readCreateDraft(form);
+          save.disabled = true;
+          save.textContent = 'Đang lưu…';
+          const res = await apiRequest(fixture ? '/api/web-fixtures/doctor/patients' : '/api/doctor/patients', {
+            method: 'POST',
+            body: {
+              full_name: createDraft.full_name,
+              phone: createDraft.phone,
+              gender: createDraft.gender || null,
+              year_of_birth: createDraft.year_of_birth ? Number(createDraft.year_of_birth) : null,
+              ...(fixture ? {} : { password: password.value, ...createDraft.extra }),
+            },
+          });
+          if (!form.isConnected || appState.user !== currentUser) return;
+          save.disabled = false;
+          save.textContent = 'Lưu bệnh nhân';
+          if (!res.ok) {
+            const duplicate = res.code === 9996 || /9996/.test(res.message || '');
+            error.innerHTML = `<strong>${duplicate ? 'Số điện thoại này đã có tài khoản.' : 'Chưa tạo được bệnh nhân.'}</strong>
+              <span>${escapeHtml(res.message)}</span>
+              ${duplicate ? '<button type="button" id="btn-dup-back-search" class="btn btn-outline btn-sm">Xem bệnh nhân có số này</button>' : ''}`;
+            error.hidden = false;
+            if (duplicate) setFieldError(form, form.querySelector('#cp-phone'), 'Số điện thoại đã được dùng.');
+            error.querySelector('#btn-dup-back-search')?.addEventListener('click', () => {
+              const phone = createDraft.phone;
+              saved = true;
+              createDraft = { full_name: '', phone: '', gender: fixture ? 'female' : '', year_of_birth: fixture ? '1994' : '', extra: {} };
+              close();
+              void showFromPhone(phone);
+            });
+            error.scrollIntoView({block: 'nearest'});
+            (duplicate ? form.querySelector('#cp-phone') : error).focus?.();
+            return;
+          }
+          saved = true;
+          const phone = createDraft.phone;
+          createDraft = { full_name: '', phone: '', gender: fixture ? 'female' : '', year_of_birth: fixture ? '1994' : '', extra: {} };
+          close();
+          showToast('Đã tạo bệnh nhân', 'success');
+          await showFromPhone(phone, res.data?.patient_id ?? res.data?.user_id);
+        });
+      },
+    });
+  };
 
+  const render = (moveFocus=true) => {
     root.innerHTML = `
       <section class="md-staff-view md-staff-patients">
-      <div class="back-bar">
-        <button type="button" id="btn-ps-back-queue" class="btn btn-outline btn-sm">← Quay lại hàng đợi</button>
-        ${fixture ? '<span class="badge badge-warn">Dữ liệu thử nghiệm</span>' : ''}
-      </div>
-
       <div class="page-header md-staff-page-heading">
         <div class="page-header-left">
           <h1 class="page-title">Danh sách bệnh nhân</h1>
           <p class="page-subtitle">Tra cứu bệnh nhân của chi nhánh hoặc nhập số điện thoại đầy đủ để tìm bệnh nhân chưa từng khám.</p>
         </div>
-        <div class="page-actions"><button type="button" id="btn-open-create-pat" class="btn btn-outline btn-sm">Tạo bệnh nhân</button></div>
+        <div class="page-actions">
+          ${fixture ? '<span class="badge badge-warn">Dữ liệu thử nghiệm</span>' : ''}
+          <button type="button" id="btn-open-create-pat" class="btn btn-primary btn-sm">Tạo bệnh nhân</button>
+        </div>
       </div>
+      <form id="ps-form" class="card ps-directory-toolbar" role="search" aria-label="Tìm bệnh nhân" novalidate>
+        <button type="submit" hidden> Tìm bệnh nhân </button>
+        <div class="ps-directory-search-row">
+          <div class="field"><label for="ps-keyword">Tìm bệnh nhân</label>
+            ${staffSearchControl(`<input id="ps-keyword" type="search" maxlength="100" autocomplete="off" value="${escapeHtml(cache.keyword)}" placeholder="Nhập tên, số điện thoại hoặc mã bệnh nhân" />`)}
+          </div>
+          ${sortingField('ps-sort',directoryOrderChoices,cache.sort??directoryDefaultSort)}
+          <button type="button" id="search-fold-patient-directory-toggle" class="btn btn-outline btn-sm ps-directory-filter-toggle" data-label="Bộ lọc"
+            aria-controls="search-fold-patient-directory-panel" aria-expanded="${filterOpen}">Bộ lọc
+            <span id="ps-filter-count" class="ps-filter-count" aria-hidden="true" ${filterCount()?'':'hidden'}>${filterCount()}</span>
+          </button>
+        </div>
+        ${searchFoldPanel('patient-directory',`<div class="ps-directory-filter-fields">
+          <div class="field ps-filter-gender">
+            <label for="ps-gender">Giới tính</label>
+            <select id="ps-gender">
+              <option value="all" ${cache.gender === 'all' ? 'selected' : ''}>Tất cả</option>
+              <option value="female" ${cache.gender === 'female' ? 'selected' : ''}>Nữ</option>
+              <option value="male" ${cache.gender === 'male' ? 'selected' : ''}>Nam</option>
+              <option value="other" ${cache.gender === 'other' ? 'selected' : ''}>Khác</option>
+            </select>
+          </div>
+          <fieldset class="ps-birth-filter">
+            <legend>Năm sinh</legend>
+            <div class="ps-birth-controls">
+              <div class="ps-year-mode" role="group" aria-label="Cách lọc năm sinh">
+                <button type="button" id="btn-toggle-year-single" aria-pressed="${cache.yearMode !== 'range'}">Một năm</button>
+                <button type="button" id="btn-toggle-year-range" aria-pressed="${cache.yearMode === 'range'}">Khoảng năm</button>
+              </div>
+              <div class="ps-year-inputs" data-year-mode="${cache.yearMode === 'range' ? 'range' : 'single'}">
+                <input id="ps-min-year" type="number" inputmode="numeric" value="${escapeHtml(cache.minYear)}"
+                  aria-label="${cache.yearMode === 'range' ? 'Từ năm sinh' : 'Năm sinh chính xác'}" aria-describedby="${cache.yearMode === 'range' ? 'ps-year-note ' : ''}ps-err"
+                  placeholder="${cache.yearMode === 'range' ? 'Từ năm' : 'VD: 1994'}" />
+                ${cache.yearMode === 'range' ? `<span aria-hidden="true">–</span><input id="ps-max-year" type="number" inputmode="numeric"
+                  value="${escapeHtml(cache.maxYear)}" aria-label="Đến năm sinh" aria-describedby="ps-year-note ps-err" placeholder="Đến năm" />` : ''}
+              </div>
+            </div>
+          </fieldset>
+          <button type="button" id="btn-ps-reset" class="btn btn-ghost btn-sm">Xóa bộ lọc</button>
+          ${cache.yearMode === 'range' ? '<p id="ps-year-note">Chỉ nhập một mốc để tìm bệnh nhân sinh đúng năm đó.</p>' : ''}
+        </div>`,filterOpen)}
+        <div id="ps-err" class="inline-notice notice-danger" role="alert" hidden></div>
+      </form>
       <div class="ps-directory-layout">
         <section class="card ps-directory" aria-label="Danh sách bệnh nhân">
-          <form id="ps-form" role="search" aria-label="Tìm bệnh nhân" novalidate>
-            <div class="ps-directory-search-row">
-              <div class="field"><label for="ps-keyword">Tìm bệnh nhân</label>
-                ${staffSearchControl(`<input id="ps-keyword" type="search" maxlength="100" autocomplete="off" value="${escapeHtml(cache.keyword)}" placeholder="Tên, số điện thoại hoặc mã" />`)}
-              </div>
-              <button type="button" id="search-fold-patient-directory-toggle" class="btn btn-outline btn-sm" data-label="Bộ lọc"
-                aria-controls="search-fold-patient-directory-panel" aria-expanded="${filterOpen}">Bộ lọc</button>
-            </div>
-            <div id="ps-err" class="inline-notice notice-danger" role="alert" hidden></div>
-            ${searchFoldPanel('patient-directory',`<div class="ps-directory-filter-fields">
-            <div class="field">
-              <label for="ps-gender">Giới tính (tùy chọn)</label>
-              <select id="ps-gender">
-                <option value="all" ${cache.gender === 'all' ? 'selected' : ''}>Tất cả</option>
-                <option value="female" ${cache.gender === 'female' ? 'selected' : ''}>Nữ</option>
-                <option value="male" ${cache.gender === 'male' ? 'selected' : ''}>Nam</option>
-                <option value="other" ${cache.gender === 'other' ? 'selected' : ''}>Khác</option>
-              </select>
-            </div>
-            ${sortingField('ps-sort',directoryOrderChoices,cache.sort??directoryDefaultSort)}
-            <div class="field">
-              <label for="ps-min-year">${cache.yearMode === 'range' ? 'Từ năm sinh' : 'Năm sinh'}</label>
-              <input id="ps-min-year" type="number" inputmode="numeric" value="${escapeHtml(cache.minYear)}" placeholder="VD: 1994" />
-            </div>
-            ${
-              cache.yearMode === 'range'
-                ? `<div class="field">
-                    <label for="ps-max-year">Đến năm sinh</label>
-                    <input id="ps-max-year" type="number" inputmode="numeric" value="${escapeHtml(cache.maxYear)}" placeholder="VD: 2000" />
-                  </div>`
-                : `<div class="field" style="justify-content:flex-end;">
-                    <button type="button" id="btn-toggle-year-range" class="btn btn-outline btn-sm">Thêm năm kết thúc</button>
-                  </div>`
-            }
-            ${cache.yearMode === 'range' ? '<button type="button" id="btn-toggle-year-single" class="btn btn-ghost btn-sm">Chỉ dùng một năm</button>' : ''}
-            <button type="button" id="btn-ps-reset" class="btn btn-outline btn-sm">Xóa bộ lọc</button>
-          </div>`,filterOpen)}
-          </form>
           <div id="ps-results" aria-live="polite">${resultMarkup()}</div>
         </section>
         <section id="ps-detail" class="card ps-directory-detail" aria-label="Thông tin và lịch sử khám" aria-live="polite"></section>
@@ -863,10 +1009,9 @@ export async function renderPatientSearchView(root, { forceReadback = false } = 
       cache.scrollY = 0;
     }
 
-    root.querySelector('#btn-ps-back-queue').addEventListener('click', () => navigate('/staff/queue'));
     bindSearchFold(root,'patient-directory',{onToggle:open=>{filterOpen=cache.directoryFilterOpen=open;},initialFocus:'#ps-gender'});
     const form=root.querySelector('#ps-form');
-    const update=()=>{
+    const update=({immediate=false}={})=>{
       const err=root.querySelector('#ps-err');
       const minEl=root.querySelector('#ps-min-year');
       const maxEl=root.querySelector('#ps-max-year');
@@ -877,30 +1022,40 @@ export async function renderPatientSearchView(root, { forceReadback = false } = 
       cache.sort=form.querySelector('#ps-sort').value;
       cache.minYear=minEl.value.trim();
       cache.maxYear=maxEl?.value.trim()||'';
+      const activeCount=filterCount();
+      const count=form.querySelector('#ps-filter-count');
+      count.textContent=activeCount;
+      count.hidden=!activeCount;
       cache.results=null;cache.hasSearched=false;cache.appliedFilters=null;cache.page=1;
       void selectPatient(null);
       const validYear=v=>!v || (/^\d{4}$/.test(v) && Number(v)>=1900 && Number(v)<=new Date().getFullYear());
-      if (![cache.minYear,cache.maxYear].every(validYear) || minEl.validity.badInput || maxEl?.validity.badInput ||
-          (cache.minYear && cache.maxYear && Number(cache.minYear)>Number(cache.maxYear))){
+      const invalidStart=!validYear(cache.minYear) || minEl.validity.badInput;
+      const invalidEnd=!validYear(cache.maxYear) || maxEl?.validity.badInput;
+      const invalidOrder=Boolean(cache.minYear && cache.maxYear && Number(cache.minYear)>Number(cache.maxYear));
+      if (invalidStart || invalidEnd || invalidOrder){
         search.cancel();
         const results=root.querySelector('#ps-results');
         results.replaceChildren();results.removeAttribute('aria-busy');
-        err.textContent='Nhập năm sinh đủ 4 chữ số; năm bắt đầu không được lớn hơn năm kết thúc.';
+        err.textContent=invalidStart || invalidEnd
+          ? `Nhập năm sinh từ 1900 đến ${new Date().getFullYear()}.`
+          : 'Năm bắt đầu phải nhỏ hơn hoặc bằng năm kết thúc.';
         err.hidden=false;
-        if(cache.minYear) minEl.setAttribute('aria-invalid','true');
-        if(cache.maxYear) maxEl?.setAttribute('aria-invalid','true');
+        if(invalidStart || invalidOrder) minEl.setAttribute('aria-invalid','true');
+        if(invalidEnd || invalidOrder) maxEl?.setAttribute('aria-invalid','true');
         return;
       }
-      void runSearch(1,activeFilters(),false);
+      void runSearch(1,activeFilters(),immediate);
     };
-    form.addEventListener('submit',e=>e.preventDefault());
-    form.querySelectorAll('input').forEach(field=>bindSearchInput(field,update));
-    form.querySelectorAll('select').forEach(field=>field.addEventListener('change',update));
+    form.addEventListener('submit',event=>{event.preventDefault();update({immediate:true});});
+    form.querySelectorAll('input').forEach(field=>bindSearchInput(field,()=>update()));
+    form.querySelectorAll('select').forEach(field=>field.addEventListener('change',()=>update()));
     root.querySelector('#btn-toggle-year-range')?.addEventListener('click',()=>{
+      if(cache.yearMode==='range')return;
       search.cancel();cache.yearMode='range';redrawFilters();root.querySelector('#ps-max-year')?.focus();
       if(!cache.hasSearched) root.querySelector('#ps-gender')?.dispatchEvent(new Event('change'));
     });
     root.querySelector('#btn-toggle-year-single')?.addEventListener('click',()=>{
+      if(cache.yearMode!=='range')return;
       search.cancel();cache.yearMode='single';cache.maxYear='';redrawFilters();root.querySelector('#ps-min-year')?.focus();
       root.querySelector('#ps-gender')?.dispatchEvent(new Event('change'));
     });
@@ -911,22 +1066,7 @@ export async function renderPatientSearchView(root, { forceReadback = false } = 
       redrawFilters();root.querySelector('#ps-keyword')?.focus();void runSearch(1,activeFilters(),true);
     };
 
-    root.querySelector('#btn-open-create-pat').addEventListener('click', () => {
-      const keyword = cache.appliedFilters?.keyword || '';
-      const isPhone = /^0\d{9}$/.test(keyword);
-      createDraft = {
-        full_name: isPhone ? '' : keyword,
-        phone: isPhone ? keyword : '',
-        gender: fixture ? 'female' : '',
-        year_of_birth: fixture ? cache.minYear || '1994' : '',
-      };
-      search.cancel();
-      detailRequest?.abort();
-      selection=null;
-      createMode = true;
-      createError = '';
-      render();
-    });
+    root.querySelector('#btn-open-create-pat').addEventListener('click', (event) => openCreatePatient(event.currentTarget));
     bindResultControls();
     drawPatientDetail();
   };
@@ -1207,7 +1347,7 @@ export async function renderPatientHistoryView(root, patientId) {
       label: 'Quay lại lịch sử bệnh nhân',
       path: `/staff/patients/${encodeURIComponent(patientId)}`,
       parentOrigin: origin,
-    }));
+    }, patientName ? {name: patientName, detail: `#${patientId}`} : null));
 
     const recent=root.querySelector('[data-open-recent-rec]');
     recent?.addEventListener('click',()=>openRecord(recent.dataset.openRecentRec));

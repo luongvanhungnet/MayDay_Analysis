@@ -10,7 +10,7 @@ const roleCols=`ma_vai_tro id,case ten_vai_tro when 'bac_si' then 'doctor' when 
 async function branches({method:m,parts:p,body:b}:Context){
  const target=p.length>1?id(p[1]):null;
  if(m==='GET'){
- const list=await sql('select '+branchCols+' from chinhanh where ($1::bigint is null or ma_chi_nhanh=$1) order by id',[target])
+ const list=await sql('select '+branchCols+' from chinhanh where ($1::bigint is null or ma_chi_nhanh=$1) order by created_at desc nulls last,id desc',[target])
  return target?list[0]??fail(9992):list;
  }
  if(m==='DELETE'&&target){
@@ -44,7 +44,7 @@ async function rights({method:m,parts:p,body:b,actor:a}:Context){
  check(p[1]==='role',9992);
  const role=id(p[2]);
  const r=await one('select ten_vai_tro from vaitro where ma_vai_tro=$1',[role]);check(r,9992)
- if(m==='GET'&&p.length===3)return sql(`select (to_jsonb(vaitroquyenhan)->>'role_permission_id')::bigint role_permission_id,ma_quyen_han permission_id,ten_quyen_han name,mo_ta description,thoi_diem_gan assigned_at from vaitroquyenhan join quyenhan using(ma_quyen_han) where ma_vai_tro=$1 order by permission_id`,[role]);
+ if(m==='GET'&&p.length===3)return sql(`select (to_jsonb(vaitroquyenhan)->>'role_permission_id')::bigint role_permission_id,ma_quyen_han permission_id,ten_quyen_han name,mo_ta description,thoi_diem_gan assigned_at from vaitroquyenhan join quyenhan using(ma_quyen_han) where ma_vai_tro=$1 order by assigned_at desc nulls last,permission_id desc`,[role]);
  check(m==='DELETE'&&p[3]==='permission',9992)
  const perm=id(p[4]);check(r.ten_vai_tro!=='admin',1009)
  check(await one('delete from vaitroquyenhan where ma_vai_tro=$1 and ma_quyen_han=$2 returning ma_quyen_han',[role,perm]),9992)
@@ -60,7 +60,7 @@ export async function organization(c:Context):Promise<any>{
  if(p[0]==='roles'){
  // Spec role01 parent_role_id needs the column; the fixed native schema may not have it (no DDL allowed).
  const tree=await hasColumn('vaitro','parent_role_id')
- if(m==='GET'){c.extra.role_tree=tree;return sql('select '+roleCols+' from vaitro order by id')}
+ if(m==='GET'){c.extra.role_tree=tree;return sql('select '+roleCols+' from vaitro order by created_at desc nulls last,id desc')}
  check(m==='POST',9992);required(b,'name')
  const name=nameOf(b.name,50),description=b.description==null?null:str(b.description,500),parent=b.parent_role_id==null?null:int(b.parent_role_id)
  check(!['doctor','patient','admin','nurse','technician'].includes(name),9996)
@@ -71,7 +71,7 @@ export async function organization(c:Context):Promise<any>{
  if(parent===null)return one('insert into vaitro(ten_vai_tro,ten_hien_thi,mo_ta_vai_tro) values($1,$1,$2) returning '+roleCols,[name,description])
  return one('insert into vaitro(ten_vai_tro,ten_hien_thi,mo_ta_vai_tro,parent_role_id) values($1,$1,$2,$3) returning '+roleCols,[name,description,parent])
  }
- if(m==='GET')return sql('select '+permCols+' from quyenhan order by id')
+ if(m==='GET')return sql('select '+permCols+' from quyenhan order by created_at desc nulls last,id desc')
  if(m==='POST'){
  required(b,'name')
  return one('insert into quyenhan(ten_quyen_han,mo_ta) values($1,$2) returning '+permCols,[nameOf(b.name,255),b.description==null?null:str(b.description,500)])

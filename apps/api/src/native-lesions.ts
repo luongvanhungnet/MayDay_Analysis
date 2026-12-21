@@ -62,7 +62,7 @@ async function readEpisode(c:Context,key:any,write=false){
   return e;
 }
 
-const readPhotos=(key:number)=>sql(`${photoSource} where p.ma_vi_tri_ton_thuong=$1 order by coalesce(p.thoi_diem_chup,p.thoi_diem_tao) desc nulls last,p.ma_anh desc`,[key]);
+const readPhotos=(key:number)=>sql(`${photoSource} where p.ma_vi_tri_ton_thuong=$1 order by p.thoi_diem_tao desc nulls last,p.ma_anh desc`,[key]);
 async function readLocations(key:number){
   const locations=await sql(`${locationSource} where v.ma_dot_ton_thuong_da=$1 order by v.thoi_diem_tao desc nulls last,v.ma_vi_tri_ton_thuong desc`,[key]);
   return Promise.all(locations.map(async v=>({...v,photos:await readPhotos(Number(v.lesion_location_id))})));

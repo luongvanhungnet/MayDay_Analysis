@@ -1,8 +1,21 @@
-import {Actor, Context, check, fail, configuredClinicBranch, id, one, required, sql, staffBranch, str, tx} from './core';
-import {nativeRecordFrom} from './native';
+import {Actor, ApiError, Context, check, fail, configuredClinicBranch, id, one, required, sql, staffBranch, str, tx} from './core';
+import {Logger} from '@nestjs/common';
+import {nativeRecord, nativeRecordFrom} from './native';
 import {nativeTemplateSections} from './native-template-studio';
 import {createInitialDoctorEncounter} from './doctor-intake-encounter';
 import {applyIntakeVisitType,hasIntakeVisitQuestion} from './native-intake-visit-type';
+
+const log=new Logger('NativeIntake');
+// Only the operation, SQL state and a schema label belong in runtime logs.
+// Driver text and parameters can include clinical answers or personal data.
+function rejectOnDatabaseValidation(e:unknown,stage:string,intakeIssue:string){
+  const {code,constraint}=(e??{}) as {code?:string,constraint?:string};
+  if(e instanceof ApiError || typeof code!=='string' ||
+    !(code==='P0001'||(/^(22|23)[0-9A-Z]{3}$/.test(code)&&!['23503','23505'].includes(code))))throw e;
+  const label=typeof constraint==='string'&&/^[A-Za-z0-9_]{1,80}$/.test(constraint)?constraint:'none';
+  log.warn(`validation stage=${stage} sqlstate=${code} constraint=${label}`);
+  fail(1004,{intake_issue:intakeIssue});
+}
 
 async function branchFor(actor:Actor,person:number){
   if(actor.role!=='patient')return staffBranch(actor.person);
@@ -75,20 +88,30 @@ export async function nativeIntake(c:Context){
   const code=usesTemplate?str(body.template_id,50):null,version=id(body.screening_version);
   const answers=body.screening_answers;
   check(answers&&typeof answers==='object'&&!Array.isArray(answers),1003);
-  check(Object.keys(answers).length<=200,1004);
+  if(Object.keys(answers).length>200)fail(1004,{intake_issue:'too_many_answers'});
   return tx(async()=>{
     check(await branchFor(actor,patient.person),1009);
     // Serialise requests from the same patient so a retry cannot create a second pending intake.
     await one('select ma_tai_khoan from taikhoan where ma_tai_khoan=$1 for update',[patient.account]);
     const pending=await one(`select h.ma_ho_so from hosobenhan h join phieutraloi f using(ma_ho_so)
-      where h.ma_benh_nhan=$1 and h.trang_thai='pending' and f.loai_mau='PHAN_LOAI' limit 1`,[patient.person]);
-    check(!pending,1010);
+      where h.ma_benh_nhan=$1 and h.trang_thai='pending' and f.loai_mau='PHAN_LOAI'
+      order by h.ma_ho_so desc limit 1`,[patient.person]);
+    if(pending){
+      // The conflict can prevent a duplicate even if the existing record is
+      // outside the caller's branch. Don't disclose a link in that case.
+      let recordId:number|undefined;
+      try{recordId=(await nativeRecord(actor,pending.ma_ho_so)).ma_ho_so;}
+      catch(e){if(!(e instanceof ApiError)||![1009,9992].includes(e.code))throw e;}
+      fail(1010,{intake_conflict:'pending_intake',...(recordId!=null?{existing_medical_record_id:recordId}:{})});
+    }
     const template=code==null?null:await one(`select ma_mau from maubieu where ma_code=$1 and loai_mau='BENH_AN'
       and trang_thai='DANG_DUNG' and pham_vi_chia_se='CONG_KHAI' for share`,[code]);
     check(code==null||template,9992);
-    if(body.template_version!=null)check(template&&String(template.ma_mau)===String(id(body.template_version)),1010);
+    if(body.template_version!=null && (!template || String(template.ma_mau)!==String(id(body.template_version))))
+      fail(1010,{intake_conflict:'template_changed'});
     if(acceptAndEdit){
-      check(await one('select 1 from cauhoi where ma_mau=$1 limit 1',[template.ma_mau]),1004);
+      if(!await one('select 1 from cauhoi where ma_mau=$1 limit 1',[template.ma_mau]))
+        fail(1004,{intake_issue:'empty_clinical_template'});
       // This fast path leaves no pending record, so the existing pending guard
       // alone cannot catch a repeated request after an uncertain network result.
       const existing=await one(`select h.ma_ho_so from hosobenhan h
@@ -100,21 +123,30 @@ export async function nativeIntake(c:Context){
       if(existing)fail(1010,{intake_conflict:'active_match',existing_medical_record_id:existing.ma_ho_so});
     }
     const form=(await one('select fn_bo_cau_hoi_phan_loai() as form')).form;
-    check(form&&form.ma_mau===version,1010);
+    if(!form||form.ma_mau!==version)fail(1010,{intake_conflict:'screening_changed'});
     const intakeVisit=applyIntakeVisitType(form,answers,body.visit_type,acceptAndEdit);
-    check(Object.keys(intakeVisit.answers).length<=200,1004);
+    if(Object.keys(intakeVisit.answers).length>200)fail(1004,{intake_issue:'too_many_answers'});
     const record=await one(`insert into hosobenhan(ma_benh_nhan,loai_benh_an,trang_thai,ma_mau_ban_dau)
-      values($1,$2,'pending',$3) returning ma_ho_so`,[patient.person,kind,template?.ma_mau??null]);
-    if(kind==='CAP')await sql('insert into benhanmaydaycap(ma_ho_so) values($1)',[record.ma_ho_so]);
-    if(kind==='MAN')await sql('insert into benhanmaydayman(ma_ho_so) values($1)',[record.ma_ho_so]);
-    const formRow=await one(`insert into phieutraloi(ma_mau,ma_benh_nhan,ma_ho_so,ma_nguoi_tra_loi)
-      values($1,$2,$3,$4) returning ma_phieu`,[version,patient.person,record.ma_ho_so,actor.person]);
-    // Intake captures responses for the clinician. Native classification results require an approved ruleset.
+      values($1,$2,'pending',$3) returning ma_ho_so`,[patient.person,kind,template?.ma_mau??null])
+      .catch(e=>rejectOnDatabaseValidation(e,'record_insert','record_configuration_rejected'));
     try{
-      await sql('select fn_luu_cau_tra_loi($1,$2::jsonb)',[formRow.ma_phieu,JSON.stringify(intakeVisit.answers)]);
-      await sql('select fn_kiem_tra_cau_bat_buoc($1)',[formRow.ma_phieu]);
-    }catch(e:any){if(e.code==='P0001')check(false,1004);throw e;}
-    if(acceptAndEdit)await createInitialDoctorEncounter(actor,record.ma_ho_so,kind,template.ma_mau,intakeVisit.visitType);
+      if(kind==='CAP')await sql('insert into benhanmaydaycap(ma_ho_so) values($1)',[record.ma_ho_so]);
+      if(kind==='MAN')await sql('insert into benhanmaydayman(ma_ho_so) values($1)',[record.ma_ho_so]);
+    }catch(e){rejectOnDatabaseValidation(e,'record_subtype','record_configuration_rejected');}
+    const formRow=await one(`insert into phieutraloi(ma_mau,ma_benh_nhan,ma_ho_so,ma_nguoi_tra_loi)
+      values($1,$2,$3,$4) returning ma_phieu`,[version,patient.person,record.ma_ho_so,actor.person])
+      .catch(e=>rejectOnDatabaseValidation(e,'screening_create','screening_answers_rejected'));
+    // Intake captures responses for the clinician. Native classification results require an approved ruleset.
+    try{await sql('select fn_luu_cau_tra_loi($1,$2::jsonb)',[formRow.ma_phieu,JSON.stringify(intakeVisit.answers)]);}
+    catch(e){rejectOnDatabaseValidation(e,'screening_save','screening_answers_rejected');}
+    try{
+      const checked=await one('select fn_kiem_tra_cau_bat_buoc($1) as valid',[formRow.ma_phieu]);
+      if(checked?.valid===false)fail(1004,{intake_issue:'screening_required'});
+    }catch(e){rejectOnDatabaseValidation(e,'screening_required','screening_required');}
+    if(acceptAndEdit){
+      try{await createInitialDoctorEncounter(actor,record.ma_ho_so,kind,template.ma_mau,intakeVisit.visitType);}
+      catch(e){rejectOnDatabaseValidation(e,'encounter_start','encounter_start_rejected');}
+    }
     return {medical_record_id:record.ma_ho_so,status:acceptAndEdit?'in_progress':'pending'};
   });
 }

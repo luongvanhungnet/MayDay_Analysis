@@ -34,7 +34,7 @@ for (const native of [true,false]) test(`scoped live search, ${native?'native':'
     create table cautraloi(ma_cau_tra_loi int,ma_phieu int,ma_cau_hoi int,ma_lua_chon int);
     create table cauhoi(ma_cau_hoi int,ma_mau int,ma_code text,loai_cau_hoi text);
     create table luachon(ma_lua_chon int,ma_cau_hoi int,ma_code text);
-    create table phienkham(ma_phien_kham int,ma_ho_so int,ma_bac_si int,ma_mau int,dan_do text,ngay_kham date,lan_kham_thu int,ngay_hen_tai_kham date,loai_phien_kham text);
+    create table phienkham(ma_phien_kham int,ma_ho_so int,ma_bac_si int,ma_mau int,dan_do text,ngay_kham date,lan_kham_thu int,ngay_hen_tai_kham date,loai_phien_kham text,loai_benh_an text);
     create table hosobenhan(ma_ho_so int,ma_benh_nhan int,loai_benh_an text,trang_thai text,ma_mau_ban_dau int,thoi_diem_kham_lan_dau timestamptz
     ${native?'':',template_id text,assigned_doctor_id int,created_by int,created_at timestamptz,updated_at timestamptz,instructions text,completed_at timestamptz,deleted_at timestamptz'});
     insert into nguoi values(801,'Nguyễn Hạ · Bệnh Nhân Test','0901230001','1992-02-02','Nu'),(802,'Mai Đông','0911230002','1995-02-02','Nam'),(803,'Đỗ An','0981230003','1995-02-02','Nam'),(804,'Mai Đông','0908880004','1996-02-02','Nu'),(401,'Đào Bác Sĩ',null,null,null),(402,'Bác sĩ ngoài',null,null,null);
@@ -142,8 +142,8 @@ for (const native of [true,false]) test(`scoped live search, ${native?'native':'
         insert into phieutraloi(ma_ho_so,ma_phieu,loai_mau,thoi_diem_nop)
         values(903,903,'PHAN_LOAI','2020-09-03T09:00:00Z'),(904,904,'PHAN_LOAI','2020-09-03T09:00:00Z');
         create table donthuoc(ma_don_thuoc int,ma_ho_so int,ma_phien_kham int,trang_thai_don text,
-          ngay_ke_don date,ghi_chu_dieu_tri text,thoi_diem_tao timestamptz,created_by int);
-        create table thuoc(ma_thuoc int,ten_thuoc text);
+          ngay_ke_don date,ghi_chu_dieu_tri text,thoi_diem_tao timestamptz,created_by int,ngung_thuoc_lan_sau boolean,thuoc_can_ngung_truoc_tai_kham text);
+        create table thuoc(ma_thuoc int,ten_thuoc text,hoat_chat text,nhom_dieu_tri text);
         create table chitietdonthuoc(ma_chi_tiet_don_thuoc int,ma_don_thuoc int,ma_thuoc int,ten_thuoc_bo_sung text,
           lieu_dung text,thoi_gian_dung text,frequency text,instruction text);
         insert into donthuoc(ma_don_thuoc,ma_ho_so,ma_phien_kham,trang_thai_don,created_by) values
@@ -157,10 +157,10 @@ for (const native of [true,false]) test(`scoped live search, ${native?'native':'
       `);
       if(native)await db.exec(`
         create table chidinhcanlamsang(ma_chi_dinh int,ma_phien_kham int,trang_thai text,
-          thoi_diem_chi_dinh timestamptz,ghi_chu text);
+          thoi_diem_chi_dinh timestamptz,ghi_chu text,muc_do_uu_tien text,ly_do_chi_dinh text, ma_bac_si int);
         create table chitietchidinhcanlamsang(ma_chi_tiet int,ma_chi_dinh int,ma_can_lam_sang text,
-          trang_thai text,ma_ket_qua_can_lam_sang int,ghi_chu text);
-        create table danhmuccanlamsang(ma_can_lam_sang text,ten text,cot_ket_qua text[]);
+          trang_thai text,ma_ket_qua_can_lam_sang int,ghi_chu text,thoi_diem_co_ket_qua timestamptz);
+        create table danhmuccanlamsang(ma_can_lam_sang text,ten text,cot_ket_qua text[],nhom text);
         create table ketquacanlamsang(ma_ket_qua_can_lam_sang int,can_lam_sang_khac_ghi_chu text);
         create table ketquacanlamsangcap(ma_ket_qua_can_lam_sang int);
         create table ketquacanlamsangman(ma_ket_qua_can_lam_sang int);
@@ -219,6 +219,23 @@ for (const native of [true,false]) test(`scoped live search, ${native?'native':'
         assert.deepEqual(recordIds(all),[1,1,newest,600]); // Unknown date always last.
         assert.equal((await feed(admin,{kind,keyword:'mai dong'})).total,1);
       }
+      // IDs and displayed clinic dates do not replace the full entry timestamp.
+      await db.exec(`update donthuoc set thoi_diem_tao='2020-01-02T01:00:00Z' where ma_don_thuoc=11;
+        update donthuoc set ngay_ke_don='2019-01-01' where ma_don_thuoc=41;
+        ${native?"update chidinhcanlamsang set thoi_diem_chi_dinh='2020-01-02T01:00:00Z' where ma_chi_dinh=101;":
+        "update lab_requests set created_at='2020-01-02T01:00:00Z' where id=101;"}`);
+      for(const [kind,idOf,expected] of [
+        ['prescriptions','prescription_id',[41,11,12]],['labs','id',[103,101,102]]]){
+        for(const [i,expectedId] of expected.entries()){
+          const paged=await feed(patient,{kind,limit:1,page:i+1});
+          assert.equal(Number(paged.items[0][idOf]),expectedId);
+        }
+      }
+      if(native){
+        const grouped=await feed(patient,{kind:'labs',group:'request',limit:1,page:2});
+        assert.equal(Number(grouped.items[0].lab_request_id),101);
+        assert.equal((await feed(patient,{kind:'prescriptions',date_from:'2019-01-01',date_to:'2019-01-01'})).items[0].prescription_id,41);
+      }
       const states=await feed(patient,{kind:'labs',status:'pending'});
       assert.equal(states.total,2);
       assert(states.items.every(r=>r.result_status!=='CO_KET_QUA'));
@@ -229,6 +246,13 @@ for (const native of [true,false]) test(`scoped live search, ${native?'native':'
       const oldMedicine=await feed(patient,{kind:'prescriptions',keyword:'thuoc rieng',limit:1});
       assert.equal(oldMedicine.total,1);
       assert.deepEqual(oldMedicine.items[0].items.map(i=>i.medicine_name),['Thuốc riêng']);
+      assert.equal(oldMedicine.items[0].record_status,'completed');
+      assert.equal(oldMedicine.items[0].prescription_status,'DANG_DIEU_TRI');
+      const rxIds=got=>got.items.map(r=>Number(r.prescription_id));
+      assert.deepEqual(rxIds(await feed(patient,{kind:'prescriptions',status:'active'})),[11]);
+      assert.deepEqual(rxIds(await feed(patient,{kind:'prescriptions',status:'done'})),[41]);
+      assert.deepEqual(rxIds(await feed(patient,{kind:'prescriptions',keyword:'đã hoàn tất'})),[41,11,12]);
+      assert.equal((await feed(patient,{kind:'prescriptions'})).items.find(row=>Number(row.prescription_id)===12).prescription_status,null);
       for(const invalid of [{kind:'bad'},{kind:'labs',sort:'DESC'},{kind:'labs',status:['pending']},
         {kind:'labs',date_from:'2026-02-30'},{kind:'labs',date_from:'2026-12-22',date_to:'2026-12-20'},
         {kind:'labs',limit:101}])await assert.rejects(feed(admin,invalid),{code:1004});

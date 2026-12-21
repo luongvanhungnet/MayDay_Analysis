@@ -1,3 +1,4 @@
+import {newestRecordRows} from '../list-order.js';
 import {bindPageJump, paginationControls} from '../page-jump.js';
 import {bindSearchFold, searchFoldButton, searchFoldPanel} from '../search-fold.js';
 import {bindSearchInput, createLiveSearch, matchesSearch, preserveSearchFocus, searchSpinner} from '../live-search.js';
@@ -604,7 +605,7 @@ export async function renderPatientSearchView(root, { forceReadback = false } = 
       drawPatientDetail();
       return;
     }
-    const records = sortPatientRows(res.data.filter(record => record.patient_id == null || String(record.patient_id) === id),'newest',visitTime);
+    const records = newestRecordRows(res.data.filter(record => record.patient_id == null || String(record.patient_id) === id));
     Object.assign(selection,{state:'ready',records});
     drawPatientDetail();
     const latest = records[0];
@@ -987,7 +988,7 @@ export async function renderPatientHistoryView(root, patientId) {
   const doctorHistory = ['doctor', 'nurse'].includes(appState.user.role);
   const adminHistory = appState.user.role === 'admin';
   const historyDate = adminHistory ? r => r.created_at : visitTime;
-  const latestRecord = sortPatientRows(items,'newest',historyDate)[0];
+  const latestRecord = newestRecordRows(items)[0];
   const historyInitials = patientName.trim().split(/\s+/).slice(-2).map(x=>Array.from(x)[0]||'').join('').toLocaleUpperCase('vi');
   const cache = appState.viewCache.patientSearch;
   if (cache.history?.patientId !== patientId) cache.history = {patientId,page:1};
@@ -1017,8 +1018,8 @@ export async function renderPatientHistoryView(root, patientId) {
       box.innerHTML=`<p class="inline-notice notice-danger" role="alert">${escapeHtml(error)}</p>`;
       return;
     }
-    const filtered=sortPatientRows(items.filter(r=>dateInRange(r.exam_date||r.exam_started_at,cache.history.dateRange)&&matchesSearch(cache.history.keyword,formatRecordCode(r.medical_record_id),r.medical_record_id,r.template_id,r.template_name,r.assigned_doctor_name,statusLabel(r.status),examDetails(r))),cache.history.sort||'newest',
-      historyDate);
+    const matching=items.filter(r=>dateInRange(r.exam_date||r.exam_started_at,cache.history.dateRange)&&matchesSearch(cache.history.keyword,formatRecordCode(r.medical_record_id),r.medical_record_id,r.template_id,r.template_name,r.assigned_doctor_name,statusLabel(r.status),examDetails(r)));
+    const filtered=!cache.history.sort||cache.history.sort==='default'?newestRecordRows(matching):sortPatientRows(matching,cache.history.sort,historyDate);
     const page = listPage(filtered,cache.history.page,6);
     cache.history.page = page.current;
     count.textContent=` (${filtered.length})`;
@@ -1145,7 +1146,7 @@ export async function renderPatientHistoryView(root, patientId) {
               <label for="ph-search">Tìm trong lịch sử khám</label>
               <input id="ph-search" type="search" maxlength="100" autocomplete="off" value="${escapeHtml(cache.history.keyword||'')}" placeholder="Mã hồ sơ, bác sĩ, mẫu phiếu, ngày hoặc trạng thái">
             </div>
-            ${sortingField('ph-sort',adminHistory ? [['newest','Tạo gần nhất'],['oldest','Tạo lâu nhất']] : dateOrderChoices,cache.history.sort??'newest')}
+            ${sortingField('ph-sort',adminHistory ? [['default','Tạo gần nhất'],['oldest','Tạo lâu nhất']] : [['default','Hồ sơ mới tạo nhất'],['newest','Ngày khám · mới nhất'],['oldest','Ngày khám · cũ nhất']],cache.history.sort??'default')}
             <button type="button" id="btn-ph-clear" class="btn btn-outline btn-sm">Xóa bộ lọc</button>
           </div>
           ${dateRangeMarkup('ph-date',cache.history.dateRange,'Ngày khám')}
@@ -1187,7 +1188,7 @@ export async function renderPatientHistoryView(root, patientId) {
     historySort.addEventListener('change',applyHistoryFilters);
     root.querySelector('#btn-ph-clear').onclick=()=>{
       cache.history.keyword=historyInput.value='';
-      cache.history.sort=historySort.value='newest';
+      cache.history.sort=historySort.value='default';
       historyInput.dispatchEvent(new Event('live-search-reset'));
       root.querySelector('#ph-date-clear').click();
     };

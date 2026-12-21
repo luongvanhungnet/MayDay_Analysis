@@ -1,3 +1,4 @@
+import {newestCreatedRows} from '../list-order.js';
 import {publicTemplateLabel} from './intake-template-label.js';
 import {bindPageJump} from '../page-jump.js';
 import {renderAdministrativeProfile} from './record-profile.js';
@@ -1155,7 +1156,7 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
                   ${episodePage.rows
                     .map(
                       (ep) => {
-                        const locations = pageRows('locations-'+ep.episode_id, sortPatientRows(ep.locations||[],'newest',l=>l.created_at), 4, 'Phân trang vị trí của đợt tổn thương');
+                        const locations = pageRows('locations-'+ep.episode_id, newestCreatedRows(ep.locations||[],l=>l.created_at,l=>l.lesion_location_id), 4, 'Phân trang vị trí của đợt tổn thương');
                         return `
                     <div class="list-card">
                       <strong class="md-staff-icon-label">${staffRecord ? staffAsset(staffPhotoIcon) : ''}${escapeHtml(ep.name)}</strong>
@@ -1170,7 +1171,7 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
                           : locations.rows
                               .map(
                                 (loc) => {
-                                  const photos = pageRows('photos-'+loc.lesion_location_id, sortPatientRows(loc.photos||[],'newest',p=>p.taken_at||p.created_at), 6, 'Phân trang ảnh tại vị trí tổn thương');
+                                  const photos = pageRows('photos-'+loc.lesion_location_id, newestCreatedRows(loc.photos||[],p=>p.created_at,p=>p.photo_id), 6, 'Phân trang ảnh tại vị trí tổn thương');
                                   return `
                             <div style="margin-top:8px; padding-left:10px; border-left:3px solid var(--color-primary);">
                               <strong>Vị trí: ${escapeHtml(loc.body_part)}</strong> (${(loc.photos || []).length} ảnh)

@@ -39,7 +39,7 @@ function prescriptions(native:boolean){
  const source=native?nativePrescriptionSource:`donthuoc d
    left join taikhoan u on u.ma_tai_khoan=d.created_by left join nguoi n using(ma_nguoi)`;
  const day=native?'d.ngay_ke_don':'null::date';
- return `select h.medical_record_id,h.patient_name,d.ma_don_thuoc as prescription_id,
+ return `select h.medical_record_id,h.patient_name,h.record_status,d.ma_don_thuoc as prescription_id,
    n.ho_ten as doctor_name,d.trang_thai_don as prescription_status,
    ${day} as prescribed_on,coalesce(${day},(d.thoi_diem_tao at time zone 'Asia/Ho_Chi_Minh')::date) as tracking_date,
    d.ghi_chu_dieu_tri as note,d.thoi_diem_tao as created_at,
@@ -59,6 +59,7 @@ function labs(native:boolean){
  if(!native)return `select h.medical_record_id,h.patient_name,i.id,i.test_name,i.lab_request_id,
    case when v.result_value is not null and btrim(v.result_value)<>'' then 'CO_KET_QUA' else 'CHO_KET_QUA' end as result_status,
    v.result_value,v.unit,v.reference_range,v.note,
+   (to_jsonb(p)->>'created_at')::timestamptz as ordered_at,
    ((to_jsonb(p)->>'created_at')::timestamptz at time zone 'Asia/Ho_Chi_Minh')::date as ordered_on
    from ${compatibleLabSource}
    join scoped h on h.medical_record_id=p.medical_record_id
@@ -68,6 +69,8 @@ function labs(native:boolean){
    ) v on true`;
  return `select h.medical_record_id,h.patient_name,i.ma_chi_tiet as id,d.ten as test_name,c.ma_chi_dinh as lab_request_id,
    i.trang_thai as result_status,null::text as unit,null::text as reference_range,
+   coalesce((to_jsonb(c)->>'thoi_diem_chi_dinh')::timestamptz,
+     (to_jsonb(c)->>'thoi_diem_tao')::timestamptz) as ordered_at,
    (coalesce((to_jsonb(c)->>'thoi_diem_chi_dinh')::timestamptz,
      (to_jsonb(c)->>'thoi_diem_tao')::timestamptz) at time zone 'Asia/Ho_Chi_Minh')::date as ordered_on,
    case when i.trang_thai='CO_KET_QUA' then d.ten end as result_value,d.cot_ket_qua as result_columns,
@@ -128,11 +131,16 @@ export async function readCareFeed(c:Context){
  check(limit<=100&&Number.isSafeInteger(offset));
  const words=searchText(raw).trim().split(/\s+/u).filter(Boolean);
  const date=rx?'tracking_date':'ordered_on', key=rx?'prescription_id':'id', direction=sort==='oldest'?'asc':'desc';
+ // Keep calendar dates for filtering, not sorting. A backdated order still
+ // belongs with the records created when it was entered, not the visit day.
+ const stamp=rx?'created_at':'ordered_at';
+ const order=`${stamp} ${direction} nulls last,${key} ${direction}`;
  // Bucket each row falls into for the status filter and its counts.
- const bucket=rx?"case prescription_status when 'HOAN_THANH' then 'done' else 'active' end"
+ const bucket=rx?"case prescription_status when 'DANG_DIEU_TRI' then 'active' when 'HOAN_THANH' then 'done' else 'unknown' end"
    :grouped?'progress':"case when result_status='CO_KET_QUA' then 'ready' else 'pending' end";
  const catalogSearch=rx?`prescription_id,doctor_name,
    case prescription_status when 'HOAN_THANH' then 'Đã hoàn thành' when 'DANG_DIEU_TRI' then 'Đang điều trị' end,
+   case record_status when 'draft' then 'Bản nháp' when 'pending' then 'Chờ tiếp nhận' when 'in_progress' then 'Đang khám' when 'completed' then 'Đã hoàn tất' end,
    (select string_agg(it->>'medicine_name',' ') from jsonb_array_elements(orders.items) it)`
    :grouped?`lab_request_id,test_names,doctor_name,reason,
    case progress when 'ready' then 'Đã đủ kết quả' when 'partial' then 'Có một phần' else 'Chờ kết quả' end,
@@ -151,11 +159,11 @@ export async function readCareFeed(c:Context){
    ), matching as (
      select * from base where $8::text='all' or bucket=$8
    ), paged as (
-     select * from matching order by ${date} ${direction} nulls last,${key} ${direction} limit $9 offset $10
+     select * from matching order by ${order} limit $9 offset $10
    )
    select (select count(*) from matching) as total,
      (select coalesce(jsonb_object_agg(bucket,n),'{}') from (select bucket,count(*) as n from base group by bucket) b) as counts,
-     coalesce((select jsonb_agg(paged order by ${date} ${direction} nulls last,${key} ${direction}) from paged),'[]') as items
+     coalesce((select jsonb_agg(paged order by ${order}) from paged),'[]') as items
  `,[actor.role,actor.id,branch,configuredClinicBranch(),from,to,words,status,limit,offset,actor.person,mine]);
  const total=Number(row.total);
  const counts=Object.fromEntries(Object.entries(row.counts??{}).map(([k,v])=>[k,Number(v)]));

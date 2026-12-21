@@ -78,6 +78,7 @@ try{
       const directory=page.getByRole('searchbox',{name:/Tìm cơ sở/});
       assert(await directory.isVisible());assert.equal(await directory.inputValue(),'');
       assert.equal(await page.locator('#search-fold-admin-facilities-toggle, #admin-facilities-sort').count(),0);
+      assert.equal(await page.locator('[data-select-branch]').first().getAttribute('data-select-branch'),'17');
       await page.click('#fac-br-next');
       assert.equal(await page.locator('[data-select-branch]').first().getAttribute('data-select-branch'),'9');
       await directory.fill('phong 17');
@@ -90,33 +91,34 @@ try{
       await page.locator('[data-result]').filter({hasText:'Phòng 17'}).click();
       await page.locator('.selected [data-select-room="17"]').waitFor();
       assert(queries.includes('/api/departments?branch_id=17'));
-      await page.fill('#fac-br-page-number','1');
+      await page.fill('#fac-br-page-number','3');
       await page.press('#fac-br-page-number','Enter');
       await page.click('[data-select-branch="1"]');
       await page.locator('.selected [data-select-branch="1"]').waitFor();
-      await page.click('#fac-br-next');await page.click('#fac-dep-next');
+      await page.click('#fac-br-prev');await page.click('#fac-dep-next');
       await page.fill('#fac-room-page-number','4');await page.press('#fac-room-page-number','Enter');
       assert.equal(await page.locator('#fac-room-page-number').evaluate(input=>input.validity.rangeOverflow),true);
       await page.fill('#fac-room-page-number','3');await page.press('#fac-room-page-number','Enter');
       for(const key of ['branch','dep'])assert.equal(await page.locator('[data-select-'+key+']').count(),8);
       assert.equal(await page.locator('[data-select-room]').count(),1);
       assert(await page.locator('#fac-room-next').isDisabled());
-      await page.click('[data-select-branch="12"]');await page.locator('.selected [data-select-branch="12"]').waitFor();
+      await page.click('#fac-br-prev');await page.click('[data-select-branch="12"]');await page.locator('.selected [data-select-branch="12"]').waitFor();
       assert(queries.includes('/api/departments?branch_id=12'));assert(await page.locator('#fac-dep-prev').isDisabled());
       await go('/admin/roles');
       const matrix=page.locator('.admin-role-matrix');
       await matrix.waitFor();
       assert.equal(await matrix.locator('tbody tr').count(),8);
-      assert.equal(await matrix.locator('tbody tr:first-child .admin-matrix-tick svg').count(),1);
+      assert.match(await matrix.locator('tbody tr:first-child').innerText(),/Quyền 25/);
+      assert.equal(await matrix.locator('tbody tr:first-child .admin-matrix-tick svg').count(),0);
       await matrix.locator('#ar-matrix-next').click();
-      assert.match(await matrix.locator('tbody tr:first-child').innerText(),/Quyền 9/);
+      assert.match(await matrix.locator('tbody tr:first-child').innerText(),/Quyền 17/);
       await matrix.locator('#ar-matrix-prev').click();
       // The directory is small: no search fold or sort on this page.
       assert.equal(await page.locator('#search-fold-admin-roles-toggle').count(),0);
       assert.match(await page.locator('#ar-tab-catalog').innerText(),/25/);
       await page.press('#ar-tab-matrix','End');
       assert.equal(await page.locator('#ar-tab-catalog').evaluate(b=>b===document.activeElement),true);
-      await page.click('#ar-perms-next');assert.equal(await page.locator('[data-edit-perm]').first().getAttribute('data-edit-perm'),'9');
+      await page.click('#ar-perms-next');assert.equal(await page.locator('[data-edit-perm]').first().getAttribute('data-edit-perm'),'17');
       await page.press('#ar-tab-catalog','Home');
       assert.equal(await page.locator('#ar-tab-matrix').evaluate(b=>b===document.activeElement),true);
       await page.press('#ar-tab-matrix','ArrowRight');
@@ -124,7 +126,7 @@ try{
       assert.equal(await page.locator('#ar-tab-assignment').getAttribute('aria-selected'),'true');
       // Master-detail: roles on the left, the selected role's checklist on the right (no dialog).
       const grantPane=page.locator('#ar-grant-pane');
-      assert.equal(await page.locator('[data-pick-role="1"]').getAttribute('aria-pressed'),'true');
+      assert.equal(await page.locator('[data-pick-role="17"]').getAttribute('aria-pressed'),'true');
       await grantPane.locator('[data-perm="24"]').waitFor({state:'attached'});
       assert(await grantPane.locator('#ar-grant-save').isDisabled());
       await grantPane.locator('#ar-grant-q').fill('quyen 24');
@@ -135,10 +137,10 @@ try{
       await grantPane.locator('#ar-grant-reset').click();assert(await grantPane.locator('#ar-grant-save').isDisabled());
       await page.click('#ar-roles-next');
       assert.equal(await page.locator('[data-pick-role]').first().getAttribute('data-pick-role'),'9');
-      await page.press('[data-pick-role="12"]','Enter');
-      await page.locator('[data-pick-role="12"][aria-pressed="true"]').waitFor();
-      assert.equal(await page.locator('#ar-grant-title').innerText(),'role_12');
-      assert.equal(await page.locator('[data-pick-role="12"]').evaluate(b=>b===document.activeElement),true);
+      await page.press('[data-pick-role="8"]','Enter');
+      await page.locator('[data-pick-role="8"][aria-pressed="true"]').waitFor();
+      assert.equal(await page.locator('#ar-grant-title').innerText(),'role_8');
+      assert.equal(await page.locator('[data-pick-role="8"]').evaluate(b=>b===document.activeElement),true);
       await go('/admin/templates');await page.locator('[data-open-tpl="QA_TEMPLATE"]').waitFor();
       // The search bar lives on the page: no search popup, no dialog.
       assert.equal(await page.locator('#tpl-search-open').count(),0);
@@ -166,6 +168,13 @@ try{
     {
       const {page,go,end}=await session(width,1,true);
       let allowAdminDraft=false, saved=null, holdGrant=null; const ids=new Set([1]), audit=[];
+      // The role/permission edit scenario chooses the relevant rows via their
+      // creation timestamps while the previous scenario exercises ID fallback.
+      await page.route('**/api/roles',route=>route.fulfill({json:{code:'1000',data:rows(17,i=>({id:i,
+        name:i===1?'doctor':'role_'+i,created_at:i<=2?'2026-12-'+(23-i):'2026-01-01'}))}}));
+      await page.route('**/api/permissions',route=>route.fulfill({json:{code:'1000',data:mkOrg('Quyền',25).map(r=>({...r,
+        created_at:r.id<=2?'2026-12-'+(23-r.id):'2026-01-01'}))}}));
+
       await page.route('**/api/role_permissions**',async route=>{
         const r=route.request(), path=new URL(r.url()).pathname;
         if(path==='/api/role_permissions'&&r.method()==='POST'){if(holdGrant)await holdGrant;ids.add(r.postDataJSON().permissions[0]);audit.push('grant');}

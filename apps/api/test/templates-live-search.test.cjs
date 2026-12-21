@@ -20,7 +20,7 @@ test('template search filters authorized latest versions before paging; hidden t
     await db.exec("alter table maubieu add column loai_mau text default 'BENH_AN'");
     assert.equal((await get({keyword:'HIDDEN'},{role:'admin',person:1})).total,1);
     const a=await get({keyword:'da lieu danh gia',limit:'1'}), b=await get({keyword:'da lieu danh gia',limit:'1',page:'2'});
-    assert.equal(a.total,2);assert.equal(a.rows[0].code_template,'SKIN_A');assert.equal(b.rows[0].code_template,'SKIN_B');
+    assert.equal(a.total,2);assert.equal(a.rows[0].code_template,'SKIN_B');assert.equal(b.rows[0].code_template,'SKIN_A');
     assert.equal((await get({keyword:'riêng'})).total,0);
     assert.equal((await get({keyword:'ĐANG KHÔNG CÓ'})).total,0);
     assert.equal((await get({keyword:'bản nháp'})).total,1);

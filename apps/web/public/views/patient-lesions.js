@@ -1,3 +1,4 @@
+import {newestCreatedRows} from '../list-order.js';
 import {searchFoldButton,searchFoldPanel,bindSearchFold} from '../search-fold.js';
 import {bodyZoneOptions} from './body-zones.js';
 // A persistent master/detail workspace. Only the selected episode or gallery
@@ -382,7 +383,9 @@ export async function renderPatientLesionsView(root) {
     connectFilters(list,{prefix:'les-episode',range:()=>epRange,setRange:r=>{cache.episodeRange=epRange=r;episodePage=1;},keyword:'#les-episode-keyword',setKeyword:v=>{epKeyword=v;episodePage=1;},setSort:v=>{cache.episodeSort=epSort=v;episodePage=1;},render:paintEpisodes});
   }
   function paintEpisodes(){
-    const filtered=sortPatientRows(episodes.filter(e=>dateInRange(e.created_at,epRange)&&matchesSearch(epKeyword,e.name,e.description,formatRecordCode(e.medical_record_id))),epSort,e=>e.created_at,e=>e.name),page=listPage(filtered,episodePage,8);cache.episodePage=episodePage=page.current;
+    const matching=episodes.filter(e=>dateInRange(e.created_at,epRange)&&matchesSearch(epKeyword,e.name,e.description,formatRecordCode(e.medical_record_id)));
+    const filtered=epSort==='newest'||epSort==='default'?newestCreatedRows(matching,e=>e.created_at,e=>e.episode_id):sortPatientRows(matching,epSort,e=>e.created_at,e=>e.name);
+    const page=listPage(filtered,episodePage,8);cache.episodePage=episodePage=page.current;
     const box=list.querySelector('#les-episode-results');box.innerHTML=(page.items.length?`<div class="card-list">${page.items.map(e=>`<button type="button" data-preview-episode="${h(e.episode_id)}" class="lesion-list-item" aria-pressed="${eq(e.episode_id,episodeKey)}" aria-controls="lesion-episode-detail"><span class="ps-lesion-icon">${icon('photos')}</span><strong>${h(e.name)}</strong><small>${h(formatRecordCode(e.medical_record_id))} · ${h(displayDate(String(e.occurred_at||e.created_at||'').slice(0,10)))}</small></button>`).join('')}</div>`:note('Không có đợt tổn thương phù hợp.'))+listPageControls(page,'les-page','Phân trang đợt tổn thương');
     for(const b of box.querySelectorAll('[data-preview-episode]'))b.onclick=()=>openEpisode(b.dataset.previewEpisode);
     attachListPagination(box,'les-page',d=>{episodePage+=d;},()=>{resetDetail();paintEpisodes();});
@@ -420,7 +423,7 @@ export async function renderPatientLesionsView(root) {
     gallery.innerHTML=`<div class="ps-gallery-guide"><span class="ps-lesion-icon" aria-hidden="true">${icon('photos')}</span><div><h3 class="card-title">Ảnh tổn thương</h3><p>${locations.length ? 'Chọn một vùng cơ thể để xem ảnh của vùng đó.' : 'Ảnh sẽ xuất hiện ở đây sau khi bạn thêm vị trí cơ thể và ảnh.'}</p></div></div>`;
   }
   function paintLocations(){
-    const rows=sortPatientRows(locations,'newest',l=>l.created_at);
+    const rows=newestCreatedRows(locations,l=>l.created_at,l=>l.lesion_location_id);
     const page=listPage(rows,locationPage,8);locationPage=page.current;
     const box=locBox.querySelector('#les-location-results');box.innerHTML=(page.items.length?`<div class="ps-status-tabs lesion-regions">${page.items.map(l=>`<button type="button" data-open-loc="${h(l.lesion_location_id)}" aria-pressed="${eq(locationKey,l.lesion_location_id)}">${h(l.body_part)}</button>`).join('')}</div>`:note('Chưa có vị trí cơ thể.'))+listPageControls(page,'pt-lesion-locations','Phân trang vị trí');
     for(const b of box.querySelectorAll('[data-open-loc]'))b.onclick=()=>openGallery(b.dataset.openLoc,true);
@@ -464,7 +467,7 @@ export async function renderPatientLesionsView(root) {
     const entry=gallery.querySelector('#les-photo-results');
     function paintPhotos(){
       releasePreviews();
-      const page=listPage(sortPatientRows(photos,'newest',p=>p.taken_at||p.created_at),photoPage,6);photoPage=page.current;
+      const page=listPage(newestCreatedRows(photos,p=>p.created_at,p=>p.photo_id),photoPage,6);photoPage=page.current;
       entry.innerHTML=`<p class="muted">${photos.length} ảnh</p>`+(page.items.length?`<div class="image-grid lesion-photo-grid" id="lesion-photo-grid">${page.items.map(p=>`<article class="image-tile">
         <button type="button" class="image-thumb-btn" data-lp-view="${h(p.attachment_id)}" aria-label="Mở ảnh ${h(milestoneLabel(p.milestone))}"><img data-auth-img="${h(p.attachment_id)}" alt="${h(milestoneLabel(p.milestone))}" /></button>
         <div class="image-tile-body"><strong>${h(milestoneLabel(p.milestone))}</strong><small>${h(formatTime(p.taken_at))}</small>${scoreText(p)?`<small class="les-photo-scores">${h(scoreText(p))}</small>`:''}${write?`<div class="page-actions"><button class="btn btn-outline btn-sm" data-lp-edit="${h(p.photo_id)}">Sửa mốc &amp; điểm</button><button class="btn btn-danger-soft btn-sm" data-lp-del="${h(p.photo_id)}">Gỡ ảnh</button></div>`:''}</div></article>`).join('')}</div>`:note('Chưa có ảnh ở vị trí này.'))+listPageControls(page,'pt-lesion-photos','Phân trang ảnh tổn thương');

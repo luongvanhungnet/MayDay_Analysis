@@ -207,7 +207,7 @@ try{
   assert.equal(await page.locator('[data-open-hist-rec]').first().getAttribute('data-open-hist-rec'),'8');
   await page.click('#btn-ph-clear');
   await page.locator('[data-open-hist-rec="8"]').waitFor();
-  assert.equal(await page.inputValue('#ph-sort'),'newest');
+  assert.equal(await page.inputValue('#ph-sort'),'default');
   assert.equal(await page.inputValue('#ph-search'),'');
   assert.equal(await page.inputValue('#ph-date-from'),'');
   assert.equal(await page.locator('[data-open-hist-rec]').first().getAttribute('data-open-hist-rec'),'217');

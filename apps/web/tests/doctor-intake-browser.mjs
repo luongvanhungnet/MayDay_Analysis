@@ -17,7 +17,7 @@ try {
   const page=await browser.newPage({viewport:{width,height:950}});
   const problems=[], intakePosts=[], clinicalPosts=[];
   page.on('pageerror',err=>problems.push(err.message));
-  let accepted=false, saved=false;
+  let accepted=false, saved=false, conflict=actor===doctor, rejectEncounter=actor===doctor;
   const sections=[{section_id:1,title:'Phần chuyên môn',questions:[
     {question_id:'Q_CLINICAL',question_text:'Ghi chú bác sĩ',type_question:'text',is_required:true,options:[]},
   ]}];
@@ -33,8 +33,16 @@ try {
     if(method==='POST'){
      const body=route.request().postDataJSON();
      intakePosts.push(body);
-     accepted=body.accept_and_edit===true;
-     data={medical_record_id:211,status:accepted?'in_progress':'pending'};
+     if(conflict){
+      conflict=false;code='1010';
+      data={intake_conflict:'pending_intake',existing_medical_record_id:211};
+     }else if(rejectEncounter){
+      rejectEncounter=false;code='1004';
+      data={intake_issue:'encounter_start_rejected'};
+     }else{
+      accepted=body.accept_and_edit===true;
+      data={medical_record_id:211,status:accepted?'in_progress':'pending'};
+     }
     }else if(u.searchParams.has('template_code')) data={id:102,code:'MAU',name:'Mẫu khám',sections};
     else data={templates:[{code:'MAU',name:'Mẫu khám'}],can_submit:true,
       screening:{ma_mau:9,phan:[{tieu_de:'Tiếp nhận',cau_hoi:[{ma_code:'Q_INTAKE',noi_dung:'Câu tiếp nhận',loai:'CHU',bat_buoc:true}]}]}};
@@ -71,14 +79,27 @@ try {
    await quickAccept.check();
    await page.selectOption('#native-visit-type','DA_TUNG_KHAM');
    await page.getByRole('button',{name:'Tạo, tiếp nhận và điền phiếu'}).click();
+   const alert=page.locator('#native-intake-error');
+   await alert.waitFor();
+   assert.match(await alert.textContent(),/Bệnh nhân này đã có phiếu khám đang chờ tiếp nhận/);
+   assert.doesNotMatch(await alert.textContent(),/1010|1004/);
+   await page.getByRole('button',{name:'Mở phiếu chờ tiếp nhận HS-211'}).waitFor();
+   assert.match(page.url(),/\/intake/);
+   assert.equal(await page.getByLabel('Câu tiếp nhận',{exact:true}).inputValue(),'Khai báo');
+   await page.getByRole('button',{name:'Tạo, tiếp nhận và điền phiếu'}).click();
+   await alert.waitFor();
+   assert.match(await alert.textContent(),/Chưa thể mở phiên khám ngay và chưa tạo phiếu/);
+   assert(await page.locator('#native-intake-resume').isHidden(),'no stale link on a validation error');
+   await page.getByRole('button',{name:'Tạo, tiếp nhận và điền phiếu'}).click();
    await page.waitForURL('**/records/211');
    await page.locator('#edit-ans-form').waitFor();
    assert.equal(await page.locator('#ea-Q_INTAKE').count(),0,'screening field is not part of clinical editor');
    await page.locator('#ea-Q_CLINICAL').fill('Đã ghi chuyên môn');
    await page.getByRole('button',{name:'Lưu câu trả lời theo mẫu'}).click();
    await page.getByText('Đã ghi chuyên môn',{exact:true}).waitFor();
-   assert.deepEqual(intakePosts,[{patient_id:8,patient_phone:'0900000008',record_type:'MAN',template_id:'MAU',template_version:102,
-    screening_version:9,screening_answers:{Q_INTAKE:'Khai báo'},visit_type:'DA_TUNG_KHAM',accept_and_edit:true}]);
+   const expected={patient_id:8,patient_phone:'0900000008',record_type:'MAN',template_id:'MAU',template_version:102,
+    screening_version:9,screening_answers:{Q_INTAKE:'Khai báo'},visit_type:'DA_TUNG_KHAM',accept_and_edit:true};
+   assert.deepEqual(intakePosts,[expected,expected,expected]);
    assert.deepEqual(clinicalPosts,[{answers:[{question_id:'Q_CLINICAL',answer_text:'Đã ghi chuyên môn'}]}]);
   }else{
    assert.equal(await quickAccept.count(),0);

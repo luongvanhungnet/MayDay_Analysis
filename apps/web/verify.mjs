@@ -215,10 +215,10 @@ function createUiSmokeHarness() {
       const kind=u.searchParams.get('kind'), status=u.searchParams.get('status');
       const page=Number(u.searchParams.get('page')||1), limit=Number(u.searchParams.get('limit')||8);
       const items=kind==='prescriptions'?
-        [{prescription_id:12,medical_record_id:1,prescribed_on:'2026-12-18',items:[{medicine_name:'Thuốc mẫu A'}]},
-         {prescription_id:3,medical_record_id:2,prescribed_on:'2026-12-17',items:[{medicine_name:'Thuốc mẫu B'}]}]:
+        [{prescription_id:12,medical_record_id:1,record_status:'completed',prescription_status:'DANG_DIEU_TRI',prescribed_on:'2026-12-18',items:[{medicine_name:'Thuốc mẫu A'}]},
+         {prescription_id:3,medical_record_id:2,record_status:'in_progress',prescribed_on:'2026-12-17',items:[{medicine_name:'Thuốc mẫu B'}]}]:
         [{id:12,medical_record_id:1,lab_request_id:2,test_name:'XN Đã trả',result_value:0,unit:'đv',ordered_on:'2026-12-18'},
-         {id:13,medical_record_id:2,lab_request_id:3,test_name:'XN Mẫu',result_value:null,ordered_on:'2026-12-16'}].filter(x=>!status || (x.result_value!=null)===(status==='ready'));
+         {id:13,medical_record_id:2,lab_request_id:3,test_name:'XN Mẫu',result_value:null,ordered_on:'2026-12-16'}].filter(x=>!status || status==='all' || (x.result_value!=null)===(status==='ready'));
       return send(res,{code:'1000',message:'OK',data:{items:items.slice((page-1)*limit,page*limit),total:items.length,page,limit,has_more:items.length>page*limit}});
     }
     if (m === 'GET' && (p === '/medical_records/all' || p.startsWith('/medical_records/patients/'))) {
@@ -590,7 +590,7 @@ async function main() {
     await dPage.click('#search-fold-patient-directory-toggle');
     await dPage.waitForSelector('#ps-keyword');
     await dPage.fill('#ps-keyword', 'Nguyễn Mẫu An');
-    await dPage.waitForSelector('[data-open-pat-history]');
+    await dPage.locator('[data-pick-patient]').filter({hasText:'Nguyễn Mẫu An'}).first().waitFor();
     await checkPrivacyHygiene(dPage, 'desktop/patient-search');
 
     // Two tracking tabs must be read-only in scoped records and paginate/filter independently.
@@ -598,6 +598,7 @@ async function main() {
     await dPage.locator('[data-nav-path="/care/prescriptions"]').click();
     await dPage.locator('#ot-payload').getByText('Thuốc mẫu A',{ exact:true }).waitFor();
     await dPage.locator('#ot-payload').getByText('Thuốc mẫu B',{ exact:true }).waitFor();
+    await dPage.locator('#ot-payload').getByText('Hồ sơ: Đã hoàn tất',{exact:true}).waitFor();
     assert(await dPage.locator('[data-ot-record],#ot-record-list').count()===0, 'Direct prescriptions must not show a chart picker');
     await dPage.locator('[data-nav-path="/care/labs"]').click();
     await dPage.locator('#ot-payload').getByText('XN Đã trả',{ exact:true }).waitFor();
@@ -680,11 +681,11 @@ async function main() {
     assert((await mPage.evaluate(() => document.activeElement?.id)) === 'btn-header-profile', 'Escape must restore account focus');
 
     await mPage.locator('[data-nav-path="/care/prescriptions"]').click();
-    await mPage.getByText('Thuốc mẫu A',{ exact:true }).waitFor();
+    await mPage.locator('#ot-detail').getByText('Thuốc mẫu A',{ exact:true }).waitFor();
     await checkNoOverflow(mPage, 'mobile/prescription-tracking');
     assert(await mPage.locator('#ot-filter').count() === 0, 'Patients must not have a staff patient-ID field');
     await mPage.locator('[data-nav-path="/care/labs"]').click();
-    await mPage.getByText('XN Đã trả',{ exact:true }).waitFor();
+    await mPage.locator('#ot-detail').getByText('XN Đã trả',{ exact:true }).waitFor();
     await checkNoOverflow(mPage, 'mobile/lab-tracking');
 
     // Short viewport 390x460 (virtual keyboard simulation): header unsticks, zero overflow

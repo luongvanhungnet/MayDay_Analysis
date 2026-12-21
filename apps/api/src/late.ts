@@ -234,7 +234,7 @@ async function scores(c:Context){
  const today=uas7ClinicDate();
  const start=q.start_date?dateString(q.start_date,today):null;
  const active=native?`trang_thai_ngay='HOP_LE' and not exists(select 1 from hosobenhan h where h.ma_ho_so=ma_ho_so_man and h.trang_thai='cancelled')`:'archived_at is null';
- const rawItems=(await sql('select '+fields+' from nhatkyuashangngay where ma_benh_nhan=$1 and '+active+' '+(k==='week'?'and ngay_cham_diem between coalesce($2::date,$3::date-6) and coalesce($2::date+6,$3::date)':'')+' order by ngay_cham_diem desc',k==='week'?[owner.ma_nguoi,start,today]:[owner.ma_nguoi])).map(row=>({...row,patient_id:String(v)}))
+ const rawItems=(await sql('select '+fields+' from nhatkyuashangngay where ma_benh_nhan=$1 and '+active+' '+(k==='week'?'and ngay_cham_diem between coalesce($2::date,$3::date-6) and coalesce($2::date+6,$3::date)':'')+' order by '+(k==='week'?'ngay_cham_diem desc,ma_nhat_ky_uas desc':'ma_nhat_ky_uas desc'),k==='week'?[owner.ma_nguoi,start,today]:[owner.ma_nguoi])).map(row=>({...row,patient_id:String(v)}))
  let items=rawItems
  if(a.role==='doctor'||a.role==='nurse'){
   const scoped:any[]=[]
@@ -419,7 +419,7 @@ async function locations(ep:any){
  return Promise.all(list.map(async x=>({...unpack(x),photos:await photos(x.lesion_location_id)})))
 }
 async function photos(loc:any){
- return (await sql(photoSelect+'where p.ma_vi_tri_ton_thuong=$1 order by coalesce(p.thoi_diem_chup,p.thoi_diem_tao) desc nulls last,p.ma_anh desc',[loc])).map(unpack)
+ return (await sql(photoSelect+'where p.ma_vi_tri_ton_thuong=$1 order by p.thoi_diem_tao desc nulls last,p.ma_anh desc',[loc])).map(unpack)
 }
 async function lesions(c:Context){
  const {parts:[key,k,v],method:m,body:b,actor:a,query:q}=c

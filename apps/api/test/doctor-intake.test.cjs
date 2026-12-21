@@ -7,7 +7,12 @@ const pglite=process.env.MAYDAY_TEST_PGLITE;
 test('shortcut creates an assigned encounter atomically without changing classic intake', {skip:!pglite&&'set MAYDAY_TEST_PGLITE'},async t=>{
  const db=new (require(pglite).PGlite)();
  const originalQuery=pool.query,originalConnect=pool.connect;
- pool.query=(...args)=>db.query(...args);
+ let rejectEncounter=false;
+ pool.query=(...args)=>{
+  if(rejectEncounter&&args[0].includes('insert into phienkham('))
+   throw Object.assign(new Error('Test constraint'),{code:'23514',constraint:'fixture_encounter_rejected'});
+  return db.query(...args);
+ };
  pool.connect=async()=>({query:pool.query,release(){}});
  const doctor={role:'doctor',person:30,id:3};
  const nurse={role:'nurse',person:40,id:4};
@@ -67,11 +72,20 @@ test('shortcut creates an assigned encounter atomically without changing classic
   await t.test('doctor-only, phone, active public template, non-empty questions; rollback invalid answers',async()=>{
    for(const actor of [patient,nurse])await assert.rejects(submit(actor),{code:1009});
    await assert.rejects(submit(doctor,{patient_phone:'wrong'}),{code:1009});
-   await assert.rejects(submit(doctor,{template_version:101}),{code:1010});
+   await assert.rejects(submit(doctor,{template_version:101}),{code:1010,data:{intake_conflict:'template_changed'}});
    await assert.rejects(submit(doctor,{template_id:'AN',template_version:103}),{code:9992});
-   await assert.rejects(submit(doctor,{template_id:'TRONG',template_version:104}),{code:1004});
-   await assert.rejects(submit(doctor,{screening_answers:{QUESTION_99:'thrown'}}),{code:1004});
+   await assert.rejects(submit(doctor,{template_id:'TRONG',template_version:104}),{code:1004,data:{intake_issue:'empty_clinical_template'}});
+   await assert.rejects(submit(doctor,{screening_answers:{QUESTION_99:'thrown'}}),{code:1004,data:{intake_issue:'screening_answers_rejected'}});
    assert.deepEqual(await counts(),{records:0,visits:0,forms:0,saved:0});
+  });
+  await t.test('a database constraint at immediate acceptance is distinct from pending and rolls back the entire intake',async()=>{
+   rejectEncounter=true;
+   try{
+    await assert.rejects(submit(doctor,{visit_type:'KHAM_LAN_DAU'}),{
+      code:1004,data:{intake_issue:'encounter_start_rejected'},
+    });
+    assert.deepEqual(await counts(),{records:0,visits:0,forms:0,saved:0});
+   }finally{rejectEncounter=false;}
   });
   let acceptedId;
   await t.test('doctor can immediately accept a MAN case with the selected template and separate screening',async()=>{
@@ -92,6 +106,15 @@ test('shortcut creates an assigned encounter atomically without changing classic
    const classic=await submit(doctor,{accept_and_edit:false,record_type:'CAP',template_id:undefined,template_version:undefined});
    assert.equal(classic.status,'pending');
    assert.deepEqual((await db.query('select loai_benh_an,ma_mau_ban_dau from hosobenhan where ma_ho_so=$1',[classic.medical_record_id])).rows,[{loai_benh_an:'CAP',ma_mau_ban_dau:null}]);
+   const before=await counts();
+   for(const actor of [doctor,nurse,patient]){
+    await assert.rejects(submit(actor,{accept_and_edit:actor===doctor}),{
+     code:1010,data:{intake_conflict:'pending_intake',existing_medical_record_id:classic.medical_record_id},
+    });
+   }
+   await db.query('update phieutraloi set ma_nguoi_tra_loi=90 where ma_ho_so=$1',[classic.medical_record_id]);
+   await assert.rejects(submit(),{code:1010,data:{intake_conflict:'pending_intake'}});
+   assert.deepEqual(await counts(),before,'conflicts do not create records, visits, or answers');
    await db.query("update hosobenhan set trang_thai='cancelled' where ma_ho_so=$1",[classic.medical_record_id]);
    const fromPatient=await submit(patient,{accept_and_edit:undefined});
    assert.equal(fromPatient.status,'pending');

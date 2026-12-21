@@ -8,6 +8,7 @@ import {apiRequest, escapeHtml, formatRecordCode} from '../api.js';
 import {appState, clearDirtyGuard, focusHeadingOrMain, navigate} from '../router.js';
 import {icon} from '../ui-kit.js';
 import {openLabResultEntry} from './lab-result-entry.js';
+import {careRecordState,prescriptionState} from './prescription-status.js';
 
 const e = escapeHtml;
 const present = value => value != null && String(value).trim() !== '';
@@ -27,7 +28,7 @@ const config = {
     path:'/care/prescriptions', label:'Theo dõi toa thuốc', tab:'prescriptions', unit:'toa thuốc',
     subtitle:'Toa đã kê cho bệnh nhân tại cơ sở: thuốc, liều dùng, thời gian dùng và lưu ý tái khám.',
     search:'Tên bệnh nhân, mã hồ sơ, mã toa hoặc tên thuốc', listTitle:'Toa thuốc', dateLabel:'Ngày kê',
-    statuses:[['all','Tất cả'], ['active','Đang điều trị'], ['done','Đã hoàn thành']],
+    statuses:[['all','Tất cả'], ['active','Toa đang điều trị'], ['done','Toa đã hoàn thành']],
   },
   labs: {
     path:'/care/labs', label:'Theo dõi xét nghiệm', tab:'labs', unit:'phiếu chỉ định',
@@ -43,9 +44,12 @@ const patientCopy = {
     search:'Tên xét nghiệm, mã chỉ định hoặc mã hồ sơ'},
 };
 let forPatient = false;
-const rxTone = {DANG_DIEU_TRI:['info','Đang điều trị'], HOAN_THANH:['ok','Đã hoàn thành']};
 const labTone = {pending:['warn','Chờ kết quả'], partial:['info','Có một phần'], ready:['ok','Đã đủ kết quả']};
 const pill = ([tone, label]) => `<span class="badge badge-${tone}">${e(label)}</span>`;
+const rxRecordPill = row => {
+  const state=careRecordState(row.record_status);
+  return pill([state.tone, 'Hồ sơ: '+state.label]);
+};
 
 // Older servers return one row per lab item; show each as a one-item order.
 function labOrder(row) {
@@ -67,7 +71,7 @@ function patientLine(row) {
 function rxRow(row) {
   const meds = (Array.isArray(row.items) ? row.items : []).map(item => item.medicine_name).filter(present);
   const shown = meds.slice(0, 2).map(e).join(', ');
-  return `<span class="dot-row-top"><strong>${forPatient ? `Toa #${e(row.prescription_id)}` : e(row.patient_name || 'Bệnh nhân')}</strong>${pill(rxTone[row.prescription_status] || ['info','Đang điều trị'])}</span>
+  return `<span class="dot-row-top"><strong>${forPatient ? `Toa #${e(row.prescription_id)}` : e(row.patient_name || 'Bệnh nhân')}</strong>${rxRecordPill(row)}</span>
     <span class="dot-row-sub">${forPatient ? '' : `Toa #${e(row.prescription_id)} · `}${e(formatRecordCode(row.medical_record_id))}${day(row.prescribed_on || row.tracking_date) ? ' · Kê ' + day(row.prescribed_on || row.tracking_date) : ''}</span>
     <span class="dot-row-meds">${icon('record')}<span>${meds.length ? shown + (meds.length > 2 ? ` <em>+${meds.length - 2} thuốc</em>` : '') : 'Chưa có thuốc'}</span></span>
     <span class="dot-row-foot">${present(row.doctor_name) ? e(row.doctor_name) : ''}${row.mine ? '<span class="dot-mine">Của tôi</span>' : ''}${row.stop_before_revisit ? '<span class="dot-flag">Ngừng thuốc trước tái khám</span>' : ''}</span>`;
@@ -93,10 +97,12 @@ function rxDetail(row) {
   const meds = Array.isArray(row.items) ? row.items : [];
   return `<header class="dot-detail-head"><div><p class="dot-kicker">Toa thuốc</p>
       <h2 class="dot-title">Toa #${e(row.prescription_id)}</h2><p class="dot-patient">${patientLine(row)}</p></div>
-      <div class="dot-head-actions">${pill(rxTone[row.prescription_status] || ['info','Đang điều trị'])}
+      <div class="dot-head-actions">${rxRecordPill(row)}
       ${present(row.medical_record_id) ? `<button type="button" id="ot-open-chart" class="btn btn-outline btn-sm">${forPatient ? 'Mở hồ sơ khám' : 'Mở bệnh án'}</button>` : ''}</div></header>
     <div class="dot-detail-body ot-order">
-      ${meta([['Ngày kê', day(row.prescribed_on || row.tracking_date)], ['Bác sĩ kê', row.doctor_name],
+      ${meta([['Trạng thái hồ sơ', careRecordState(row.record_status).label],
+        ['Trạng thái toa thuốc', prescriptionState(row.prescription_status).label],
+        ['Ngày kê', day(row.prescribed_on || row.tracking_date)], ['Bác sĩ kê', row.doctor_name],
         ['Ngày khám', day(row.visit_on)], ['Hẹn tái khám', day(row.revisit_on)]])}
       ${row.stop_before_revisit ? `<div class="dot-callout" role="note"><strong>Ngừng thuốc trước tái khám</strong><p>${e(row.stop_medicines || 'Theo chỉ dẫn của bác sĩ.')}</p></div>` : ''}
       <section class="dot-section" aria-labelledby="dot-meds-title"><h3 id="dot-meds-title">Thuốc trong toa <span>${meds.length}</span></h3>
@@ -162,7 +168,7 @@ export async function renderDoctorOrderTracking(root, kind) {
           placeholder="${e(cfg.search)}" value="${e(cache.keyword || '')}">
         <button type="button" class="dot-search-clear" id="ot-query-clear" aria-label="Xóa từ khóa" hidden>×</button>
       </form>
-      <div class="dot-seg" id="ot-status" role="group" aria-label="Lọc theo trạng thái">
+      <div class="dot-seg" id="ot-status" role="group" aria-label="${rx?'Lọc theo trạng thái toa thuốc':'Lọc theo trạng thái kết quả'}">
         ${cfg.statuses.map(([value, label]) => `<button type="button" data-status="${value}" aria-pressed="${value === status}">${e(label)} <span data-count="${value}"></span></button>`).join('')}
       </div>
       <div class="dot-filters">

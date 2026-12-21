@@ -30,7 +30,7 @@ export async function facilities(c:Context) {
       return found;
     }
     const filter=query[parameter];
-    return sql(`SELECT ${columns} FROM ${table} WHERE ($1::bigint IS NULL OR ${parentValue}=$1) ORDER BY ${key}`,
+    return sql(`SELECT ${columns} FROM ${table} WHERE ($1::bigint IS NULL OR ${parentValue}=$1) ORDER BY created_at DESC NULLS LAST, ${key} DESC`,
       [filter===undefined?null:id(filter)]);
   }
   if(method==='DELETE'&&recordId!==undefined){

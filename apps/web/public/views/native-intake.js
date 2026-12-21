@@ -1,7 +1,7 @@
 import {intakeTemplateChoices} from './intake-template-label.js';
 import {mountQuickInputs} from '../quick-inputs.js';
 import {bindIntakeVisit,intakeVisitMarkup,intakeVisitQuestionCode} from './visit-type.js';
-import {apiRequest, escapeHtml, renderSkeleton, showToast} from '../api.js';
+import {apiRequest, escapeHtml, formatRecordCode, renderSkeleton, showToast} from '../api.js';
 import {appState, clearDirtyGuard, focusHeadingOrMain, getCurrentOrigin, goBackToOrigin, navigate, setDirtyGuard} from '../router.js';
 
 function input(question) {
@@ -101,6 +101,14 @@ export async function renderNativeIntake(root) {
   const retry = form.querySelector('#native-template-retry');
   const button = form.querySelector('#btn-native-intake-send');
   const error = form.querySelector('#native-intake-error');
+  const showExisting = (message, label, id, editOnOpen=false) => {
+    error.textContent = message;
+    error.hidden = false;
+    if(!/^[1-9]\d*$/.test(String(id??'')))return;
+    resume.textContent = label + ' ' + formatRecordCode(id);
+    resume.hidden = false;
+    resume.onclick=()=>openRecord(id,editOnOpen);
+  };
   const quickAccept = form.querySelector('#native-intake-accept');
   const resume = form.querySelector('#native-intake-resume');
   const usesTemplate = () => !recordType || recordType.value === 'TUY_CHINH' || quickAccept?.checked;
@@ -220,14 +228,36 @@ export async function renderNativeIntake(root) {
     if (visit.select) visit.select.disabled = !visit.enabled();
     syncSendButton();
     if (!result.ok) {
-      if(result.data?.intake_conflict==='active_match' && result.data.existing_medical_record_id != null){
-        error.textContent='Bạn đã có hồ sơ đang khám của bệnh nhân này cùng loại và mẫu. Không tạo thêm hồ sơ trùng.';
-        error.hidden=resume.hidden=false;
-        resume.onclick=()=>openRecord(result.data.existing_medical_record_id,true);
+      const {intake_conflict:conflict,existing_medical_record_id:existing,intake_issue:issue}=result.data??{};
+      if(conflict==='pending_intake'){
+        showExisting(
+          isPatient
+            ? 'Bạn đã có phiếu khám đang chờ tiếp nhận. Không cần gửi thêm phiếu mới.'
+            : 'Bệnh nhân này đã có phiếu khám đang chờ tiếp nhận. Hãy mở phiếu hiện có hoặc kiểm tra Hàng đợi khám trước khi tạo phiếu mới.',
+          'Mở phiếu chờ tiếp nhận',existing);
         return;
       }
-      if (String(result.code) === '1010' && usesTemplate()) void loadTemplate();
-      error.textContent = intakeAccessMessage(result) || (String(result.code) === '1010' ? 'Bệnh nhân đã có phiếu chờ tiếp nhận hoặc mẫu câu hỏi đã thay đổi. Vui lòng kiểm tra lại trước khi gửi.' : result.data?.visit_type_unconfigured ? 'Câu hỏi loại lượt khám chưa được cấu hình. Hãy tải lại phiếu hoặc liên hệ cơ sở.' : result.message);
+      if(conflict==='active_match'){
+        showExisting('Bạn đã có hồ sơ đang khám của bệnh nhân này cùng loại và mẫu. Không tạo thêm hồ sơ trùng.',
+          'Mở hồ sơ đang khám',existing,true);
+        return;
+      }
+      const messages = {
+        template_changed:'Mẫu khám đã thay đổi. Hãy kiểm tra câu hỏi vừa tải lại rồi gửi lại phiếu.',
+        screening_changed:'Bộ câu hỏi tiếp nhận đã thay đổi. Hãy tải lại trang để dùng bộ câu hỏi mới.',
+        empty_clinical_template:'Mẫu khám này chưa có câu hỏi chuyên môn. Hãy chọn mẫu khác hoặc bỏ chọn tiếp nhận ngay.',
+        too_many_answers:'Phiếu có quá nhiều câu trả lời. Hãy liên hệ quản trị để kiểm tra bộ câu hỏi tiếp nhận.',
+        screening_answers_rejected:'Hệ thống chưa lưu được câu trả lời tiếp nhận. Hãy kiểm tra các lựa chọn hoặc tải lại phiếu nếu mẫu vừa thay đổi.',
+        screening_required:'Hãy kiểm tra các câu hỏi tiếp nhận bắt buộc. Máy chủ chưa xác nhận bộ câu trả lời này đầy đủ.',
+        record_configuration_rejected:'Không thể tạo bệnh án với loại hoặc mẫu đã chọn. Hãy kiểm tra lựa chọn hoặc liên hệ quản trị.',
+        encounter_start_rejected:'Chưa thể mở phiên khám ngay và chưa tạo phiếu. Bạn có thể bỏ chọn “Tiếp nhận và điền phần chuyên môn” để gửi phiếu vào hàng đợi.',
+      };
+      if (conflict==='template_changed' && usesTemplate()) void loadTemplate();
+      error.textContent = intakeAccessMessage(result) || messages[conflict] || messages[issue]
+        || (result.data?.visit_type_unconfigured ? 'Câu hỏi loại lượt khám chưa được cấu hình. Hãy tải lại phiếu hoặc liên hệ cơ sở.'
+          : String(result.code)==='1010' ? 'Không thể gửi phiếu mới. Hãy kiểm tra xem bệnh nhân đã có phiếu chờ tiếp nhận hoặc mẫu khám đã thay đổi chưa.'
+          : String(result.code)==='1004' ? 'Hệ thống không chấp nhận thông tin tiếp nhận. Hãy kiểm tra câu trả lời và mẫu khám rồi thử lại.'
+          : result.message);
       error.hidden = false;
       if(result.data?.intake_conflict==='patient_phone_mismatch')phone?.focus();
       return;

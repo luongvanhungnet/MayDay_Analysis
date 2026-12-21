@@ -39,7 +39,7 @@ export async function readRecordPrescriptions(query: any, statement: string, rec
            when 'DANG_DIEU_TRI' then 'Đang điều trị' end,
         (select string_agg(it->>'medicine_name',' ') from jsonb_array_elements(r.items) it)),NFD),
         'đĐ̛̣̀́̃̉̆̂','dd')),w.word)=0)
-      order by r.tracking_date desc nulls last,r.prescription_id desc`;
+      order by r.created_at desc nulls last,r.prescription_id desc`;
   }
   const rows = await sql(statement + ' limit $3 offset $4',
     parameters);

@@ -5,6 +5,7 @@ import {apiRequest, escapeHtml, formatRecordCode} from '../api.js';
 import {appState, clearDirtyGuard, focusHeadingOrMain, navigate} from '../router.js';
 import {icon} from '../ui-kit.js';
 import {renderDoctorOrderTracking} from './doctor-order-tracking.js';
+import {careRecordState,prescriptionState} from './prescription-status.js';
 
 const e = escapeHtml;
 const present = (value) => value != null && String(value).trim() !== '';
@@ -17,16 +18,15 @@ const byKind = {
   labs: {path:'/care/labs', label:'Theo dõi xét nghiệm', section:'Xét nghiệm', tab:'labs', glyph:'chart'},
 };
 export const ORDER_TRACKING_NAV = Object.values(byKind).map(({path,label}) => ({path,label}));
-const rxState = {DANG_DIEU_TRI:'Đang điều trị',HOAN_THANH:'Đã hoàn thành'};
 const resultReady = (item) => item.result_status === 'CO_KET_QUA' || present(item.result_value);
 const labState = (item) => resultReady(item) ? 'Đã có kết quả' : 'Chờ kết quả';
 const orderKey = (row,rx) => String((rx?row.prescription_id:row.id) ?? '');
 const orderTitle = (row,rx) => rx?`Toa #${row.prescription_id}`:row.test_name || 'Xét nghiệm';
 
 function orderBadge(row,rx) {
-  const label=rx?rxState[row.prescription_status]:labState(row);
-  if(!label)return '';
-  const tone=rx ? (row.prescription_status==='HOAN_THANH'?'ok':'info') : (resultReady(row)?'ok':'warn');
+  const record=rx?careRecordState(row.record_status):null;
+  const label=record?'Hồ sơ: '+record.label:labState(row);
+  const tone=record?.tone ?? (resultReady(row)?'ok':'warn');
   return `<span class="badge badge-${tone}">${e(label)}</span>`;
 }
 
@@ -49,6 +49,7 @@ function prescriptionCards(items,isPatient) {
       <p>${recordContext(row,isPatient)}</p>
       <p>${orderDate(row,true)}${present(row.doctor_name) ? ' · Người kê: '+e(row.doctor_name) : ''}</p></div>
       ${orderBadge(row,true)}</div>
+      <p class="muted">Trạng thái toa thuốc: ${e(prescriptionState(row.prescription_status).label)}</p>
       ${medicines.length ? `<div class="ot-table-wrap"><table class="ot-table"><caption class="sr-only">Thuốc trong toa ${e(row.prescription_id)}</caption><thead><tr><th scope="col">Tên thuốc</th><th scope="col">Liều dùng</th><th scope="col">Thời gian</th></tr></thead>
       <tbody>${medicines.map((item) => `<tr><th scope="row">${e(item.medicine_name || 'Chưa ghi nhận')}${present(item.instruction) ? `<small>${e(item.instruction)}</small>` : ''}</th>
         <td>${e(item.dosage ?? '—')}${present(item.frequency) ? `<small>${e(item.frequency)}</small>` : ''}</td><td>${e(item.duration ?? '—')}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Toa này chưa có chi tiết thuốc.</p>'}

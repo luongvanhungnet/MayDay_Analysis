@@ -1,3 +1,4 @@
+import {newestCreatedRows} from '../list-order.js';
 import {bindPageJump, paginationControls} from '../page-jump.js';
 import {adminIcon, sortDirectoryRows} from './admin-controls.js';
 import {renderTemplateStudio} from './template-studio.js';
@@ -92,7 +93,7 @@ export async function renderAdminFacilitiesView(root) {
   const positions = cache.pages ??= {};
   const searchState = {keyword:'',sort:''};
   let searchRows = null;
-  const ordered = rows => sortDirectoryRows(rows, searchState.sort, row=>row.name);
+  const ordered = rows => searchState.sort ? sortDirectoryRows(rows, searchState.sort, row=>row.name) : newestCreatedRows(rows);
   const pageOf = adminPages(root,positions);
   let branches = [];
   let departments = [];
@@ -125,7 +126,7 @@ export async function renderAdminFacilitiesView(root) {
       root.querySelector('#btn-fac-retry').addEventListener('click', load);
       return;
     }
-    branches = Array.isArray(brRes.data) ? brRes.data : [];
+    branches = Array.isArray(brRes.data) ? newestCreatedRows(brRes.data) : [];
     if (!branches.some((b) => String(b.id) === String(cache.branchId))) {
       cache.branchId = branches[0] ? String(branches[0].id) : '';
     }
@@ -147,7 +148,7 @@ export async function renderAdminFacilitiesView(root) {
       // Spec dept05: rooms of a deleted department remain, with no department, inside their branch.
       looseRooms = allRooms.ok && Array.isArray(allRooms.data)
         ? allRooms.data.filter((r) => r.department_id == null && String(r.branch_id) === String(cache.branchId)) : [];
-      departments = depRes.ok && Array.isArray(depRes.data) ? depRes.data : [];
+      departments = depRes.ok && Array.isArray(depRes.data) ? newestCreatedRows(depRes.data) : [];
       if (!depRes.ok) departmentError = depRes.message || 'Chưa tải được danh sách khoa.';
     }
 
@@ -165,7 +166,7 @@ export async function renderAdminFacilitiesView(root) {
       ]);
       if (root.firstElementChild !== loading || seq!==facilitySequence) return;
       deptDetail = dDet.ok ? dDet.data : null;
-      rooms = rmRes.ok && Array.isArray(rmRes.data) ? rmRes.data : [];
+      rooms = rmRes.ok && Array.isArray(rmRes.data) ? newestCreatedRows(rmRes.data) : [];
       if (!rmRes.ok) roomError = rmRes.message || 'Chưa tải được danh sách phòng.';
     }
 
@@ -366,9 +367,9 @@ export async function renderAdminFacilitiesView(root) {
       const roomRows=rms.data.filter(r=>bs.has(String(ds.get(String(r.department_id))?.branch_id)));
       const info=(...xs)=>xs.filter(Boolean).join(' · ');
       return [
-        ...branches.map(b=>({title:b.name,subtitle:info(b.address,b.phone),keys:[b.id],b:b.id})),
-        ...depRows.map(d=>({title:d.name,subtitle:info(bs.get(String(d.branch_id))?.name,d.description),keys:[d.id],b:d.branch_id,d:d.id})),
-        ...roomRows.map(r=>{const d=ds.get(String(r.department_id));return {title:r.name,subtitle:info(bs.get(String(d.branch_id))?.name,d.name,r.description),keys:[r.id],b:d.branch_id,d:d.id,r:r.id};})
+        ...branches.map(b=>({title:b.name,subtitle:info(b.address,b.phone),keys:[b.id],b:b.id,id:b.id,created_at:b.created_at})),
+        ...depRows.map(d=>({title:d.name,subtitle:info(bs.get(String(d.branch_id))?.name,d.description),keys:[d.id],b:d.branch_id,d:d.id,id:d.id,created_at:d.created_at})),
+        ...roomRows.map(r=>{const d=ds.get(String(r.department_id));return {title:r.name,subtitle:info(bs.get(String(d.branch_id))?.name,d.name,r.description),keys:[r.id],b:d.branch_id,d:d.id,r:r.id,id:r.id,created_at:r.created_at};})
       ];
     };
     const kindLabel = { b: 'Cơ sở', d: 'Khoa', r: 'Phòng' };
@@ -379,7 +380,7 @@ export async function renderAdminFacilitiesView(root) {
       await load();
     };
     const showHits = (q, rows) => {
-      const hits = rows.filter((r) => matchesSearch(q, r.title, r.subtitle, ...(r.keys || []))).slice(0, 30);
+      const hits = newestCreatedRows(rows.filter((r) => matchesSearch(q, r.title, r.subtitle, ...(r.keys || [])))).slice(0, 30);
       searchOut.innerHTML = hits.length
         ? `<p class="facility-search-count" role="status">${hits.length} kết quả</p><ul class="facility-search-list">${hits.map((r, i) => {
             const kind = r.r ? 'r' : r.d ? 'd' : 'b';
@@ -1525,8 +1526,8 @@ export async function renderAdminRolesView(root) {
       root.innerHTML = `<div class="inline-notice notice-danger" role="alert">${escapeHtml(rRes.message || pRes.message)}</div>`;
       return;
     }
-    roles = Array.isArray(rRes.data) ? rRes.data : [];
-    permissions = Array.isArray(pRes.data) ? pRes.data : [];
+    roles = Array.isArray(rRes.data) ? newestCreatedRows(rRes.data) : [];
+    permissions = Array.isArray(pRes.data) ? newestCreatedRows(pRes.data) : [];
     roleTree = rRes.roleTree === true;
     // Spec roleperm02 per role: counts on cards and the matrix come from assigned rows, never from a role name.
     grants = new Map();
@@ -1534,7 +1535,7 @@ export async function renderAdminRolesView(root) {
     if (!current()) return;
     draft = null;
     if (!roles.some(r => String(r.id) === String(selectedRoleId))) {
-      selectedRoleId = String((roles.find(r => r.name === 'doctor') ?? roles[0])?.id ?? '') || null;
+      selectedRoleId = String(roles[0]?.id ?? '') || null;
       const index = roles.findIndex(r => String(r.id) === String(selectedRoleId));
       if (index >= 0) positions['ar-roles'] = 1 + Math.floor(index / 8);
     }

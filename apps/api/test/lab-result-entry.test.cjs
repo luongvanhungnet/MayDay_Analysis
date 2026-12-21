@@ -47,7 +47,10 @@ for(const native of [true,false])test((native?'native':'compatibility')+' lab re
   await db.exec(`
   create table chidinhcanlamsang(ma_chi_dinh int primary key,ma_phien_kham bigint,trang_thai text,ghi_chu text,thoi_diem_chi_dinh timestamptz,thoi_diem_tao timestamptz);
   create table danhmuccanlamsang(ma_can_lam_sang text primary key,ten text,cot_ket_qua text[]);
-  create table chitietchidinhcanlamsang(ma_chi_tiet int primary key,ma_chi_dinh int,ma_can_lam_sang text,ghi_chu text,trang_thai text,ma_ket_qua_can_lam_sang bigint references ketquacanlamsang);
+  create table chitietchidinhcanlamsang(ma_chi_tiet int primary key,ma_chi_dinh int,ma_can_lam_sang text,ghi_chu text,trang_thai text,ma_ket_qua_can_lam_sang bigint references ketquacanlamsang,thoi_diem_co_ket_qua timestamptz);
+  create table danhmucloaithongbao(ma_loai_thong_bao text primary key);
+  create table thongbao(ma_tai_khoan int,ma_loai_thong_bao text,tieu_de text,noi_dung text,du_lieu jsonb);
+  insert into danhmucloaithongbao values ('KET_QUA_CAN_LAM_SANG');
   insert into chidinhcanlamsang(ma_chi_dinh,ma_phien_kham,trang_thai,ghi_chu) values (76,3001,'MOI',null),(77,3002,'MOI',null),(78,3001,'HUY',null),(79,3003,'MOI',null);
   update chidinhcanlamsang set thoi_diem_chi_dinh='2026-12-19 18:00Z',thoi_diem_tao='2026-12-18 18:00Z' where ma_chi_dinh=76;
   insert into danhmuccanlamsang values
@@ -61,6 +64,7 @@ for(const native of [true,false])test((native?'native':'compatibility')+' lab re
   await db.exec(`create table lab_requests(id int primary key,medical_record_id int,created_by int,created_at timestamptz);
   create table lab_request_items(id int primary key,lab_request_id int,test_name text,note text);
   create table lab_results(id int generated always as identity,lab_request_item_id int,result_value text,unit text,reference_range text,note text);
+  create table notifications(user_id int,type text,title text,body text,data jsonb);
   insert into lab_requests values(76,101,30,'2026-12-19 18:00Z'),(77,102,30,null),(79,103,30,null);
   insert into lab_request_items values(8,76,'CBC QA',null),(9,77,'ASST QA',null),(13,79,'CBC QA',null);`);
  }
@@ -85,7 +89,7 @@ for(const native of [true,false])test((native?'native':'compatibility')+' lab re
   if(native)await assert.rejects(call(doctor,'PUT',101,8,{[base+'wbc']:'1.23456'}),{code:1004});
   await call(doctor,'PUT',101,8,native?{[base+'wbc']:'0',[cap+'lym']:'2',[cap+'neu']:'4,25'}:{result_value:'0',unit:'QA units'});
   const [row]=await call(patient,'GET',101,'');
-  assert.match(row.result_value,native?/wbc: 0.*nlr: 2\.125/:/^0$/);
+  assert.match(row.result_value,native?/WBC \(bạch cầu\): 0.*Neutrophil \(NEU\): 4,25/:/^0$/);
   assert.equal(row.id,8);
   const adminRows=await call({id:91,person:901,role:'admin'},'GET',101,'');
   assert.deepEqual(adminRows.find(item=>item.id===8),row,'Admin reads the same complete lab result without becoming its author');
@@ -94,8 +98,17 @@ for(const native of [true,false])test((native?'native':'compatibility')+' lab re
   if(native){
    assert.equal(row.result_status,'CO_KET_QUA');
    assert.equal(row.note,'order note');
+   assert.ok(row.result_at);
    const {rows}=await db.query('select count(*)::int as total from ketquacanlamsang');
    assert.equal(rows[0].total,1);
+   assert.deepEqual((await db.query('select ma_tai_khoan,du_lieu from thongbao')).rows,[
+     {ma_tai_khoan:81,du_lieu:{medical_record_id:101,lab_request_id:76,lab_item_id:8}},
+   ]);
+   assert.equal(Number((await db.query('select nlr from ketquacanlamsangcap')).rows[0].nlr),2.125);
+  }else{
+   assert.deepEqual((await db.query('select user_id,data from notifications')).rows,[
+     {user_id:81,data:{medical_record_id:101,lab_request_id:76,lab_item_id:8}},
+   ]);
   }
  });
  if(native)await t.test('ASST database constraint and valid subtype are preserved',async()=>{
@@ -103,7 +116,7 @@ for(const native of [true,false])test((native?'native':'compatibility')+' lab re
   await assert.rejects(call(doctor,'PUT',102,9,{[man+'test_huyet_thanh_tu_than']:'Chua lam'}),{code:1002});
   await call(doctor,'PUT',102,9,{[man+'test_huyet_thanh_tu_than']:'Duong tinh',[man+'asst_duong_kinh_mm']:'2'});
   const [row]=await call(doctor,'GET',102,'');
-  assert.match(row.result_value,/Duong tinh.*2/);
+  assert.match(row.result_value,/Dương tính.*Đường kính ASST \(mm\): 2/);
   assert.equal(row.ordered_on,null,'Do not invent the order date from a result.');
  });
  }finally{pool.query=origQuery;pool.connect=origConnect;await db.close();}

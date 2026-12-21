@@ -25,8 +25,9 @@ try{
     const rows=kind==='labs'?[{id:34,medical_record_id:5,patient_name:'Bệnh nhân minh họa',lab_request_id:12,test_name:'Xét nghiệm mẫu',ordered_on:'2026-12-20',result_value:null},
       {id:35,medical_record_id:5,patient_name:'Bệnh nhân minh họa',lab_request_id:12,test_name:'Ngày chưa ghi',result_value:0,unit:'g/L',reference_range:'0–2'}]:
       [{prescription_id:32,medical_record_id:5,patient_name:'Bệnh nhân minh họa',prescribed_on:'2026-12-20',doctor_name:'Bác sĩ mẫu',
+        record_status:'completed',prescription_status:'DANG_DIEU_TRI',
         note:'Ghi chú minh họa',items:[{medicine_name:'Tên thuốc mẫu',dosage:'1 đơn vị',duration:'3 ngày',frequency:'Hằng ngày',instruction:'Hướng dẫn mẫu'}]},
-       {prescription_id:33,medical_record_id:6,patient_name:'Bệnh nhân thử',items:[]}];
+       {prescription_id:33,medical_record_id:6,patient_name:'Bệnh nhân thử',record_status:null,prescription_status:null,items:[]}];
     const word=q.get('keyword')||'';
     const items=rows.filter(x=>{const day=x.ordered_on??x.prescribed_on;return (!from||day>=from)&&(!to||day<=to)
       && (!word||[x.test_name,x.prescription_id,...(x.items||[]).map(i=>i.medicine_name)].some(value=>String(value??'').includes(word)));});
@@ -45,21 +46,35 @@ try{
    await rows.nth(1).waitFor();
    assert.equal(await rows.count(),2);
    if(split){
-    assert.equal(await pg.locator('.ot-order').count(),0);
+    assert.equal(await pg.locator('#ot-payload .ot-order').count(),0);
     const listBox=await pg.locator('.ot-feed').boundingBox(),detailBox=await pg.locator('#ot-detail').boundingBox();
     if(width===1440)assert(listBox.x+listBox.width<detailBox.x&&Math.abs(listBox.y-detailBox.y)<1);
     await rows.nth(1).click();
     if(kind==='labs') {
       await pg.locator('#ot-detail').getByText('0 g/L',{exact:true}).waitFor();
       await pg.locator('#ot-detail').getByText('0–2',{exact:true}).waitFor();
-    } else await pg.locator('#ot-detail').getByText('Toa #33',{exact:true}).waitFor();
+    } else {
+      const details=pg.locator('#ot-detail');
+      await details.getByText('Toa #33',{exact:true}).waitFor();
+      await details.getByText('Hồ sơ: Chưa ghi nhận',{exact:true}).waitFor();
+      await details.locator('.dot-meta > div').filter({has:pg.getByText('Trạng thái toa thuốc',{exact:true})})
+        .getByText('Chưa ghi nhận',{exact:true}).waitFor();
+      assert.equal(await details.getByText('Đang điều trị',{exact:true}).count(),0);
+      await rows.nth(0).click();
+      await details.getByText('Hồ sơ: Đã hoàn tất',{exact:true}).waitFor();
+      await details.locator('.dot-meta > div').filter({has:pg.getByText('Trạng thái toa thuốc',{exact:true})})
+        .getByText('Đang điều trị',{exact:true}).waitFor();
+      assert.equal(await rows.nth(0).locator('.badge').innerText(),'Hồ sơ: Đã hoàn tất');
+      assert.equal(await rows.nth(1).locator('.badge').innerText(),'Hồ sơ: Chưa ghi nhận');
+      await rows.nth(1).click();
+    }
     assert.equal(await rows.nth(1).getAttribute('aria-pressed'),'true');
     assert.equal(await pg.locator('.ot-order').count(),1);
    }
    if(!split)await pg.click('#ot-order-open');
    await pg.fill('#ot-date-from','2026-12-20');await pg.fill('#ot-date-to','2026-12-20');
    await pg.waitForFunction(selector=>document.querySelectorAll(selector).length===1,split?'[data-ot-select]':'.ot-order');
-   if(split)assert.equal(await pg.locator('.ot-order').count(),0);
+   if(split)assert.equal(await pg.locator('#ot-payload .ot-order').count(),0);
    await pg.locator('#ot-payload').getByText(/20\/12\/2026/).first().waitFor();
    await pg.fill('#ot-date-from','2026-12-21');
    await pg.locator('#ot-payload').getByText('Ngày bắt đầu không được sau ngày kết thúc.').waitFor();
@@ -94,7 +109,7 @@ try{
   returnOld=true;
   await pg.locator('[data-nav-path="/care/labs"]').first().evaluate(el=>el.click());
   await pg.locator('#ot-payload').getByRole('alert').getByText(/Máy chủ chưa hỗ trợ danh sách/).waitFor();
-  assert.equal(await pg.locator('.ot-order').count(),0);
+  assert.equal(await pg.locator('#ot-payload .ot-order').count(),0);
   assert.deepEqual(errors,[]);await pg.close();
  }
  console.log('PASS care feed dates: desktop/mobile & authorized roles, no-date rows, ranges, pending labs, reset and incompatible old API.');

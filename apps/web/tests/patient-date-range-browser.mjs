@@ -9,9 +9,9 @@ const base='http://127.0.0.1:'+server.address().port;
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||undefined});
 const date=(i,n)=>i===n?'2026-12-18T17:00:00Z':'2026-12-18T16:59:59Z';
 const seq=(n,fn)=>Array.from({length:n},(_,i)=>fn(i+1));
-const make=(kind)=>seq(16,i=>({score_date:i===16?'2026-12-19':'2026-12-18',daily_score:i,record_type:'MAN',status:'in_progress',
+const make=(kind)=>seq(16,i=>({id:i,score_date:i===16?'2026-12-19':'2026-12-18',daily_score:i,record_type:'MAN',status:'in_progress',
   episode_id:i,name:'Đợt '+i,lesion_location_id:i,body_part:'Vùng cơ thể '+i,photo_id:i,attachment_id:i,milestone:'onset',
-  created_at:date(i,16),taken_at:date(i,16),medical_record_id:kind==='rec'?i:1,exam_date:i===16?'2026-12-19':'2026-12-18'}));
+  created_at:date(i,16),taken_at:date(i,1),medical_record_id:kind==='rec'?i:1,exam_date:i===16?'2026-12-19':'2026-12-18'}));
 const patient={user_id:4,role_id:8,full_name:'Bệnh nhân mô phỏng',phone:'0900000004',is_active:1};
 try{
  for(const width of [1440,390]){
@@ -92,7 +92,7 @@ try{
    await page.selectOption('#uas-history-sort','oldest');
    assert.equal(await uasRows.first().getAttribute('data-total'),'1');
    await page.click('#uas-history-reset');await uasRows.first().waitFor();
-   assert.equal(await page.inputValue('#uas-history-sort'),'newest');
+   assert.equal(await page.inputValue('#uas-history-sort'),'default');
    assert.equal(await uasRows.first().getAttribute('data-total'),'16');
    assert.match(await page.getByRole('navigation',{name:'Phân trang lịch sử UAS7'}).innerText(),/Trang 1\/2/);
    await page.click('#uas-page-next');

@@ -202,12 +202,27 @@ function birthYear(value:any){
  check(year>=1900&&year<=new Date().getFullYear());
  return year;
 }
+// docpat02: the doctor may fill the patient's basic administrative details at
+// creation. They are saved with the same checks and columns as a profile edit,
+// in the same transaction, so a bad value never leaves a half-created account.
+const createPatientExtras=['career','ethnic','hamlet_address','commune_address','city_address','work_place',
+ 'health_insurance_number','health_insurance_validate','next_of_kin_name','next_of_kin_phone'];
+async function createPatient(b:any){
+ const extra:Record<string,unknown>={};
+ for(const k of createPatientExtras)if(b?.[k]!=null&&b[k]!=='')extra[k]=b[k];
+ // The native schema has no work-place column; keep the account creatable.
+ if('work_place' in extra&&!await hasColumn('benhnhan','work_place'))delete extra.work_place;
+ return tx(async()=>{
+  const created=await register(b,'doctor');
+  return Object.keys(extra).length?edit(created.user_id,extra):created;
+ });
+}
 async function doctorPatients(c:Context){
  const {actor,method,body,query}=c;
  check(actor.role==='doctor',1009);
  const {branch}=await one('select ma_chi_nhanh as branch from nhanvien where ma_nhan_vien=$1',[actor.person])??{};
  check(branch!=null,1009);
- if(method==='POST')return register(body,'doctor');
+ if(method==='POST')return createPatient(body);
  check(method==='GET',9992);
  const page=id(query.page??1),limit=id(query.limit??20);
  check(limit<=100&&Number.isSafeInteger(page*limit));

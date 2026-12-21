@@ -21,7 +21,7 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE_PATH || undefined});
 const base='http://127.0.0.1:'+server.address().port;
 try {
-  for (const width of [1440,390]) {
+  for (const width of process.argv.includes('--desktop-only') ? [1440] : [1440,390]) {
     const page=await browser.newPage({viewport:{width,height:950}}),errors=[],writes=[];
     page.setDefaultTimeout(4000);page.on('pageerror',e=>errors.push(e.message));
     const user={user_id:1,role_id:1,full_name:'Quản trị thử nghiệm',phone:'0900000001',is_active:1};

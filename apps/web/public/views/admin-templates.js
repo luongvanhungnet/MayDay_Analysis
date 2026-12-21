@@ -1,14 +1,15 @@
 // Admin "Mẫu phiếu": catalog with an inline search bar, and one workspace per
-// template with two tabs (Cấu trúc / Xem trước). Structure edits go through the
+// template workspace. Structure edits go through the
 // spec endpoints (tmpl, sec, ques); the database keeps published versions
 // read-only and clinical templates editable by their doctor author only.
 import {apiRequest, confirmDialog, escapeHtml as esc, openDialog, renderSkeleton, showToast} from '../api.js';
-import {appState, clearDirtyGuard, focusHeadingOrMain, navigate} from '../router.js';
+import {appState, clearDirtyGuard, focusHeadingOrMain, navigate, setDirtyGuard} from '../router.js';
 import {bindPageJump, paginationControls} from '../page-jump.js';
 import {bindSearchInput, createLiveSearch, searchSpinner} from '../live-search.js';
 import {listPage, listPageControls, attachListPagination} from './patient.js';
 import {CODE_HINT, suggestCode} from './studio-validation.js';
 import {previewField, previewVisible, savePreviewInput} from './template-preview.js';
+import {quizAnswer} from './quiz-builder.js';
 
 const STATUS = {DANG_DUNG:'Đang dùng', NHAP:'Bản nháp', NGUNG_DUNG:'Ngừng dùng'};
 const KIND = {PHAN_LOAI:'Phiếu sàng lọc', BENH_AN:'Phiếu khám bệnh án', CAP:'Cấp tính', MAN:'Mạn tính'};
@@ -48,6 +49,29 @@ const strokes = {
 };
 export function tplIcon(key, size = 18) {
   return `<svg class="tw-ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${strokes[key] || strokes.text}</svg>`;
+}
+
+export function templateTabs(prefix, active) {
+  return '<div class="tw-tabs tw-builder-tabs" role="tablist" aria-label="Mục thiết kế mẫu">' +
+    [['structure', 'Cấu trúc', 'layers'], ['preview', 'Xem trước', 'eye'], ['settings', 'Thông tin mẫu', 'exam']]
+      .map(([key, label, icon]) => '<button type="button" id="' + prefix + '-tab-' + key + '" role="tab" aria-selected="' +
+        (active === key) + '" aria-controls="' + prefix + '-panel" tabindex="' + (active === key ? 0 : -1) +
+        '" data-builder-tab="' + key + '">' + tplIcon(icon, 17) + ' ' + label + '</button>').join('') + '</div>';
+}
+
+export function bindTemplateTabs(root, select) {
+  const tabs = [...root.querySelectorAll('[data-builder-tab]')];
+  tabs.forEach((button, index) => {
+    const activate = target => { select(target.dataset.builderTab); root.querySelector('#' + target.id)?.focus(); };
+    button.onclick = () => activate(button);
+    button.onkeydown = event => {
+      const last = tabs.length - 1;
+      const next = {ArrowLeft:index === 0 ? last : index - 1, ArrowRight:index === last ? 0 : index + 1, Home:0, End:last}[event.key];
+      if (next == null) return;
+      event.preventDefault();
+      activate(tabs[next]);
+    };
+  });
 }
 export const statusPill = s => `<span class="tw-status" data-status="${esc(s)}">${esc(STATUS[s] || s)}</span>`;
 const dateText = v => { const d = v ? new Date(v) : null; return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString('vi-VN') : ''; };
@@ -262,6 +286,8 @@ export async function renderTemplateWorkspace(root, code) {
   const view = cache.workspace[code] ??= {tab:'structure', section:null, pages:{}, version:null};
   const answers = new Map();
   let tpl = null;
+  let quizEditor = null;
+  setDirtyGuard(()=>Boolean(quizEditor?.dirty));
 
   async function load() {
     const first = !tpl;
@@ -269,7 +295,7 @@ export async function renderTemplateWorkspace(root, code) {
     const marker = root.firstElementChild;
     const q = view.version ? '?version=' + encodeURIComponent(view.version) : '';
     const res = await apiRequest(`/api/templates/${encodeURIComponent(code)}${q}`);
-    if (root.firstElementChild !== marker && first) return;
+    if(root.firstElementChild!==marker && (first || root.firstElementChild?.dataset.templateCode!==code))return;
     if (!res.ok) {
       if (view.version && res.code === 9992) { view.version = null; return load(); }
       root.innerHTML = `<div class="back-bar"><button type="button" id="tw-back" class="btn btn-outline btn-sm">← Mẫu phiếu</button></div>
@@ -280,6 +306,8 @@ export async function renderTemplateWorkspace(root, code) {
     tpl = res.data;
     tpl.sections = Array.isArray(tpl.sections) ? tpl.sections : [];
     tpl.status = statusOf(tpl);
+    if(quizEditor && (!tpl.can_edit || !tpl.sections.some(section=>String(section.section_id)===quizEditor.section &&
+      (!quizEditor.question || section.questions.some(question=>String(question.id)===quizEditor.question)))))quizEditor=null;
     if (!tpl.sections.some(s => String(s.section_id) === String(view.section))) view.section = tpl.sections[0]?.section_id ?? null;
     render();
   }
@@ -322,9 +350,8 @@ export async function renderTemplateWorkspace(root, code) {
     const draftOther = !editable && tpl.has_draft && tpl.status !== 'NHAP' ? versions.find(v => v.status === 'NHAP') : null;
     const buttons = [];
     if (editable) {
-      buttons.push(`<button type="button" class="btn btn-outline btn-sm" data-tw-act="meta">${tplIcon('edit', 16)} Sửa thông tin</button>`,
-        `<button type="button" class="btn btn-danger-soft btn-sm" data-tw-act="delete">${tplIcon('trash', 16)} Xóa bản nháp</button>`,
-        `<button type="button" class="btn btn-primary btn-sm" data-tw-act="publish" ${qCount ? '' : 'disabled title="Cần ít nhất một câu hỏi"'}>Phát hành</button>`);
+      buttons.push(`<button type="button" class="btn btn-primary btn-sm" data-tw-act="publish" ${qCount ? '' : 'disabled aria-describedby="tw-publish-help"'}>Phát hành</button>`);
+      if(!qCount)buttons.push('<small id="tw-publish-help">Cần ít nhất 1 câu hỏi để phát hành.</small>');
     } else if (screening) {
       if (draftOther) buttons.push(`<button type="button" class="btn btn-primary btn-sm" data-tw-version="${esc(draftOther.version)}">${tplIcon('edit', 16)} Mở bản nháp v${esc(draftOther.version)}</button>`);
       else buttons.push(`<button type="button" class="btn btn-primary btn-sm" data-tw-act="version">${tplIcon('layers', 16)} Tạo phiên bản mới để sửa</button>`);
@@ -335,7 +362,7 @@ export async function renderTemplateWorkspace(root, code) {
       ? `${tplIcon('lock', 16)}<span>Phiếu khám bệnh án do <strong>bác sĩ tác giả</strong> soạn và phát hành. Quản trị viên xem cấu trúc và xem trước.</span>`
       : tpl.edit_block === 'published'
         ? `${tplIcon('lock', 16)}<span>Phiên bản ${esc(STATUS[tpl.status]?.toLowerCase() || '')} không sửa trực tiếp. ${draftOther ? 'Mở bản nháp để tiếp tục chỉnh sửa.' : 'Tạo phiên bản mới: bản hiện tại vẫn dùng cho tới khi bạn phát hành bản mới.'}</span>`
-        : `${tplIcon('edit', 16)}<span>Bản nháp: thay đổi được lưu ngay khi bạn bấm Lưu, chưa ảnh hưởng người dùng cho tới khi phát hành.</span>`;
+        : '';
     return `<div class="back-bar"><button type="button" id="tw-back" class="btn btn-outline btn-sm">${tplIcon('back', 16)} Mẫu phiếu</button></div>
       <header class="card tw-head">
         <span class="tpc-icon" data-kind="${screening ? 'screen' : 'exam'}">${tplIcon(screening ? 'screen' : 'exam', 26)}</span>
@@ -345,11 +372,10 @@ export async function renderTemplateWorkspace(root, code) {
           <p class="tw-meta"><span class="ar-code">${esc(tpl.code_template)}</span>
             ${versions.length > 1 ? `<label class="tw-version">Phiên bản <select id="tw-version">${versions.map(v => `<option value="${esc(v.version)}" ${String(v.version) === String(tpl.version) ? 'selected' : ''}>v${esc(v.version)} · ${esc(STATUS[v.status] || v.status)}</option>`).join('')}</select></label>` : `<span>Phiên bản ${esc(tpl.version)}</span>`}
             <span>${tpl.sections.length} phần · ${qCount} câu hỏi</span>${dateText(tpl.updated_at) ? `<span>Cập nhật ${dateText(tpl.updated_at)}</span>` : ''}</p>
-          ${tpl.description ? `<p class="tw-desc">${esc(tpl.description)}</p>` : ''}
         </div>
         <div class="tw-actions">${buttons.join('')}</div>
       </header>
-      <p class="tw-note" data-mode="${editable ? 'edit' : 'lock'}">${note}</p>`;
+      ${editable ? '' : `<p class="tw-note" data-mode="lock">${note}</p>`}`;
   }
 
   function sectionList(mode) {
@@ -364,37 +390,34 @@ export async function renderTemplateWorkspace(root, code) {
           <span class="tw-sec-no">${i + 1}</span><span class="tw-sec-name">${esc(s.title)}</span>
           <span class="tw-sec-count">${visible ? `${done}/${shown.length}` : `${s.questions.length} câu`}</span></button></li>`;
       }).join('')}</ol>` : '<p class="tw-empty-line">Chưa có phần nào.</p>'}
-      ${editable ? `<form id="tw-add-sec" class="tw-add-sec"><label class="sr-only" for="tw-new-sec">Tên phần mới</label>
-        <input id="tw-new-sec" maxlength="200" placeholder="Tên phần mới, VD: Triệu chứng" required><button type="submit" class="btn btn-outline btn-sm">${tplIcon('plus', 15)} Thêm</button></form>` : ''}
+      ${editable && tpl.sections.length ? `<button type="button" class="btn btn-outline tw-builder-add-section" data-sec-add>${tplIcon('plus',17)} Thêm phần</button>` : ''}
     </aside>`;
   }
 
   function structurePane() {
     const section = tpl.sections.find(s => String(s.section_id) === String(view.section));
-    if (!section) return `<section class="card tw-main tw-blank">${tplIcon('layers', 28)}<strong>Mẫu chưa có phần nào</strong>
-      <span>${tpl.can_edit ? 'Thêm phần đầu tiên ở cột bên trái, ví dụ “Thông tin chung”.' : 'Mẫu này chưa có nội dung.'}</span></section>`;
+    if (!section) return `<section class="card tw-main"><div class="tw-blank tw-builder-empty"><span class="tw-empty-icon">${tplIcon('layers',24)}</span><strong>Mẫu chưa có phần nào</strong>
+      ${tpl.can_edit ? `<p>Thêm một phần để nhóm các câu hỏi cùng chủ đề.</p>
+        <button type="button" class="btn btn-primary" data-sec-add>${tplIcon('plus',17)} Thêm phần</button>` : ''}</div></section>`;
     const editable = tpl.can_edit === true;
     const index = tpl.sections.indexOf(section);
     const audience = {patient:'Bệnh nhân', doctor:'Bác sĩ', patdoc:'Bệnh nhân và bác sĩ'}[section.filled_by];
     const key = 'twq-' + section.section_id;
     const page = listPage(section.questions, view.pages[key], QUESTIONS_PER_PAGE);
     view.pages[key] = page.current;
-    const codes = new Set(section.questions.map(q => q.question_id));
     const offset = (page.current - 1) * QUESTIONS_PER_PAGE;
     const row = (q, i) => {
       const n = offset + i + 1;
-      const options = isChoice(q.type_question) ? q.options || [] : q.type_question === 'boolean' ? [{option_text:'Có'}, {option_text:'Không'}] : [];
       const range = q.type_question === 'number' && (q.min != null || q.max != null || q.unit)
         ? `<span class="tw-tag">${[q.min != null || q.max != null ? `${q.min ?? '…'} – ${q.max ?? '…'}` : '', q.unit || ''].filter(Boolean).map(esc).join(' ')}</span>` : '';
       const cond = conditionText(q);
-      const sameSection = q.parent_question_id && codes.has(q.parent_question_id);
-      return `<li class="tw-q ${sameSection ? 'is-child' : ''}" data-q="${esc(q.id)}">
-        <span class="tw-q-no">${n}</span>
+      return `<li class="tw-q quiz-card" data-q="${esc(q.id)}">
+        <span class="tw-q-no" aria-label="Câu ${n}">${n}</span>
         <div class="tw-q-body">
           <p class="tw-q-text">${esc(q.question_text)}${q.is_required === '1' ? ' <span class="tw-req">Bắt buộc</span>' : ''}</p>
           <p class="tw-q-tags"><span class="tw-type" data-type="${esc(q.type_question)}">${tplIcon(q.type_question, 14)} ${esc(typeLabel[q.type_question] || q.type_question)}</span>${range}
             ${cond ? `<span class="tw-branch">${tplIcon('branch', 14)} ${esc(cond)}</span>` : ''}</p>
-          ${options.length ? `<p class="tw-opts">${options.slice(0, 8).map(o => `<span>${esc(o.option_text)}</span>`).join('')}${options.length > 8 ? `<span class="tw-more">+${options.length - 8}</span>` : ''}</p>` : ''}
+          ${quizAnswer(q)}
         </div>
         ${editable ? `<div class="tw-q-actions">
           <button type="button" class="tw-icon-btn" data-q-move="-1" aria-label="Chuyển câu ${n} lên" ${n === 1 ? 'disabled' : ''}>${tplIcon('up', 16)}</button>
@@ -403,20 +426,25 @@ export async function renderTemplateWorkspace(root, code) {
           <button type="button" class="tw-icon-btn is-danger" data-q-del aria-label="Xóa câu ${n}">${tplIcon('trash', 16)}</button></div>` : ''}
       </li>`;
     };
-    return `<section class="card tw-main" aria-labelledby="tw-sec-title">
-      <div class="tw-main-head">
+    const composing=quizEditor?.section===String(section.section_id) && !quizEditor.question;
+    return `<section class="quiz-workspace" aria-labelledby="tw-sec-title">
+      <div class="card tw-main tw-main-head quiz-section-head">
         <div><p class="tw-kicker">Phần ${index + 1}/${tpl.sections.length}</p><h2 id="tw-sec-title">${esc(section.title)}</h2>
           ${audience ? `<small class="muted">Đối tượng điền · ${audience}</small>` : ''}</div>
         ${editable ? `<div class="tw-sec-actions">
-          <button type="button" class="tw-icon-btn" data-sec-move="-1" aria-label="Chuyển phần lên" ${index === 0 ? 'disabled' : ''}>${tplIcon('up', 16)}</button>
-          <button type="button" class="tw-icon-btn" data-sec-move="1" aria-label="Chuyển phần xuống" ${index === tpl.sections.length - 1 ? 'disabled' : ''}>${tplIcon('down', 16)}</button>
-          <button type="button" class="btn btn-outline btn-sm" data-sec-rename>${tplIcon('edit', 15)} Đổi tên</button>
-          <button type="button" class="btn btn-danger-soft btn-sm" data-sec-del>${tplIcon('trash', 15)} Xóa phần</button></div>` : ''}
+          <button type="button" class="btn btn-primary btn-sm" data-q-add>${tplIcon('plus',17)} Thêm câu hỏi</button>
+          <details class="tw-builder-section-menu"><summary>Thao tác phần ${tplIcon('down',15)}</summary>
+            <div class="tw-builder-menu-body tw-builder-menu-actions">
+              <button type="button" class="btn btn-outline btn-sm" data-sec-rename>${tplIcon('edit', 15)} Đổi tên</button>
+              <button type="button" class="btn btn-outline btn-sm" data-sec-move="-1" ${index === 0 ? 'disabled' : ''}>${tplIcon('up', 16)} Chuyển phần lên</button>
+              <button type="button" class="btn btn-outline btn-sm" data-sec-move="1" ${index === tpl.sections.length - 1 ? 'disabled' : ''}>${tplIcon('down', 16)} Chuyển phần xuống</button>
+              <button type="button" class="btn btn-danger-soft btn-sm" data-sec-del>${tplIcon('trash', 15)} Xóa phần</button></div>
+          </details></div>` : ''}
       </div>
-      ${section.questions.length ? `<ol class="tw-q-list">${page.items.map(row).join('')}</ol>` :
-        `<div class="tw-blank">${tplIcon('text', 26)}<strong>Phần này chưa có câu hỏi</strong>${editable ? '<span>Thêm câu hỏi đầu tiên bên dưới.</span>' : ''}</div>`}
+      ${section.questions.length ? `<ol class="tw-q-list quiz-card-list">${page.items.map(row).join('')}</ol>` : composing ? '' :
+        `<div class="card tw-blank tw-builder-empty"><span class="tw-empty-icon">${tplIcon('text',24)}</span><strong>Phần này chưa có câu hỏi</strong></div>`}
       ${page.totalPages > 1 ? listPageControls(page, key, 'Phân trang câu hỏi của phần ' + section.title) : ''}
-      ${editable ? `<button type="button" class="tw-add-q" data-q-add>${tplIcon('plus', 18)} Thêm câu hỏi vào “${esc(section.title)}”</button>` : ''}
+      <div data-quiz-new-slot></div>
     </section>`;
   }
 
@@ -440,32 +468,55 @@ export async function renderTemplateWorkspace(root, code) {
     </section>`;
   }
 
+  function settingsPane() {
+    return `<section class="card tw-main tw-builder-settings">
+      <div class="tw-main-head"><h2>Thông tin mẫu</h2>
+        ${tpl.can_edit ? `<button type="button" class="btn btn-outline btn-sm" data-tw-act="meta">${tplIcon('edit',16)} Sửa thông tin</button>` : ''}</div>
+      <dl class="tw-builder-meta"><dt>Tên mẫu</dt><dd>${esc(tpl.name)}</dd><dt>Mô tả</dt><dd>${esc(tpl.description || 'Chưa có mô tả')}</dd></dl>
+      ${tpl.can_edit ? '<div class="tw-builder-danger"><div><strong>Xóa bản nháp</strong><p>Xóa toàn bộ phần và câu hỏi trong bản nháp này.</p></div><button type="button" class="btn btn-danger-soft btn-sm" data-tw-act="delete">Xóa bản nháp</button></div>' : ''}
+    </section>`;
+  }
+
   function render() {
-    const tab = view.tab === 'preview' ? 'preview' : 'structure';
-    root.innerHTML = `${header()}
-      <div class="tw-tabs" role="tablist" aria-label="Chế độ xem mẫu">
-        <button type="button" role="tab" id="tw-tab-structure" aria-controls="tw-panel" aria-selected="${tab === 'structure'}" data-tab="structure">${tplIcon('layers', 16)} Cấu trúc</button>
-        <button type="button" role="tab" id="tw-tab-preview" aria-controls="tw-panel" aria-selected="${tab === 'preview'}" data-tab="preview">${tplIcon('eye', 16)} Xem trước</button>
-      </div>
-      ${tab === 'preview' ? `<p class="tw-callout tw-pv-note">${tplIcon('eye', 18)}<span>Phiếu hiển thị như khi người dùng điền. Chọn thử đáp án để thấy câu phụ hiện ra. <strong>Không có dữ liệu nào được lưu.</strong></span></p>` : ''}
-      <div id="tw-panel" role="tabpanel" aria-labelledby="tw-tab-${tab}" class="tw-split">${sectionList(tab)}${tab === 'preview' ? previewPane() : structurePane()}</div>`;
+    const tab = view.tab;
+    root.innerHTML = `<div class="tw-builder" data-template-code="${esc(code)}">${header()}
+      ${templateTabs('tw',tab)}
+      <div id="tw-panel" role="tabpanel" aria-labelledby="tw-tab-${tab}">${tab === 'settings' ? settingsPane() : `
+        ${tab === 'preview' ? `<p class="tw-callout tw-pv-note">${tplIcon('eye',18)} Câu trả lời thử chỉ dùng để xem cách hiển thị của phiếu.</p>` : ''}
+        <div class="tw-split">${sectionList(tab)}${tab === 'preview' ? previewPane() : structurePane()}</div>`}
+      </div></div>`;
+    if(tab==='structure' && quizEditor?.section===String(view.section)){
+      const slot=quizEditor.question ? root.querySelector(`[data-q="${CSS.escape(quizEditor.question)}"]`) : root.querySelector('[data-quiz-new-slot]');
+      slot?.append(quizEditor.node);
+    }
     bind(tab);
+  }
+
+  async function discardQuiz(opener) {
+    if(quizEditor?.saving)return false;
+    if(quizEditor?.dirty && !await confirmDialog({title:'Bỏ thay đổi của câu hỏi?',confirmLabel:'Bỏ thay đổi',opener}))return false;
+    quizEditor=null;
+    return true;
   }
 
   function bind(tab) {
     root.querySelector('#tw-back').onclick = () => navigate('/admin/templates');
-    root.querySelector('#tw-version')?.addEventListener('change', e => { view.version = e.target.value; answers.clear(); tpl = null; load(); });
-    root.querySelectorAll('[data-tw-version]').forEach(b => b.addEventListener('click', () => { view.version = b.dataset.twVersion; tpl = null; load(); }));
-    root.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => { view.tab = b.dataset.tab; render(); root.querySelector(`[data-tab="${view.tab}"]`)?.focus(); }));
-    root.querySelector('.tw-tabs').addEventListener('keydown', e => {
-      if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
-      view.tab = view.tab === 'preview' ? 'structure' : 'preview'; render(); root.querySelector(`[data-tab="${view.tab}"]`)?.focus();
+    root.querySelector('#tw-version')?.addEventListener('change', async e => {
+      const version=e.target.value;
+      if(!await discardQuiz(e.target)){e.target.value=tpl.version;return;}
+      view.version=version;answers.clear();tpl=null;load();
     });
+    root.querySelectorAll('[data-tw-version]').forEach(b=>b.addEventListener('click',async()=>{
+      if(!await discardQuiz(b))return;
+      view.version=b.dataset.twVersion;answers.clear();tpl=null;load();
+    }));
+    bindTemplateTabs(root, target => { if(target !== view.tab){ view.tab = target; render(); } });
     root.querySelectorAll('[data-sec]').forEach(b => b.addEventListener('click', () => {
       view.section = b.dataset.sec; render();
       root.querySelector(`.tw-sec-item[data-sec="${CSS.escape(String(view.section))}"]`)?.focus();
     }));
     root.querySelectorAll('[data-tw-act]').forEach(b => b.addEventListener('click', () => templateAction(b.dataset.twAct, b)));
+    if(tab === 'settings')return;
     const section = tpl.sections.find(s => String(s.section_id) === String(view.section));
 
     if (tab === 'preview') {
@@ -490,19 +541,12 @@ export async function renderTemplateWorkspace(root, code) {
     if (section) attachListPagination(root, 'twq-' + section.section_id, d => { view.pages['twq-' + section.section_id] += d; }, render);
     if (tpl.can_edit !== true) return;
 
-    root.querySelector('#tw-add-sec')?.addEventListener('submit', async e => {
-      e.preventDefault();
-      const input = root.querySelector('#tw-new-sec'), title = input.value.trim();
-      if (!title) { input.focus(); return; }
-      const btn = e.currentTarget.querySelector('button'); btn.disabled = true;
-      const res = await act(apiRequest(`/api/templates/${encodeURIComponent(tpl.code_template)}/sections`, {method:'POST', body:{title}}), 'Đã thêm phần “' + title + '”');
-      if (res) { view.section = res.data.section_id; render(); root.querySelector('#tw-new-sec')?.focus(); } else btn.disabled = false;
-    });
+    root.querySelector('[data-sec-add]')?.addEventListener('click', e => addSection(e.currentTarget));
     if (!section) return;
     root.querySelectorAll('[data-sec-move]').forEach(b => b.addEventListener('click', async () => {
       const order = tpl.sections.indexOf(section) + 1 + Number(b.dataset.secMove);
       b.disabled = true;
-      await act(apiRequest(`/api/templates/sections/${section.section_id}`, {method:'PUT', body:{order:String(order)}}));
+      if(!await act(apiRequest(`/api/templates/sections/${section.section_id}`, {method:'PUT', body:{order:String(order)}})))b.disabled=false;
     }));
     root.querySelector('[data-sec-rename]')?.addEventListener('click', e => renameSection(section, e.currentTarget));
     root.querySelector('[data-sec-del]')?.addEventListener('click', async e => {
@@ -517,7 +561,7 @@ export async function renderTemplateWorkspace(root, code) {
       li.querySelectorAll('[data-q-move]').forEach(b => b.addEventListener('click', async () => {
         b.disabled = true;
         const order = section.questions.indexOf(q) + 1 + Number(b.dataset.qMove);
-        await act(apiRequest(`/api/templates/questions/${q.id}`, {method:'PUT', body:{order:String(order)}}));
+        if(!await act(apiRequest(`/api/templates/questions/${q.id}`, {method:'PUT', body:{order:String(order)}})))b.disabled=false;
       }));
       li.querySelector('[data-q-del]')?.addEventListener('click', async e => {
         const kids = descendants(q).size;
@@ -525,6 +569,35 @@ export async function renderTemplateWorkspace(root, code) {
           message:kids ? `${kids} câu phụ phụ thuộc vào câu này cũng bị xóa.` : 'Câu hỏi và các đáp án của nó bị xóa khỏi bản nháp.'});
         if (ok) await act(apiRequest(`/api/templates/questions/${q.id}`, {method:'DELETE'}), 'Đã xóa câu hỏi');
       });
+    });
+  }
+
+  function addSection(opener) {
+    openDialog({title:'Thêm phần', opener, size:'compact', initialFocus:'#tw-new-sec',
+      bodyHtml:`<form id="tw-add-sec" class="form-stack">
+        <div id="tw-new-sec-error" class="inline-notice notice-danger" role="alert" hidden></div>
+        <div class="field"><label for="tw-new-sec">Tên phần</label>
+          <input id="tw-new-sec" maxlength="200" placeholder="VD: Triệu chứng" required></div>
+        <button type="submit" class="btn btn-primary">Thêm phần</button>
+      </form>`,
+      onMount(dlg,{close}) {
+        const form=dlg.querySelector('#tw-add-sec'), field=dlg.querySelector('#tw-new-sec');
+        form.onsubmit=async event=>{
+          event.preventDefault();
+          const title=field.value.trim(), button=form.querySelector('button'), error=dlg.querySelector('#tw-new-sec-error');
+          if(!title){field.value='';field.reportValidity();return;}
+          if(button.disabled)return;
+          button.disabled=true;error.hidden=true;
+          const res=await apiRequest(`/api/templates/${encodeURIComponent(tpl.code_template)}/sections`,{method:'POST',body:{title}});
+          if(!res.ok){button.disabled=false;error.textContent=explain(res);error.hidden=false;return;}
+          view.section=res.data.section_id;
+          showToast('Đã thêm phần “'+title+'”','success');
+          if(dlg.isConnected)close();
+          if(!opener.isConnected)return;
+          await load();
+          root.querySelector('[data-q-add]')?.focus();
+        };
+      }
     });
   }
 
@@ -546,6 +619,10 @@ export async function renderTemplateWorkspace(root, code) {
     const base = `/api/templates/${encodeURIComponent(tpl.code_template)}`;
     const atVersion = base + '?version=' + encodeURIComponent(tpl.version);
     if (action === 'meta') return editMeta(button);
+    if(action==='publish' && quizEditor?.dirty){
+      showToast('Hãy lưu câu hỏi đang soạn trước khi phát hành.','error');
+      return;
+    }
     const confirmations = {
       publish:{title:`Phát hành phiên bản ${tpl.version}?`, confirmLabel:'Phát hành',
         message:tpl.record_type === 'PHAN_LOAI' ? 'Mỗi lúc chỉ một bộ câu hỏi sàng lọc được dùng: phiên bản hoặc mẫu sàng lọc đang dùng sẽ chuyển sang Ngừng dùng. Sau khi phát hành, phiên bản này không sửa được nữa.' : 'Sau khi phát hành, phiên bản này không sửa được nữa.'},
@@ -588,7 +665,13 @@ export async function renderTemplateWorkspace(root, code) {
     }}]});
   }
 
-  function openQuestionEditor(section, question, opener) {
+  async function openQuestionEditor(section, question, opener) {
+    const questionId=question ? String(question.id) : null;
+    if(quizEditor?.section===String(section.section_id) && quizEditor.question===questionId){
+      quizEditor.node.querySelector('#qe-text').focus();
+      return;
+    }
+    if(!await discardQuiz(opener) || !opener.isConnected)return;
     const editing = Boolean(question);
     const kids = editing ? descendants(question) : new Set();
     const lockedType = editing && kids.size > 0;
@@ -598,35 +681,38 @@ export async function renderTemplateWorkspace(root, code) {
     const initialOptions = editing && isChoice(question.type_question) ? question.options.map(o => ({id:o.id, text:o.option_text, code:o.option_value, touched:true}))
       : [{text:'', code:'', touched:false}, {text:'', code:'', touched:false}];
     const optionSuggest = text => suggestCode(text).replace(/^MAU_/, '') || '';
-    const typeTiles = TYPES.map(([value, label, hint]) => `<label class="qe-type">
-      <input type="radio" name="qe-type" value="${value}" ${state.type === value ? 'checked' : ''} ${lockedType && value !== state.type ? 'disabled' : ''}>
-      <span class="qe-type-card">${tplIcon(value, 20)}<strong>${label}</strong><small>${hint}</small></span></label>`).join('');
+    const typeOptions = TYPES.map(([value,label])=>`<option value="${value}" ${state.type===value?'selected':''}>${label}</option>`).join('');
     const groups = tpl.sections.map(s => {
       const list = parents.filter(q => String(q.section_id) === String(s.section_id));
       return list.length ? `<optgroup label="${esc(s.title)}">${list.map(q => `<option value="${esc(q.question_id)}" ${q.question_id === state.parent ? 'selected' : ''}>${esc(q.question_text)}</option>`).join('')}</optgroup>` : '';
     }).join('');
 
-    openDialog({title:editing ? 'Sửa câu hỏi' : 'Thêm câu hỏi', kicker:section.title, opener, size:'lg', initialFocus:'#qe-text',
-      bodyHtml:`<form id="qe-form" class="qe-form" novalidate>
-        <div id="qe-err" class="inline-notice notice-danger" role="alert" hidden></div>
-        <div class="field"><label for="qe-text">Nội dung câu hỏi <span class="req-mark">*</span></label>
-          <textarea id="qe-text" rows="2" maxlength="1000" placeholder="VD: Bạn có bị ngứa không?">${esc(question?.question_text || '')}</textarea></div>
-        <fieldset class="qe-block"><legend>Kiểu trả lời</legend>
-          <div class="qe-types">${typeTiles}</div>
-          ${lockedType ? `<p class="field-help">${tplIcon('lock', 14)} Câu này là điều kiện hiển thị của ${kids.size} câu khác nên giữ nguyên kiểu trả lời.</p>` : ''}
-        </fieldset>
+    const dlg=document.createElement('article');
+    dlg.className='quiz-editor';
+    const entry={node:dlg,section:String(section.section_id),question:questionId,dirty:false,saving:false};
+    quizEditor=entry;
+    dlg.innerHTML=`<form id="qe-form" class="qe-form" novalidate>
+        <div class="quiz-editor-title">${tplIcon('edit',16)} <h3>${editing ? 'Câu '+(section.questions.indexOf(question)+1) : 'Câu hỏi mới'}</h3></div>
+        <div id="qe-err" class="inline-notice notice-danger" role="alert" tabindex="-1" hidden></div>
+        <div class="quiz-fields">
+          <div class="field"><label for="qe-text">Nội dung câu hỏi</label>
+            <textarea id="qe-text" rows="2" maxlength="1000" placeholder="VD: Bạn có bị ngứa không?" required>${esc(question?.question_text || '')}</textarea></div>
+          <div class="field"><label for="qe-type">Kiểu trả lời</label><select id="qe-type" name="qe-type" ${lockedType?'disabled':''}>${typeOptions}</select>
+            ${lockedType ? '<small class="field-help">Câu khác đang dựa vào kiểu trả lời này.</small>' : ''}</div>
+        </div>
+        <div data-quiz-answer-hint></div>
         <fieldset class="qe-block" id="qe-options"><legend>Các đáp án cho sẵn</legend>
-          <p class="field-help">Người điền chọn từ danh sách này. Mã đáp án là giá trị được lưu (tự gợi ý từ nội dung).</p>
           <ol class="qe-opt-list" id="qe-opt-list"></ol>
-          <button type="button" class="btn btn-outline btn-sm" id="qe-opt-add">${tplIcon('plus', 15)} Thêm đáp án</button>
+          <div class="quiz-option-footer"><button type="button" class="btn btn-outline btn-sm" id="qe-opt-add">${tplIcon('plus', 15)} Thêm đáp án</button>
+            <label class="qe-switch"><input type="checkbox" data-quiz-codes> Hiện mã đáp án</label></div>
         </fieldset>
+        <details class="qe-adv quiz-advanced" ${state.parent?'open':''}><summary>Cài đặt câu hỏi ${tplIcon('down',15)}</summary>
         <fieldset class="qe-block qe-number" id="qe-number"><legend>Giới hạn giá trị (không bắt buộc)</legend>
           <div class="qe-grid3">
             <div class="field"><label for="qe-min">Nhỏ nhất</label><input id="qe-min" type="number" step="any" value="${esc(question?.min ?? '')}"></div>
             <div class="field"><label for="qe-max">Lớn nhất</label><input id="qe-max" type="number" step="any" value="${esc(question?.max ?? '')}"></div>
             <div class="field"><label for="qe-unit">Đơn vị</label><input id="qe-unit" maxlength="50" placeholder="VD: điểm, kg" value="${esc(question?.unit || '')}"></div>
           </div></fieldset>
-        <label class="qe-switch"><input type="checkbox" id="qe-required" ${question?.is_required === '1' ? 'checked' : ''}><span>Bắt buộc trả lời</span></label>
         <fieldset class="qe-block qe-branch"><legend>Điều kiện hiển thị</legend>
           ${multiRule ? `<p class="field-help">${tplIcon('branch', 14)} Câu này đang dùng ${question.visibility.conditions.length} điều kiện kết hợp. Điều kiện được giữ nguyên trừ khi bạn chọn lại bên dưới.</p>` : ''}
           <label class="qe-switch"><input type="checkbox" id="qe-branch-on" ${state.parent ? 'checked' : ''} ${parents.length ? '' : 'disabled'}><span>Chỉ hiện câu này khi một câu khác được trả lời</span></label>
@@ -635,134 +721,161 @@ export async function renderTemplateWorkspace(root, code) {
             <div class="field"><label for="qe-parent">Câu hỏi điều kiện</label><select id="qe-parent"><option value="">Chọn câu hỏi…</option>${groups}</select></div>
             <div id="qe-values"></div>
           </div></fieldset>
-        <details class="qe-adv"><summary>Mã câu hỏi</summary>
           <div class="field"><label for="qe-code">Mã câu hỏi</label><input id="qe-code" class="tw-mono" maxlength="50" spellcheck="false" ${editing ? 'disabled' : ''} value="${esc(question?.question_id || '')}" placeholder="Để trống để hệ thống tự tạo">
           <small class="field-help">${editing ? 'Mã không đổi được sau khi tạo.' : 'Mã dùng để tham chiếu câu hỏi trong dữ liệu và điều kiện. ' + esc(CODE_HINT)}</small></div></details>
-      </form>`,
-      onMount(dlg) {
-        const form = dlg.querySelector('#qe-form');
-        const list = dlg.querySelector('#qe-opt-list');
-        const opts = initialOptions.map(o => ({...o}));
-        const drawOptions = () => {
-          list.innerHTML = opts.map((o, i) => `<li class="qe-opt">
-            <span class="qe-opt-mark" data-type="${esc(state.type)}" aria-hidden="true"></span>
-            <label class="sr-only" for="qe-opt-${i}">Đáp án ${i + 1}</label>
-            <input id="qe-opt-${i}" data-opt-text="${i}" maxlength="200" placeholder="Đáp án ${i + 1}" value="${esc(o.text)}">
-            <label class="sr-only" for="qe-optc-${i}">Mã đáp án ${i + 1}</label>
-            <input id="qe-optc-${i}" class="tw-mono qe-opt-code" data-opt-code="${i}" maxlength="50" spellcheck="false" placeholder="MA_DAP_AN" value="${esc(o.code)}">
-            <button type="button" class="tw-icon-btn" data-opt-move="${i}:-1" aria-label="Chuyển đáp án ${i + 1} lên" ${i === 0 ? 'disabled' : ''}>${tplIcon('up', 15)}</button>
-            <button type="button" class="tw-icon-btn" data-opt-move="${i}:1" aria-label="Chuyển đáp án ${i + 1} xuống" ${i === opts.length - 1 ? 'disabled' : ''}>${tplIcon('down', 15)}</button>
-            <button type="button" class="tw-icon-btn is-danger" data-opt-del="${i}" aria-label="Xóa đáp án ${i + 1}" ${opts.length <= 1 ? 'disabled' : ''}>${tplIcon('close', 15)}</button></li>`).join('');
-        };
-        const uniqueCode = (base, index) => {
-          let codeValue = base || 'LUA_CHON_' + (index + 1), n = 2;
-          while (opts.some((o, i) => i !== index && o.code === codeValue)) codeValue = `${base || 'LUA_CHON'}_${n++}`;
-          return codeValue.slice(0, 50);
-        };
-        list.addEventListener('input', e => {
-          const t = e.target;
-          if (t.dataset.optText != null) {
-            const i = Number(t.dataset.optText); opts[i].text = t.value;
-            if (!opts[i].touched) { opts[i].code = uniqueCode(optionSuggest(t.value), i); list.querySelector(`[data-opt-code="${i}"]`).value = opts[i].code; }
-          }
-          if (t.dataset.optCode != null) { const i = Number(t.dataset.optCode); t.value = t.value.toUpperCase(); opts[i].code = t.value; opts[i].touched = Boolean(t.value); }
-        });
-        list.addEventListener('keydown', e => {
-          if (e.key === 'Enter' && e.target.dataset.optText != null) {
-            e.preventDefault();
-            const i = Number(e.target.dataset.optText);
-            if (i === opts.length - 1) dlg.querySelector('#qe-opt-add').click(); else list.querySelector(`[data-opt-text="${i + 1}"]`)?.focus();
-          }
-        });
-        list.addEventListener('click', e => {
-          const mv = e.target.closest('[data-opt-move]'), del = e.target.closest('[data-opt-del]');
-          if (mv) { const [i, d] = mv.dataset.optMove.split(':').map(Number); [opts[i], opts[i + d]] = [opts[i + d], opts[i]]; drawOptions(); list.querySelector(`[data-opt-text="${i + d}"]`)?.focus(); }
-          if (del) { opts.splice(Number(del.dataset.optDel), 1); drawOptions(); list.querySelector('[data-opt-text]')?.focus(); }
-        });
-        dlg.querySelector('#qe-opt-add').addEventListener('click', () => {
-          if (opts.length >= 50) return;
-          opts.push({text:'', code:'', touched:false}); drawOptions(); list.querySelector(`[data-opt-text="${opts.length - 1}"]`).focus();
-        });
-        const drawValues = () => {
-          const host = dlg.querySelector('#qe-values');
-          const parent = parents.find(q => q.question_id === state.parent);
-          if (!parent) { host.innerHTML = ''; return; }
-          const choices = parent.type_question === 'boolean' ? [{option_value:'true', option_text:'Có'}, {option_value:'false', option_text:'Không'}] : parent.options || [];
-          host.innerHTML = `<fieldset class="qe-values"><legend>Hiện khi trả lời một trong các đáp án</legend>
-            <div class="qe-value-list">${choices.map((o, i) => `<label class="qe-chip"><input type="checkbox" value="${esc(o.option_value)}" id="qe-v-${i}" ${state.values.has(String(o.option_value)) ? 'checked' : ''}><span>${esc(o.option_text)}</span></label>`).join('')}</div>
-            <p class="field-help">Không chọn đáp án nào: câu này hiện khi câu điều kiện có câu trả lời bất kỳ.</p></fieldset>`;
-          host.querySelectorAll('input').forEach(c => c.addEventListener('change', () => { if (c.checked) state.values.add(c.value); else state.values.delete(c.value); form.dataset.branchTouched = '1'; }));
-        };
-        const sync = () => {
-          state.type = form.querySelector('[name=qe-type]:checked')?.value || state.type;
-          dlg.querySelector('#qe-options').hidden = !isChoice(state.type);
-          dlg.querySelector('#qe-number').hidden = state.type !== 'number';
-          list.querySelectorAll('.qe-opt-mark').forEach(m => { m.dataset.type = state.type; });
-          const on = dlg.querySelector('#qe-branch-on').checked;
-          dlg.querySelector('#qe-branch-body').hidden = !on;
-        };
-        form.querySelectorAll('[name=qe-type]').forEach(r => r.addEventListener('change', sync));
-        dlg.querySelector('#qe-branch-on').addEventListener('change', e => {
-          form.dataset.branchTouched = '1'; sync();
-          if (e.target.checked) dlg.querySelector('#qe-parent').focus();
-        });
-        dlg.querySelector('#qe-parent').addEventListener('change', e => { state.parent = e.target.value; state.values.clear(); form.dataset.branchTouched = '1'; drawValues(); });
-        form.addEventListener('submit', e => { e.preventDefault(); dlg.querySelector('[data-dlg-btn="1"]').click(); });
-        drawOptions(); drawValues(); sync();
-        dlg.qeOptions = opts;
-      },
-      footerButtons:[{label:'Hủy'}, {label:editing ? 'Lưu câu hỏi' : 'Thêm câu hỏi', variant:'btn-primary', async onClick(dlg) {
-        const form = dlg.querySelector('#qe-form'), err = dlg.querySelector('#qe-err');
-        const show = (msg, focus) => { err.textContent = msg; err.hidden = false; (focus ? dlg.querySelector(focus) : err).focus?.(); return true; };
-        err.hidden = true;
-        const text = dlg.querySelector('#qe-text').value.trim();
-        const type = form.querySelector('[name=qe-type]:checked')?.value;
-        if (!text) return show('Chưa nhập nội dung câu hỏi.', '#qe-text');
-        if (/[<>]/.test(text)) return show('Nội dung không dùng ký tự < hoặc >.', '#qe-text');
-        const body = {question_text:text, type_question:type, is_required:dlg.querySelector('#qe-required').checked ? '1' : '0'};
-        if (isChoice(type)) {
-          const opts = dlg.qeOptions.map(o => ({...o, text:o.text.trim(), code:o.code.trim()})).filter(o => o.text || o.code);
-          if (!opts.length) return show('Cần ít nhất một đáp án.', '[data-opt-text]');
-          const seen = new Set();
-          for (const [i, o] of opts.entries()) {
-            if (!o.text) return show(`Đáp án ${i + 1} chưa có nội dung.`);
-            if (/[<>]/.test(o.text)) return show(`Đáp án ${i + 1} không dùng ký tự < hoặc >.`);
-            o.code ||= 'LUA_CHON_' + (i + 1);
-            if (!/^[A-Z0-9][A-Z0-9_]{0,49}$/.test(o.code)) return show(`Mã của đáp án “${o.text}” chỉ gồm chữ A–Z không dấu, số và dấu gạch dưới.`);
-            if (seen.has(o.code)) return show(`Mã ${o.code} bị trùng. Mỗi đáp án cần một mã riêng.`);
-            seen.add(o.code);
-          }
-          body.options = opts.map((o, i) => ({...(o.id ? {id:String(o.id)} : {}), option_text:o.text, option_value:o.code, order:String(i + 1)}));
-        } else if (editing && isChoice(question.type_question)) body.options = [];
-        if (type === 'number') {
-          const min = dlg.querySelector('#qe-min').value, max = dlg.querySelector('#qe-max').value;
-          if (min !== '' && max !== '' && Number(min) > Number(max)) return show('Giá trị nhỏ nhất phải nhỏ hơn hoặc bằng giá trị lớn nhất.', '#qe-min');
-          body.min = min === '' ? null : min; body.max = max === '' ? null : max;
-          body.unit = dlg.querySelector('#qe-unit').value.trim() || null;
-        }
-        const branchOn = dlg.querySelector('#qe-branch-on').checked;
-        if (!editing || form.dataset.branchTouched) {
-          if (branchOn) {
-            const parent = dlg.querySelector('#qe-parent').value;
-            if (!parent) return show('Chọn câu hỏi điều kiện hoặc tắt “Chỉ hiện câu này khi…”.', '#qe-parent');
-            body.parent_question_id = parent;
-            body.show_if_answer = state.values.size ? JSON.stringify([...state.values]) : null;
-          } else if (editing) { body.parent_question_id = null; body.show_if_answer = null; }
-        }
-        if (!editing) {
-          const codeValue = dlg.querySelector('#qe-code').value.trim().toUpperCase();
-          if (codeValue && !/^[A-Z][A-Z0-9_]{2,49}$/.test(codeValue)) return show('Mã câu hỏi chưa đúng định dạng. ' + CODE_HINT, '#qe-code');
-          if (codeValue) body.question_id = codeValue;
-        }
-        const res = editing
-          ? await apiRequest(`/api/templates/questions/${question.id}`, {method:'PUT', body})
-          : await apiRequest(`/api/templates/sections/${section.section_id}/questions`, {method:'POST', body});
-        if (!res.ok) return show(explain(res, res.code === 1004 ? 'Dữ liệu câu hỏi chưa hợp lệ. Kiểm tra lại đáp án, giới hạn số và điều kiện hiển thị.' : res.message));
-        showToast(editing ? 'Đã lưu câu hỏi' : 'Đã thêm câu hỏi', 'success');
-        if (!editing) { const key = 'twq-' + section.section_id; view.pages[key] = Math.ceil((section.questions.length + 1) / QUESTIONS_PER_PAGE); }
-        setTimeout(load);
-      }}],
+        <div class="quiz-editor-footer">
+          <label class="qe-switch"><input type="checkbox" role="switch" id="qe-required" ${question?.is_required === '1' ? 'checked' : ''}><span>Bắt buộc trả lời</span></label>
+          <div class="tw-builder-controls"><button type="button" class="btn btn-outline btn-sm" data-quiz-cancel>Hủy</button>
+            <button type="submit" class="btn btn-primary btn-sm">${editing?'Lưu câu hỏi':'Thêm câu hỏi'}</button></div>
+        </div>
+      </form>`;
+    const form = dlg.querySelector('#qe-form');
+    const list = dlg.querySelector('#qe-opt-list');
+    const opts = initialOptions.map(o => ({...o}));
+    const drawOptions = () => {
+      list.innerHTML = opts.map((o, i) => `<li class="qe-opt">
+        <span class="qe-opt-mark" data-type="${esc(state.type)}" aria-hidden="true"></span>
+        <label class="sr-only" for="qe-opt-${i}">Đáp án ${i + 1}</label>
+        <input id="qe-opt-${i}" data-opt-text="${i}" maxlength="200" placeholder="Đáp án ${i + 1}" value="${esc(o.text)}">
+        <label class="sr-only" for="qe-optc-${i}">Mã đáp án ${i + 1}</label>
+        <input id="qe-optc-${i}" class="tw-mono qe-opt-code" data-opt-code="${i}" maxlength="50" spellcheck="false" placeholder="MA_DAP_AN" value="${esc(o.code)}">
+        <button type="button" class="tw-icon-btn" data-opt-move="${i}:-1" aria-label="Chuyển đáp án ${i + 1} lên" ${i === 0 ? 'disabled' : ''}>${tplIcon('up', 15)}</button>
+        <button type="button" class="tw-icon-btn" data-opt-move="${i}:1" aria-label="Chuyển đáp án ${i + 1} xuống" ${i === opts.length - 1 ? 'disabled' : ''}>${tplIcon('down', 15)}</button>
+        <button type="button" class="tw-icon-btn is-danger" data-opt-del="${i}" aria-label="Xóa đáp án ${i + 1}" ${opts.length <= 1 ? 'disabled' : ''}>${tplIcon('close', 15)}</button></li>`).join('');
+    };
+    const uniqueCode = (base, index) => {
+      let codeValue = base || 'LUA_CHON_' + (index + 1), n = 2;
+      while(opts.some((o,i)=>i!==index && o.code===codeValue)){
+        const suffix='_'+n++;
+        codeValue=(base || 'LUA_CHON').slice(0,50-suffix.length)+suffix;
+      }
+      return codeValue;
+    };
+    list.addEventListener('input', e => {
+      const t = e.target;
+      if (t.dataset.optText != null) {
+        const i = Number(t.dataset.optText); opts[i].text = t.value;
+        if (!opts[i].touched) { opts[i].code = uniqueCode(optionSuggest(t.value), i); list.querySelector(`[data-opt-code="${i}"]`).value = opts[i].code; }
+      }
+      if (t.dataset.optCode != null) { const i = Number(t.dataset.optCode); t.value = t.value.toUpperCase(); opts[i].code = t.value; opts[i].touched = Boolean(t.value); }
     });
+    list.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && e.target.dataset.optText != null) {
+        e.preventDefault();
+        const i = Number(e.target.dataset.optText);
+        if (i === opts.length - 1) dlg.querySelector('#qe-opt-add').click(); else list.querySelector(`[data-opt-text="${i + 1}"]`)?.focus();
+      }
+    });
+    list.addEventListener('click', e => {
+      const mv = e.target.closest('[data-opt-move]'), del = e.target.closest('[data-opt-del]');
+      if(mv || del)entry.dirty=true;
+      if (mv) { const [i, d] = mv.dataset.optMove.split(':').map(Number); [opts[i], opts[i + d]] = [opts[i + d], opts[i]]; drawOptions(); list.querySelector(`[data-opt-text="${i + d}"]`)?.focus(); }
+      if (del) { opts.splice(Number(del.dataset.optDel), 1); drawOptions(); list.querySelector('[data-opt-text]')?.focus(); }
+    });
+    dlg.querySelector('#qe-opt-add').addEventListener('click', () => {
+      if (opts.length >= 50) return;
+      opts.push({text:'', code:'', touched:false}); drawOptions(); list.querySelector(`[data-opt-text="${opts.length - 1}"]`).focus();
+    });
+    const drawValues = () => {
+      const host = dlg.querySelector('#qe-values');
+      const parent = parents.find(q => q.question_id === state.parent);
+      if (!parent) { host.innerHTML = ''; return; }
+      const choices = parent.type_question === 'boolean' ? [{option_value:'true', option_text:'Có'}, {option_value:'false', option_text:'Không'}] : parent.options || [];
+      host.innerHTML = `<fieldset class="qe-values"><legend>Hiện khi trả lời một trong các đáp án</legend>
+        <div class="qe-value-list">${choices.map((o, i) => `<label class="qe-chip"><input type="checkbox" value="${esc(o.option_value)}" id="qe-v-${i}" ${state.values.has(String(o.option_value)) ? 'checked' : ''}><span>${esc(o.option_text)}</span></label>`).join('')}</div>
+        <p class="field-help">Không chọn đáp án nào: câu này hiện khi câu điều kiện có câu trả lời bất kỳ.</p></fieldset>`;
+      host.querySelectorAll('input').forEach(c => c.addEventListener('change', () => { if (c.checked) state.values.add(c.value); else state.values.delete(c.value); form.dataset.branchTouched = '1'; }));
+    };
+    const sync = () => {
+      state.type = form.elements['qe-type'].value;
+      dlg.querySelector('#qe-options').hidden = !isChoice(state.type);
+      dlg.querySelector('#qe-number').hidden = state.type !== 'number';
+      dlg.querySelector('[data-quiz-answer-hint]').innerHTML=isChoice(state.type)?'':quizAnswer({type_question:state.type});
+      list.querySelectorAll('.qe-opt-mark').forEach(m => { m.dataset.type = state.type; });
+      const on = dlg.querySelector('#qe-branch-on').checked;
+      dlg.querySelector('#qe-branch-body').hidden = !on;
+    };
+    form.elements['qe-type'].addEventListener('change',sync);
+    dlg.querySelector('#qe-branch-on').addEventListener('change', e => {
+      form.dataset.branchTouched = '1'; sync();
+      if (e.target.checked) dlg.querySelector('#qe-parent').focus();
+    });
+    dlg.querySelector('#qe-parent').addEventListener('change', e => { state.parent = e.target.value; state.values.clear(); form.dataset.branchTouched = '1'; drawValues(); });
+    drawOptions(); drawValues(); sync();
+    form.addEventListener('input',event=>{if(!event.target.matches('[data-quiz-codes]'))entry.dirty=true;});
+    dlg.querySelector('[data-quiz-cancel]').onclick=async event=>{
+      if(!await discardQuiz(event.currentTarget))return;
+      render();
+      const target=editing ? root.querySelector(`[data-q="${CSS.escape(questionId)}"] [data-q-edit]`) : root.querySelector('[data-q-add]');
+      target?.focus();
+    };
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if(entry.saving)return;
+      const err = dlg.querySelector('#qe-err');
+      const show = (msg, focus) => {
+        err.textContent=msg;err.hidden=false;
+        const target=focus ? dlg.querySelector(focus) : err;
+        const advanced=target.closest('details');
+        if(advanced)advanced.open=true;
+        target.focus();
+      };
+      err.hidden = true;
+      const text = dlg.querySelector('#qe-text').value.trim();
+      const type = form.elements['qe-type'].value;
+      if (!text) return show('Chưa nhập nội dung câu hỏi.', '#qe-text');
+      if (/[<>]/.test(text)) return show('Nội dung không dùng ký tự < hoặc >.', '#qe-text');
+      const body = {question_text:text, type_question:type, is_required:dlg.querySelector('#qe-required').checked ? '1' : '0'};
+      if (isChoice(type)) {
+        const options = opts.map(o => ({...o, text:o.text.trim(), code:o.code.trim()})).filter(o => o.text || o.code);
+        if (!options.length) return show('Cần ít nhất một đáp án.', '[data-opt-text]');
+        const seen = new Set();
+        for (const [i, o] of options.entries()) {
+          if (!o.text) return show(`Đáp án ${i + 1} chưa có nội dung.`);
+          if (/[<>]/.test(o.text)) return show(`Đáp án ${i + 1} không dùng ký tự < hoặc >.`);
+          o.code ||= 'LUA_CHON_' + (i + 1);
+          if (!/^[A-Z0-9][A-Z0-9_]{0,49}$/.test(o.code)) return show(`Mã của đáp án “${o.text}” chỉ gồm chữ A–Z không dấu, số và dấu gạch dưới.`);
+          if (seen.has(o.code)) return show(`Mã ${o.code} bị trùng. Mỗi đáp án cần một mã riêng.`);
+          seen.add(o.code);
+        }
+        body.options = options.map((o, i) => ({...(o.id ? {id:String(o.id)} : {}), option_text:o.text, option_value:o.code, order:String(i + 1)}));
+      } else if (editing && isChoice(question.type_question)) body.options = [];
+      if (type === 'number') {
+        const min = dlg.querySelector('#qe-min').value, max = dlg.querySelector('#qe-max').value;
+        if (min !== '' && max !== '' && Number(min) > Number(max)) return show('Giá trị nhỏ nhất phải nhỏ hơn hoặc bằng giá trị lớn nhất.', '#qe-min');
+        body.min = min === '' ? null : min; body.max = max === '' ? null : max;
+        body.unit = dlg.querySelector('#qe-unit').value.trim() || null;
+      }
+      const branchOn = dlg.querySelector('#qe-branch-on').checked;
+      if (!editing || form.dataset.branchTouched) {
+        if (branchOn) {
+          const parent = dlg.querySelector('#qe-parent').value;
+          if (!parent) return show('Chọn câu hỏi điều kiện hoặc tắt “Chỉ hiện câu này khi…”.', '#qe-parent');
+          body.parent_question_id = parent;
+          body.show_if_answer = state.values.size ? JSON.stringify([...state.values]) : null;
+        } else if (editing) { body.parent_question_id = null; body.show_if_answer = null; }
+      }
+      if (!editing) {
+        const codeValue = dlg.querySelector('#qe-code').value.trim().toUpperCase();
+        if (codeValue && !/^[A-Z][A-Z0-9_]{2,49}$/.test(codeValue)) return show('Mã câu hỏi chưa đúng định dạng. ' + CODE_HINT, '#qe-code');
+        if (codeValue) body.question_id = codeValue;
+      }
+      const submit=form.querySelector('[type=submit]');
+      entry.saving=true;submit.disabled=true;
+      const res = editing
+        ? await apiRequest(`/api/templates/questions/${question.id}`, {method:'PUT', body})
+        : await apiRequest(`/api/templates/sections/${section.section_id}/questions`, {method:'POST', body});
+      entry.saving=false;submit.disabled=false;
+      if (!res.ok) return show(explain(res, res.code === 1004 ? 'Dữ liệu câu hỏi chưa hợp lệ. Kiểm tra lại đáp án, giới hạn số và điều kiện hiển thị.' : res.message));
+      if(quizEditor!==entry || root.firstElementChild?.dataset.templateCode!==code)return;
+      quizEditor=null;
+      showToast(editing ? 'Đã lưu câu hỏi' : 'Đã thêm câu hỏi', 'success');
+      if (!editing) { const key = 'twq-' + section.section_id; view.pages[key] = Math.ceil((section.questions.length + 1) / QUESTIONS_PER_PAGE); }
+      await load();
+      root.querySelector('[data-q-add]')?.focus({preventScroll:true});
+    };
+    render();
+    dlg.querySelector('#qe-text').focus();
   }
 
   await load();

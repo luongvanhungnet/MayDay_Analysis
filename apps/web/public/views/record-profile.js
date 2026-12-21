@@ -23,17 +23,13 @@ export function renderAdministrativeProfile({record,profile,recordKey,birthAge,v
   const code = realHis ? profile.his_code : isLocal ? 'MAYDAY-LOCAL-217-7F4D' : '';
   return `<section class="rp-profile" aria-labelledby="cw-profile-title">
     <details class="rp-disclosure" ${expanded?'open':''}>
-    <summary><strong id="cw-profile-title">Hồ sơ hành chính</strong><span class="rp-reveal"><span class="rp-collapsed">Xem chi tiết</span><span class="rp-expanded">Thu gọn</span><i aria-hidden="true">⌄</i></span></summary>
-    <header class="rp-lead"><div class="rp-lead-title">
-      <div class="rp-eyebrow"><i aria-hidden="true"></i>Thông tin người bệnh</div>
-      <h2>Thông tin hành chính chi tiết</h2>
-      <p>Nhân thân, liên hệ và thông tin của lần khám này.</p>
-    </div>
+    <summary><span class="rec-overview-icon">${icon('user')}</span><span class="rp-summary-title" id="cw-profile-title">Hồ sơ hành chính</span>
+      <span class="rp-reveal"><span class="rp-collapsed">Xem chi tiết</span><span class="rp-expanded">Thu gọn</span><i aria-hidden="true">⌄</i></span></summary>
     <div class="rp-identifier">
-      <div class="rp-id-label">${icon('record')}<span>${isLocal?'Mã HIS nội bộ':'Mã HIS'}</span></div>
+      <span class="rp-id-label">${isLocal?'Mã HIS nội bộ':'Mã HIS'}</span>
       <strong class="${code?'rp-code':'rp-code-empty'}">${escapeHtml(code || 'Chưa ghi nhận')}</strong>
       ${isLocal?'<small>Chưa đồng bộ từ bệnh viện.</small>':''}
-    </div></header>
+    </div>
     <div class="rp-grid">
     ${group('person','Nhân thân & nghề nghiệp','user',[
       ['Họ và tên',record.patient_name],['Ngày sinh',birthDate],['Năm sinh · Tuổi',birthAge],

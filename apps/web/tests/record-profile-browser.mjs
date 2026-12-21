@@ -16,7 +16,8 @@ const record={medical_record_id:217,patient_id:9,patient_name:patient.full_name,
   patient_profile:testProfile,visit_number:1,exam_date:'2026-12-18',exam_started_at:'2026-12-18T12:19:00Z'};
 const origin='http://127.0.0.1:'+web.address().port;
 try{
- for(const {width,role} of [{width:1440,role:'patient'},{width:390,role:'patient'},{width:1440,role:'admin'}]){
+ const desktop=[{width:1440,role:'patient'},{width:1440,role:'admin'}];
+ for(const {width,role} of process.argv.includes('--desktop-only')?desktop:[...desktop,{width:390,role:'patient'}]){
   const page=await browser.newPage({viewport:{width,height:960},reducedMotion:'reduce'});
   page.setDefaultTimeout(6000);
   const errors=[],unexpectedWrites=[],requestLeak=[];let projected={...testProfile};
@@ -39,9 +40,12 @@ try{
   await page.waitForURL(u=>u.pathname!='/login');await go('/records/217');
   const pane=page.getByRole('region',{name:'Hồ sơ hành chính'});
   await pane.waitFor();const toggle=pane.locator('.rp-disclosure > summary');
-  assert.equal(await pane.locator('.rp-grid').isVisible(),false);
+  await pane.locator('.rp-grid').waitFor({state:'visible'});
   await toggle.focus();await page.keyboard.press('Enter');
-  assert.equal(await pane.locator('.rp-grid').isVisible(),true);const id=pane.locator('.rp-identifier');
+  await pane.locator('.rp-grid').waitFor({state:'hidden'});
+  await page.keyboard.press('Enter');
+  await pane.locator('.rp-grid').waitFor({state:'visible'});
+  const id=pane.locator('.rp-identifier');
   assert.match(await id.innerText(),/Mã HIS nội bộ/);assert.match(await id.innerText(),new RegExp(example));
   assert.doesNotMatch(await pane.innerText(),/Mã mẫu/i);
   for (const title of ['Nhân thân & nghề nghiệp','Liên hệ & địa chỉ thường trú','Bảo hiểm y tế & người nhà','Thông tin lần khám'])
@@ -54,7 +58,6 @@ try{
   await identity.getByText('Nghề nghiệp',{exact:true}).waitFor();await page.keyboard.press('Enter');
   assert.equal(await identity.locator('details').getAttribute('open'),null);
   assert.match(await pane.innerText(),/18\/12\/2026/);
-  assert.equal(await pane.locator('.rp-lead-title').evaluate(el=>getComputedStyle(el).animationName),'none');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   if(width===1440 && process.env.PROFILE_SCREENSHOT){
     await trigger.blur();await pane.screenshot({path:process.env.PROFILE_SCREENSHOT});
@@ -63,10 +66,10 @@ try{
     await pane.evaluate(el=>window.scrollTo({top:el.getBoundingClientRect().top+window.scrollY-75,behavior:'instant'}));
     await page.screenshot({path:process.env.PROFILE_PAGE_SCREENSHOT});
   }
-  projected={...testProfile,his_code:primary};await go('/records/217');await toggle.click();
+  projected={...testProfile,his_code:primary};await go('/records/217');await pane.locator('.rp-grid').waitFor({state:'visible'});
   assert.equal(await id.locator('strong').innerText(),primary);assert(!((await id.innerText()).includes('nội bộ')));
   projected={...testProfile,hamlet_address:'<Ví dụ> "mẫu" '+('dài '.repeat(60))};
-  await go('/records/218');await toggle.click();assert.equal(await id.locator('strong').innerText(),'Chưa ghi nhận');
+  await go('/records/218');await pane.locator('.rp-grid').waitFor({state:'visible'});assert.equal(await id.locator('strong').innerText(),'Chưa ghi nhận');
   assert.equal(await pane.getByText(/<Ví dụ> "mẫu"/).count(),1);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   projected=null;await go('/records/217');await page.locator('#rec-title').waitFor();assert.equal(await pane.count(),0);

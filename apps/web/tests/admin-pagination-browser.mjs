@@ -211,7 +211,7 @@ try{
         if(r.method()!=='POST')return route.fallback();
         const body=r.postDataJSON();
         if(!allowAdminDraft)return route.fulfill({json:{code:'9996',message:'Exists',data:{}}});
-        saved={...template,code_template:body.code_template,name:body.name,sections:[],can_edit:true,versions:[{id:54,version:'1',status:'NHAP'}]};
+        saved={...template,code_template:body.code_template,name:body.name,sections:[],record_type:'PHAN_LOAI',can_edit:true,versions:[{id:54,version:'1',status:'NHAP'}]};
         await route.fulfill({json:{code:'1000',data:saved}});
       });
       await go('/admin/templates');await page.click('#btn-create-tpl');const dlg=page.getByRole('dialog');
@@ -221,7 +221,48 @@ try{
       assert.equal(await dlg.locator('#tc-name').inputValue(),'Mẫu quản trị');allowAdminDraft=true;
       await page.route('**/api/templates/ADMIN_NEW',route=>route.fulfill({json:{code:'1000',data:saved}}));
       await dlg.getByRole('button',{name:'Tạo bản nháp',exact:true}).click();await page.getByRole('heading',{name:'Mẫu quản trị'}).waitFor();
-      assert.equal(saved.code_template,'ADMIN_NEW');await page.click('#tw-back');await page.locator('#btn-create-tpl').waitFor();
+      assert.equal(saved.code_template,'ADMIN_NEW');
+      assert(await page.locator('[data-tw-act="publish"]').isDisabled());
+      await page.route('**/api/templates/ADMIN_NEW/sections',async route=>{
+        const {title}=route.request().postDataJSON();
+        saved.sections.push({section_id:91,title,questions:[]});
+        await route.fulfill({json:{code:'1000',data:{section_id:91}}});
+      });
+      await page.route('**/api/templates/sections/91/questions',async route=>{
+        const body=route.request().postDataJSON(), questions=saved.sections[0].questions;
+        const values=body.show_if_answer ? JSON.parse(body.show_if_answer) : [];
+        const question={...body,id:910+questions.length,question_id:'Q_TEST_'+questions.length,options:[],
+          visibility:body.parent_question_id ? {gia_tri:values} : null};
+        questions.push(question);
+        await route.fulfill({json:{code:'1000',data:question}});
+      });
+      await page.locator('[data-sec-add]').click();
+      await dlg.locator('#tw-new-sec').fill('Sàng lọc triệu chứng');
+      await dlg.getByRole('button',{name:'Thêm phần',exact:true}).click();
+      await page.getByRole('heading',{name:'Sàng lọc triệu chứng'}).waitFor();
+      await page.locator('[data-q-add]').click();
+      const composer=page.locator('#qe-form');
+      await composer.locator('#qe-text').fill('Có nổi ban không?');
+      await composer.locator('#qe-type').selectOption('boolean');
+      await page.click('#tw-tab-preview');
+      await page.click('#tw-tab-structure');
+      assert.equal(await composer.locator('#qe-text').inputValue(),'Có nổi ban không?');
+      await composer.getByRole('button',{name:'Thêm câu hỏi',exact:true}).click();
+      await page.locator('.tw-q-text',{hasText:'Có nổi ban không?'}).waitFor();
+      await page.locator('[data-q-add]').click();
+      await composer.locator('#qe-text').fill('Mô tả vị trí nổi ban');
+      await composer.locator('#qe-type').selectOption('text');
+      await composer.getByText('Cài đặt câu hỏi',{exact:true}).click();
+      await composer.locator('#qe-branch-on').check();
+      await composer.locator('#qe-parent').selectOption('Q_TEST_0');
+      await composer.locator('#qe-v-0').check();
+      await composer.getByRole('button',{name:'Thêm câu hỏi',exact:true}).click();
+      await page.locator('.tw-branch',{hasText:'Có nổi ban không?'}).waitFor();
+      await page.click('#tw-tab-preview');
+      assert(await page.locator('[data-pv-q="Q_TEST_1"]').isHidden());
+      await page.locator('[data-pv-q="Q_TEST_0"]').selectOption('true');
+      await page.locator('[data-pv-q="Q_TEST_1"]').waitFor();
+      await page.click('#tw-back');await page.locator('#btn-create-tpl').waitFor();
       // A late response from the template must not replace another admin route.
       let hold, started;
       const ready=new Promise(resolve=>started=resolve), release=new Promise(resolve=>hold=resolve);
@@ -254,14 +295,17 @@ try{
       await page.click('[data-studio-open="42"]');
       await page.click('details:has(#studio-question-101) > summary');
       await page.fill('#studio-question-101 [name=text]','Câu sửa chưa lưu');
+      await page.click('#studio-tab-settings');
       await page.fill('#studio-metadata [name=name]','Tên mới');
+      await page.click('#studio-tab-structure');
       await page.click('#studio-qs-0-next');await page.click('#studio-qs-0-next');
       assert(await page.locator('#studio-question-117').count());assert(await page.locator('#studio-qs-0-next').isDisabled());
-      await page.click('#studio-sections-next');await page.click('#studio-sections-next');await page.locator('#studio-section-9').waitFor();
+      await page.click('#studio-sections-next');await page.click('#studio-sections-next');await page.locator('[data-studio-section="9"][aria-current="true"]').waitFor();
       await page.click('#studio-sections-prev');await page.click('#studio-sections-prev');assert(await page.locator('#studio-question-117').count());
       await page.click('#studio-qs-0-prev');await page.click('#studio-qs-0-prev');
       assert(await page.locator('#studio-question-101 [name=text]').isVisible());
       assert.equal(await page.locator('#studio-question-101 [name=text]').inputValue(),'Câu sửa chưa lưu');
+      await page.click('#studio-tab-settings');
       assert.equal(await page.locator('#studio-metadata [name=name]').inputValue(),'Tên mới');await end();
     }
     console.log('PASS '+width+'px: facilities, roles and permissions, native preview, template manager and Studio paging; selections and unsaved form drafts preserved.');

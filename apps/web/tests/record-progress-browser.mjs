@@ -14,7 +14,8 @@ const questions=Array.from({length:51},(_,i)=>({question_id:'Q'+(i+1),question_t
 questions.push({question_id:'CONDITIONAL',question_text:'Câu có điều kiện',options:[],type_question:'text',parent_question_id:'Q1',visibility:{gia_tri:['true']}});
 const sections=[{title:'Nhóm A',questions:questions.slice(0,17)},{title:'Nhóm B',questions:questions.slice(17,34)},{title:'Nhóm C',questions:questions.slice(34)}];
 try{
-  for(const [width,role] of [[1440,'doctor'],[390,'doctor'],[1440,'nurse']]){
+  const desktop=[[1440,'doctor'],[1440,'nurse']];
+  for(const [width,role] of process.argv.includes('--desktop-only')?desktop:[...desktop,[390,'doctor']]){
     const page=await browser.newPage({viewport:{width,height:900}});page.setDefaultTimeout(6500);
     const errors=[];page.on('pageerror',e=>errors.push(e.message));const edits=[];
     const demo={user_id:3,role_id:role==='doctor'?2:3,full_name:'Nhân viên mẫu',phone:'0900000003',is_active:1};
@@ -40,6 +41,8 @@ try{
     await page.goto(base+'/login');await page.fill('#login-phone',demo.phone);await page.fill('#login-password','Example@123');await page.click('#btn-login-submit');
     await page.waitForURL(u=>!u.pathname.endsWith('/login'));
     await page.evaluate(async path=>(await import(path)).navigate('/records/238'),router);
+    if(width===1440)await page.locator('#rec-tab-answers').click();
+    else await page.locator('#mob-rec-tab').selectOption('answers');
     const panel=page.getByRole('region',{name:'Câu hỏi bệnh án'});
     await panel.waitFor();
     assert.equal(await panel.locator('[data-record-question]:visible').count(),51);

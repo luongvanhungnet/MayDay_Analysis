@@ -4,6 +4,7 @@ import {bindSearchInput,createLiveSearch,searchSpinner} from '../live-search.js'
 import {apiRequest, escapeHtml, formatRecordCode} from '../api.js';
 import {appState, clearDirtyGuard, focusHeadingOrMain, navigate} from '../router.js';
 import {icon} from '../ui-kit.js';
+import {renderDoctorOrderTracking} from './doctor-order-tracking.js';
 
 const e = escapeHtml;
 const present = (value) => value != null && String(value).trim() !== '';
@@ -68,6 +69,7 @@ function labCards(items,isPatient) {
 }
 
 export async function renderOrderTracking(root, kind) {
+  if(['doctor','nurse','patient'].includes(appState.user?.role))return renderDoctorOrderTracking(root, kind);
   clearDirtyGuard();
   const cfg=byKind[kind], user=appState.user, rx=kind==='prescriptions';
   const isPatient=user.role==='patient';

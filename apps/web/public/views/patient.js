@@ -1870,86 +1870,93 @@ export async function renderPatientUas7View(root) {
     render();
   };
 
-  const renderWeek = week => `
-          ${weekSummary(week,'Diễn biến điểm UAS7 trong tuần',true)}
-          <div class="inline-notice ${week.isCompleteWeek ? 'notice-success' : 'notice-warn'}" style="margin-bottom:12px;">
-            <strong>${escapeHtml(week.summaryBanner)}</strong>
-            ${
-              !week.isCompleteWeek
-                ? `<div class="muted" style="margin-top:4px; color:inherit;">Khoảng ${escapeHtml(week.startDate)} → ${escapeHtml(week.endDate)} còn ${week.missingDays} ngày <strong>Chưa ghi</strong>. Không coi ngày chưa ghi là 0 điểm và không phân mức như tuần đủ 7 ngày.</div>`
-                : ''
-            }
-          </div>
+  // UAS7 bands for a full 7-day week (0–42). Used only when the server gives no label.
+  const severityOf = score => score === 0 ? 'Không có triệu chứng' : score <= 6 ? 'Kiểm soát tốt' : score <= 15 ? 'Nhẹ'
+    : score <= 27 ? 'Trung bình' : 'Nặng';
+  const shortDate = d => d.slice(8, 10) + '/' + d.slice(5, 7);
+  const weekdayOf = d => {const dow = new Date(d + 'T12:00:00Z').getUTCDay(); return dow === 0 ? 'CN' : 'T' + (dow + 1);};
 
-          <div class="week-grid">
-            ${week.days
-              .map(
-                (d) => `
-              <div class="day-card ${d.recorded ? '' : 'missing'}">
-                <strong class="mono">${escapeHtml(d.date)}</strong>
-                ${
-                  d.recorded
-                    ? `<div>Tổng: <strong>${d.total}</strong></div><div class="muted">Ngứa: ${d.iss} · Sẩn phù: ${d.hss}</div>`
-                    : `<span class="badge badge-warn">Chưa ghi</span>`
-                }
-              </div>
-            `
-              )
-              .join('')}
-          </div>
-  `;
-  const weekSearch=createLiveSearch({
-    pending({box}){box.setAttribute('aria-busy','true');box.innerHTML=searchSpinner();},
-    async run({box,start},{signal,isCurrent}){
-      if(!box.isConnected)return;
-      const res=await apiRequest(`/api/uas7-scores/week/${encodeURIComponent(appState.user.id)}?start_date=${encodeURIComponent(start)}`,{signal:AbortSignal.any([signal,AbortSignal.timeout(10000)])});
-      if(!box.isConnected||!isCurrent())return;
-      box.removeAttribute('aria-busy');
-      if(!res.ok){
-        box.innerHTML=`<div class="inline-notice notice-danger" role="alert">${escapeHtml(res.message)}</div><button id="uas-week-retry" type="button" class="btn btn-outline btn-sm">Thử lại</button>`;
-        box.querySelector('#uas-week-retry').onclick=()=>weekSearch.schedule({box,start},{immediate:true});
-        return;
+  // Stacked daily bars: itch (ISS) under hives (HSS), out of 6. A missing day is never drawn as zero.
+  const renderWeek = (week, {eligible, today}) => {
+    const days = week.days.map(d => {
+      const future = d.date > today, isToday = d.date === today;
+      const head = `<span class="uas-day-label"><b>${weekdayOf(d.date)}</b><small>${shortDate(d.date)}</small></span>`;
+      if (d.recorded) {
+        const label = `${displayDate(d.date)}: ${d.total} điểm (ngứa ${d.iss}, sẩn phù ${d.hss})`;
+        return `<li class="uas-day is-recorded${isToday ? ' is-today' : ''}" data-date="${d.date}" tabindex="0" aria-label="${escapeHtml(label)}">
+          <span class="uas-col"><span class="uas-total">${d.total}</span>
+            <span class="uas-stack" style="--h:${d.total / 6}">${d.hss ? `<i class="uas-seg-hss" style="--v:${d.hss}"></i>` : ''}${d.iss ? `<i class="uas-seg-iss" style="--v:${d.iss}"></i>` : ''}${d.total === 0 ? '<i class="uas-seg-zero"></i>' : ''}</span></span>
+          ${head}<span class="uas-tip" aria-hidden="true">Ngứa ${d.iss} · Sẩn phù ${d.hss}</span></li>`;
       }
-      weekApi=res.data;
-      cache.startDate=start;
-      box.innerHTML=renderWeek(buildUas7WeekModel(start,weekApi));
+      if (future) return `<li class="uas-day is-future" data-date="${d.date}" aria-label="${escapeHtml(displayDate(d.date) + ': chưa tới ngày')}">
+          <span class="uas-col"><span class="uas-empty">—</span></span>${head}</li>`;
+      const missing = `<span class="uas-col"><span class="uas-missing">${eligible ? '+<small>Ghi điểm</small>' : 'Chưa ghi'}</span></span>${head}`;
+      return eligible
+        ? `<li class="uas-day is-missing${isToday ? ' is-today' : ''}" data-date="${d.date}"><button type="button" data-uas-fill="${d.date}" aria-label="Ghi điểm cho ${escapeHtml(displayDate(d.date))}">${missing}</button></li>`
+        : `<li class="uas-day is-missing" data-date="${d.date}" aria-label="${escapeHtml(displayDate(d.date) + ': chưa ghi')}">${missing}</li>`;
+    }).join('');
+    return `<ol class="uas-chart" aria-label="Điểm UAS7 từng ngày, ${escapeHtml(displayDate(week.startDate))} đến ${escapeHtml(displayDate(week.endDate))}">${days}</ol>
+      <p class="uas-foot">${week.isCompleteWeek ? 'Tuần đã đủ 7 ngày.' : `Còn ${week.missingDays} ngày chưa ghi. Ngày chưa ghi không được tính là 0 điểm.`}</p>`;
+  };
+
+  let weekError = '';
+  const weekSearch = createLiveSearch({
+    pending({box}) {box.setAttribute('aria-busy', 'true'); box.innerHTML = searchSpinner();},
+    async run({box, start}, {signal, isCurrent}) {
+      if (!box.isConnected) return;
+      const res = await apiRequest(`/api/uas7-scores/week/${encodeURIComponent(appState.user.id)}?start_date=${encodeURIComponent(start)}`, {signal:AbortSignal.any([signal, AbortSignal.timeout(10000)])});
+      if (!box.isConnected || !isCurrent()) return;
+      box.removeAttribute('aria-busy');
+      cache.startDate = start;
+      if (!res.ok) {weekError = res.message || 'Không tải được tuần đã chọn.'; render(false); root.querySelector('#uas-week-retry')?.focus(); return;}
+      weekError = ''; weekApi = res.data;
+      // Re-render keeps KPI tiles in step with the week; return focus to the control the user was on.
+      const active = document.activeElement;
+      const key = active?.id ? '#' + active.id : active?.dataset?.uasShift ? `[data-uas-shift="${active.dataset.uasShift}"]` : '';
+      render(false);
+      const again = key && root.querySelector(key);
+      if (again && !again.disabled) again.focus(); else if (key) root.querySelector('#uas-week-start')?.focus();
     },
   });
 
   function paintUasHistory() {
-    const box=root.querySelector('#uas-history-results');
-    if(!box)return;
-    const filteredHistory=sortPatientRows(history.filter(row=>dateInRange(row.score_date,cache.historyRange)),cache.historySort||'newest',row=>row.score_date);
-    const historyPage=listPage(filteredHistory,cache.historyPage,14);
-    cache.historyPage=historyPage.current;
+    const box = root.querySelector('#uas-history-results');
+    if (!box) return;
+    const filteredHistory = sortPatientRows(history.filter(row => dateInRange(row.score_date, cache.historyRange)), cache.historySort || 'newest', row => row.score_date);
+    const historyPage = listPage(filteredHistory, cache.historyPage, 14);
+    cache.historyPage = historyPage.current;
     box.removeAttribute('aria-busy');
-    box.innerHTML=`
-      ${filteredHistory.length===0
-          ? `<div class="empty-state">${history.length?'Không có điểm trong khoảng ngày đã chọn.':'Chưa có ngày nào được ghi điểm.'}</div>`
-          : `<div class="card-list">${historyPage.items.map(h=>`
-            <div class="list-card">
-              <div class="list-card-row">
-                <strong class="mono">${escapeHtml(h.score_date)}</strong>
-                <span class="badge badge-info">Tổng ${escapeHtml(h.daily_score)} điểm</span>
-              </div>
-              <div class="muted">Điểm ngứa (ISS): ${escapeHtml(h.iss7)} · Điểm sẩn phù (HSS): ${escapeHtml(h.hss7)} · Hồ sơ ${escapeHtml(formatRecordCode(h.medical_record_id))}</div>
-            </div>`).join('')}</div>`}
-      ${listPageControls(historyPage,'uas-page','Phân trang lịch sử UAS7')}`;
-    attachListPagination(box,'uas-page',delta=>{cache.historyPage+=delta},paintUasHistory);
+    box.innerHTML = `
+      ${filteredHistory.length === 0
+        ? `<div class="empty-state">${history.length ? 'Không có điểm trong khoảng ngày đã chọn.' : 'Chưa có ngày nào được ghi điểm.'}</div>`
+        : `<div class="table-wrap"><table class="data-table uas-history-table"><caption class="sr-only">Lịch sử ghi điểm UAS7</caption>
+          <thead><tr><th scope="col">Ngày ghi điểm</th><th scope="col">Ngứa (ISS)</th><th scope="col">Sẩn phù (HSS)</th><th scope="col">Điểm ngày</th><th scope="col">Hồ sơ</th></tr></thead>
+          <tbody>${historyPage.items.map(h => {
+            const total = Number(h.daily_score);
+            return `<tr data-total="${escapeHtml(h.daily_score)}"><th scope="row">${escapeHtml(weekdayOf(String(h.score_date).slice(0, 10)))} · ${escapeHtml(displayDate(String(h.score_date).slice(0, 10)))}</th>
+              <td class="uas-num">${escapeHtml(h.iss7)}<small>/3</small></td><td class="uas-num">${escapeHtml(h.hss7)}<small>/3</small></td>
+              <td><span class="uas-meter" aria-hidden="true"><i style="--v:${Number.isFinite(total) ? Math.min(6, total) / 6 : 0}"></i></span><strong class="uas-num">${escapeHtml(h.daily_score)}</strong><small>/6</small></td>
+              <td>${h.medical_record_id != null ? escapeHtml(formatRecordCode(h.medical_record_id)) : '—'}</td></tr>`;
+          }).join('')}</tbody></table></div>`}
+      ${listPageControls(historyPage, 'uas-page', 'Phân trang lịch sử UAS7')}`;
+    attachListPagination(box, 'uas-page', delta => {cache.historyPage += delta;}, paintUasHistory);
   }
 
-  const render = (moveFocus=true) => {
+  const render = (moveFocus = true) => {
     const today = clinicDateKey();
     const isEligible = String(eligibility.eligible) === 'true' && Boolean(eligibility.medical_record_id);
+    const todayEntry = history.find(row => String(row.score_date).slice(0, 10) === today);
 
-    const openEntry = opener => {
+    const openEntry = (opener, presetDate) => {
       if (!isEligible) return;
-      openDialog({title:'Ghi điểm hôm nay',kicker:'Nhật ký UAS7',description:'Chọn mức độ ngứa và sẩn phù trong 24 giờ qua.',opener,initialFocus:'#uas-date',
+      if (presetDate) entryDraft = {...(entryDraft || {iss:'', hss:'', note:''}), date:presetDate};
+      openDialog({title:presetDate && presetDate !== today ? 'Ghi điểm ngày ' + displayDate(presetDate) : 'Ghi điểm hôm nay', kicker:'Nhật ký UAS7',
+        description:'Chọn mức độ ngứa và số nốt sẩn phù trong 24 giờ qua.', opener, initialFocus:'#uas-date',
         bodyHtml:`<div id="uas-err" class="inline-notice notice-danger" role="alert" hidden></div><form id="uas-form" class="form-stack" novalidate>
             <div class="field">
               <label for="uas-date">Ngày ghi điểm <span class="req-mark">*</span></label>
               <input id="uas-date" type="date" data-quick-date="history" data-quick-date-anchor="max" max="${escapeHtml(today)}" value="${escapeHtml(today)}" required />
-              <span class="field-help">Chọn hôm nay hoặc một ngày trước đó.</span>
+              <span class="field-help">Chọn hôm nay hoặc một ngày trước đó. Mỗi ngày chỉ ghi một lần.</span>
             </div>
             <div class="ps-levels">
               <div class="field">
@@ -1957,9 +1964,9 @@ export async function renderPatientUas7View(root) {
                 <select id="uas-iss" required>
                   <option value="">Chọn điểm ngứa</option>
                   <option value="0">0 · Không ngứa</option>
-                  <option value="1">1 · Nhẹ</option>
-                  <option value="2">2 · Trung bình</option>
-                  <option value="3">3 · Nhiều</option>
+                  <option value="1">1 · Nhẹ, không khó chịu</option>
+                  <option value="2">2 · Trung bình, khó chịu nhưng không ảnh hưởng sinh hoạt</option>
+                  <option value="3">3 · Nhiều, ảnh hưởng sinh hoạt hoặc giấc ngủ</option>
                 </select>
               </div>
               <div class="field">
@@ -1982,138 +1989,159 @@ export async function renderPatientUas7View(root) {
               <button type="submit" id="btn-uas-save" class="btn btn-primary">Lưu ghi nhận</button>
             </div>
           </form>`,
-        onMount:(dialog,{close})=>{
-          const form=dialog.querySelector('#uas-form'), date=form.querySelector('#uas-date'), iss=form.querySelector('#uas-iss'),
-            hss=form.querySelector('#uas-hss'), note=form.querySelector('#uas-note'), error=dialog.querySelector('#uas-err'), btn=form.querySelector('#btn-uas-save');
-          if(entryDraft){date.value=entryDraft.date;iss.value=entryDraft.iss;hss.value=entryDraft.hss;if(note)note.value=entryDraft.note;}
-          mountQuickInputs(form,'#uas-date,#uas-iss,#uas-hss');
-          const update=()=>{
-            entryDraft={date:date.value,iss:iss.value,hss:hss.value,note:note?.value||''};
-            form.querySelector('#ps-daily-total').textContent=iss.value!==''&&hss.value!==''?(Number(iss.value)+Number(hss.value))+' / 6':'— / 6';
+        onMount:(dialog, {close}) => {
+          const form = dialog.querySelector('#uas-form'), date = form.querySelector('#uas-date'), iss = form.querySelector('#uas-iss'),
+            hss = form.querySelector('#uas-hss'), note = form.querySelector('#uas-note'), error = dialog.querySelector('#uas-err'), btn = form.querySelector('#btn-uas-save');
+          if (entryDraft) {date.value = entryDraft.date || today; iss.value = entryDraft.iss; hss.value = entryDraft.hss; if (note) note.value = entryDraft.note;}
+          mountQuickInputs(form, '#uas-date,#uas-iss,#uas-hss');
+          const update = () => {
+            entryDraft = {date:date.value, iss:iss.value, hss:hss.value, note:note?.value || ''};
+            form.querySelector('#ps-daily-total').textContent = iss.value !== '' && hss.value !== '' ? (Number(iss.value) + Number(hss.value)) + ' / 6' : '— / 6';
           };
-          update();form.oninput=update;form.onchange=update;
-          form.querySelector('#btn-uas-cancel').onclick=()=>{entryDraft=null;close();};
-          form.onsubmit=async event=>{
-            event.preventDefault();if(btn.disabled)return;
-            const fail=(message,field)=>{error.textContent=message;error.hidden=false;field?.focus();};
-            error.hidden=true;
-            if(!date.value||date.value>today)return fail('Chọn ngày hợp lệ, không thể ghi điểm trong tương lai.',date);
-            if(iss.value===''||hss.value==='')return fail('Chọn cả điểm ngứa và điểm sẩn phù trước khi lưu.',iss.value===''?iss:hss);
-            btn.disabled=true;btn.textContent='Đang lưu…';
-            const res=await apiRequest('/api/uas7-scores',{method:'POST',body:{medical_record_id:Number(eligibility.medical_record_id),score_date:date.value,iss7:iss.value,hss7:hss.value,note:note?.value.trim()||undefined}});
-            if(owner!==appState.user||!opener.isConnected)return;
-            if(!res.ok){
-              if(form.isConnected){btn.disabled=false;btn.textContent='Lưu ghi nhận';fail(Number(res.code)===1010?'Ngày này đã được ghi điểm trước đó (Mã 1010).':res.message);}
+          update(); form.oninput = update; form.onchange = update;
+          form.querySelector('#btn-uas-cancel').onclick = () => {entryDraft = null; close();};
+          form.onsubmit = async event => {
+            event.preventDefault(); if (btn.disabled) return;
+            const fail = (message, field) => {error.textContent = message; error.hidden = false; field?.focus();};
+            error.hidden = true;
+            if (!date.value || date.value > today) return fail('Chọn ngày hợp lệ, không thể ghi điểm trong tương lai.', date);
+            if (iss.value === '' || hss.value === '') return fail('Chọn cả điểm ngứa và điểm sẩn phù trước khi lưu.', iss.value === '' ? iss : hss);
+            btn.disabled = true; btn.textContent = 'Đang lưu…';
+            const res = await apiRequest('/api/uas7-scores', {method:'POST', body:{medical_record_id:Number(eligibility.medical_record_id), score_date:date.value, iss7:iss.value, hss7:hss.value, note:note?.value.trim() || undefined}});
+            if (owner !== appState.user || !opener.isConnected) return;
+            if (!res.ok) {
+              if (form.isConnected) {btn.disabled = false; btn.textContent = 'Lưu ghi nhận'; fail(Number(res.code) === 1010 ? 'Ngày này đã được ghi điểm trước đó (Mã 1010).' : res.message);}
               return;
             }
-            entryDraft=null;cache.tab='week';cache.startDate=calendarMonday(date.value);showToast('Đã lưu điểm UAS7 thành công','success');
-            if(form.isConnected)close();
+            entryDraft = null; cache.tab = 'week'; cache.startDate = calendarMonday(date.value); showToast('Đã lưu điểm UAS7 thành công', 'success');
+            if (form.isConnected) close();
             await load(false);
           };
-        }
+        },
       });
     };
     const week = buildUas7WeekModel(cache.startDate, weekApi);
+    const thisWeek = calendarMonday(today);
+    const atLatest = addDaysIso(week.startDate, 7) > today;
+    const severity = week.isCompleteWeek ? (weekApi?.severity_label || severityOf(week.weekScore)) : '';
+    const kpis = [
+      ['Hôm nay', todayEntry ? `${escapeHtml(todayEntry.daily_score)}<small>/ 6</small>` : '<span class="uas-kpi-none">Chưa ghi</span>',
+        todayEntry ? `Ngứa ${escapeHtml(todayEntry.iss7)} · Sẩn phù ${escapeHtml(todayEntry.hss7)}` : isEligible ? 'Ghi điểm trước khi đi ngủ để đủ 24 giờ.' : 'Chưa có hồ sơ cho phép ghi điểm.'],
+      ['Tuần đang xem', week.completedDays ? `${week.weekScore}<small>${week.isCompleteWeek ? '/ 42' : 'điểm'}</small>` : '<span class="uas-kpi-none">—</span>',
+        `Đã ghi ${week.completedDays}/7 ngày`],
+      ['Mức độ hoạt động bệnh', severity ? escapeHtml(severity) : '<span class="uas-kpi-none">Chưa đánh giá</span>',
+        severity ? 'Theo tổng điểm UAS7 của tuần.' : 'Cần đủ 7 ngày trong tuần để đánh giá.'],
+    ];
 
     root.innerHTML = `
+      <section class="uas-view">
       <div class="page-header">
         <div class="page-header-left">
           <span class="ps-kicker">Theo dõi triệu chứng</span><h1 class="page-title">Nhật ký UAS7</h1>
-          <p class="page-subtitle">
-            ${
-              isEligible
-                ? `Đủ điều kiện ghi điểm theo hồ sơ đang khám ${escapeHtml(formatRecordCode(eligibility.medical_record_id))}.`
-                : 'Bạn có thể xem lịch sử. Ghi nhật ký mới cần một hồ sơ đủ điều kiện.'
-            }
-          </p>
+          <p class="page-subtitle">${isEligible
+            ? `Ghi điểm mỗi ngày theo hồ sơ đang khám ${escapeHtml(formatRecordCode(eligibility.medical_record_id))}.`
+            : 'Bạn có thể xem lịch sử. Ghi điểm mới cần một hồ sơ bệnh án mạn đang khám.'}</p>
         </div>
         <div class="page-actions">
-          ${
-            isEligible
-              ? `<button type="button" id="btn-uas-log-today" class="btn btn-primary">Ghi điểm hôm nay</button>`
-              : `<span class="badge badge-cancelled">Đã khóa ghi mới</span>`
-          }
+          ${isEligible
+            ? `<button type="button" id="btn-uas-log-today" class="btn ${todayEntry ? 'btn-outline' : 'btn-primary'}">${todayEntry ? 'Ghi điểm ngày khác' : 'Ghi điểm hôm nay'}</button>`
+            : '<span class="badge badge-cancelled">Chưa thể ghi điểm mới</span>'}
         </div>
       </div>
 
-      <div class="tabs-bar" role="tablist">
-        <button type="button" role="tab" aria-selected="${cache.tab === 'week'}" class="tab-btn ${cache.tab === 'week' ? 'active' : ''}" data-uas-tab="week">Tuần (7 ngày)</button>
-        <button type="button" role="tab" aria-selected="${cache.tab === 'history'}" class="tab-btn ${cache.tab === 'history' ? 'active' : ''}" data-uas-tab="history">Lịch sử (${history.length})</button>
+      <div class="uas-kpis">${kpis.map(([label, value, sub]) => `<div class="card uas-kpi"><span>${label}</span><strong>${value}</strong><small>${sub}</small></div>`).join('')}</div>
+
+      <div class="uas-tabs">
+        <div class="dot-seg" role="tablist" aria-label="Chế độ xem UAS7">
+          <button type="button" role="tab" aria-selected="${cache.tab === 'week'}" aria-pressed="${cache.tab === 'week'}" data-uas-tab="week">Theo tuần</button>
+          <button type="button" role="tab" aria-selected="${cache.tab === 'history'}" aria-pressed="${cache.tab === 'history'}" data-uas-tab="history">Lịch sử <span>${history.length}</span></button>
+        </div>
       </div>
       <div class="mobile-tab-select">
         <label for="mob-uas-tab" class="field-label">Chế độ xem UAS7</label>
         <select id="mob-uas-tab">
-          <option value="week" ${cache.tab === 'week' ? 'selected' : ''}>Tuần (7 ngày)</option>
+          <option value="week" ${cache.tab === 'week' ? 'selected' : ''}>Theo tuần</option>
           <option value="history" ${cache.tab === 'history' ? 'selected' : ''}>Lịch sử (${history.length})</option>
         </select>
       </div>
 
-      ${
-        cache.tab === 'week'
-          ? `
-        <div class="card">
-          <div class="filter-bar" style="margin-bottom:12px;">
-            <div class="field">
-              <label for="uas-week-start">Ngày đầu tuần (YYYY-MM-DD)</label>
+      ${cache.tab === 'week' ? `
+        <section class="card uas-week" aria-labelledby="uas-week-title">
+          <div class="uas-week-head">
+            <div><h2 class="card-title" id="uas-week-title">Diễn biến trong tuần</h2>
+              <p class="muted">${escapeHtml(displayDate(week.startDate))} – ${escapeHtml(displayDate(week.endDate))}</p></div>
+            <div class="uas-nav" role="group" aria-label="Chọn tuần">
+              <button type="button" class="btn btn-outline btn-sm" data-uas-shift="-7" aria-label="Tuần trước">‹</button>
+              <label class="sr-only" for="uas-week-start">Ngày đầu tuần</label>
               <input id="uas-week-start" type="date" max="${escapeHtml(today)}" value="${escapeHtml(week.startDate)}" />
+              <button type="button" class="btn btn-outline btn-sm" data-uas-shift="7" aria-label="Tuần sau"${atLatest ? ' disabled' : ''}>›</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="uas-this-week"${week.startDate === thisWeek ? ' hidden' : ''}>Tuần này</button>
             </div>
           </div>
+          <ul class="uas-legend" aria-label="Chú thích">
+            <li><i class="uas-seg-iss"></i>Ngứa (ISS)</li><li><i class="uas-seg-hss"></i>Sẩn phù (HSS)</li><li class="muted">Tối đa 6 điểm mỗi ngày</li>
+          </ul>
+          <div id="uas-week-results">${weekError
+            ? `<div class="inline-notice notice-danger" role="alert">${escapeHtml(weekError)}</div><button id="uas-week-retry" type="button" class="btn btn-outline btn-sm">Thử lại</button>`
+            : renderWeek(week, {eligible:isEligible, today})}</div>
+        </section>`
+      : `
+        <section class="card uas-history" aria-labelledby="uas-history-title">
+          <div class="uas-history-head"><h2 class="card-title" id="uas-history-title">Lịch sử ghi điểm</h2></div>
+          <div class="uas-history-filters" role="search" aria-label="Lọc lịch sử UAS7">
+            ${dateRangeMarkup('uas-history', cache.historyRange, 'Ngày ghi điểm')}
+            ${patientSortMarkup('uas-history', cache.historySort || 'newest', {dateLabel:'Ngày ghi điểm'})}
+          </div>
+          <div id="uas-history-results" aria-live="polite"></div>
+        </section>`}
+      </section>`;
 
-          <div id="uas-week-results">${renderWeek(week)}</div>
-        </div>
-      `
-          : `
-        <div class="card">
-          <div class="card-header ps-search-heading"><h2 class="card-title">Lịch sử ghi điểm</h2>${searchFoldButton('uas-history','Lọc lịch sử UAS7')}</div>
-          ${searchFoldPanel('uas-history',dateRangeMarkup('uas-history',cache.historyRange,'Ngày ghi điểm')+patientSortMarkup('uas-history',cache.historySort||'newest',{dateLabel:'Ngày ghi điểm'}))}
-          <div id="uas-history-results" aria-live="polite">          </div>
-        </div>
-      `
-      }
-    `;
-
-    if(moveFocus)focusHeadingOrMain();
-    if(cache.tab==='history'){
-      bindSearchFold(root,'uas-history');
-      mountLocalListSearch(root,{prefix:'uas-history',updateRange:range=>{cache.historyRange=range;cache.historyPage=1;},render:paintUasHistory});
-      const sort=root.querySelector('#uas-history-sort');
-      sort.addEventListener('change',()=>{
-        cache.historySort=sort.value;
-        cache.historyPage=1;
-        if(!dateRangeError(cache.historyRange))paintUasHistory();
+    if (moveFocus) focusHeadingOrMain();
+    if (cache.tab === 'history') {
+      mountLocalListSearch(root, {prefix:'uas-history', updateRange:range => {cache.historyRange = range; cache.historyPage = 1;}, render:paintUasHistory});
+      const sort = root.querySelector('#uas-history-sort');
+      sort.addEventListener('change', () => {
+        cache.historySort = sort.value;
+        cache.historyPage = 1;
+        if (!dateRangeError(cache.historyRange)) paintUasHistory();
       });
-      root.querySelector('#uas-history-reset').onclick=()=>{
-        sort.value=cache.historySort='newest';
+      root.querySelector('#uas-history-reset').onclick = () => {
+        sort.value = cache.historySort = 'newest';
         root.querySelector('#uas-history-clear').click();
       };
       paintUasHistory();
     }
-    root.querySelector('#btn-uas-log-today')?.addEventListener('click', event=>openEntry(event.currentTarget));
-    root.querySelectorAll('[data-uas-tab]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        cache.tab = btn.dataset.uasTab;
-        render();
-      });
-    });
-    root.querySelector('#mob-uas-tab')?.addEventListener('change', (e) => {
-      cache.tab = e.target.value;
-      render();
-    });
-    const startField=root.querySelector('#uas-week-start');
-    if(startField) {
-      bindSearchInput(startField,val=>{
-        const box=root.querySelector('#uas-week-results');
-        if(!val || val>today || !startField.validity.valid){
-          weekSearch.cancel();box.removeAttribute('aria-busy');
-          box.innerHTML='<div class="inline-notice notice-danger" role="alert">Chọn ngày đầu tuần hợp lệ, không sau hôm nay.</div>';
-          startField.setAttribute('aria-invalid','true');
+    root.querySelector('#btn-uas-log-today')?.addEventListener('click', event => openEntry(event.currentTarget, todayEntry ? '' : today));
+    root.querySelectorAll('[data-uas-fill]').forEach(btn => btn.addEventListener('click', () => openEntry(btn, btn.dataset.uasFill)));
+    root.querySelectorAll('[data-uas-tab]').forEach(btn => btn.addEventListener('click', () => {
+      if (cache.tab === btn.dataset.uasTab) return;
+      cache.tab = btn.dataset.uasTab; render(false); root.querySelector(`[data-uas-tab="${cache.tab}"]`)?.focus();
+    }));
+    root.querySelector('#mob-uas-tab')?.addEventListener('change', e => {cache.tab = e.target.value; render();});
+    const box = root.querySelector('#uas-week-results');
+    const goWeek = start => {
+      if (!start || start > today) return;
+      void weekSearch.schedule({box, start}, {immediate:true});
+    };
+    root.querySelector('#uas-week-retry')?.addEventListener('click', () => goWeek(cache.startDate));
+    root.querySelectorAll('[data-uas-shift]').forEach(btn => btn.addEventListener('click', () => {
+      const next = addDaysIso(week.startDate, Number(btn.dataset.uasShift));
+      goWeek(next > today ? thisWeek : next);
+    }));
+    root.querySelector('#uas-this-week')?.addEventListener('click', () => goWeek(thisWeek));
+    const startField = root.querySelector('#uas-week-start');
+    if (startField) {
+      bindSearchInput(startField, val => {
+        if (!val || val > today || !startField.validity.valid) {
+          weekSearch.cancel(); box.removeAttribute('aria-busy');
+          box.innerHTML = '<div class="inline-notice notice-danger" role="alert">Chọn ngày đầu tuần hợp lệ, không sau hôm nay.</div>';
+          startField.setAttribute('aria-invalid', 'true');
           return;
         }
         startField.removeAttribute('aria-invalid');
-        void weekSearch.schedule({box,start:val});
+        void weekSearch.schedule({box, start:val});
       });
     }
-
   };
 
   await load();

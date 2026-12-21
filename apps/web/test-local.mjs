@@ -840,8 +840,7 @@ async function main() {
         recordEvidence(evidenceMap, 'GET /api/medical_records/all', 'UI_E2E_REAL', `${vp.name} staff queue`);
 
         // Verify Queue filter & Reload button preserves session
-        await pDD.click('#search-fold-queue-toggle');
-        await pDD.selectOption('#q-filter-status', 'pending');
+        await pDD.click('[data-queue-status="pending"]');
         await pDD.click('#btn-queue-reload');
         await pDD.waitForSelector(`[data-open-record-btn="${createdRecordId}"]:visible`);
 

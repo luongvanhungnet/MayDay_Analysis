@@ -1,19 +1,19 @@
 /* Shell shared by every signed-in route. Role selection changes links, never layout. */
 .app-shell #app-header {
-  --toolbar-edge:clamp(8px, 2vw, 30px);
+  --toolbar-edge:clamp(12px, 2.2vw, 32px);
   grid-template-columns:auto minmax(0,1fr) auto;
-  grid-template-rows:minmax(58px,auto);
+  grid-template-rows:minmax(70px,auto);
   align-items:center;
-  padding:0 var(--toolbar-edge);
+  padding:6px var(--toolbar-edge);
   margin:0;
-  gap:0 12px;
+  gap:0 clamp(14px, 2vw, 28px);
   color:var(--form-ink);
   background:var(--form-surface);
   border-color:var(--form-line);
 }
 .app-shell #app-header .header-left {grid-area:1 / 1;min-width:0}
-.app-shell #app-header .header-right {grid-area:1 / 3;min-width:0}
-.app-shell #app-header .brand-title {color:var(--form-ink)}
+.app-shell #app-header .header-right {grid-area:1 / 3;min-width:0;gap:8px}
+.app-shell #app-header .brand-title {color:var(--form-ink);font-size:22px}
 .app-shell #app-header #nav-links {
   grid-area:1 / 2;
   align-self:stretch;
@@ -21,24 +21,30 @@
   align-items:center;
   justify-content:safe center;
   min-width:0;
-  gap:3px;
-  padding:3px 2px;
+  gap:6px;
+  padding:6px 4px;
   border-top:0;
   overflow-x:auto;
   overflow-y:hidden;
 }
 .app-shell #app-header #nav-links .nav-item {
   flex:0 0 auto;
-  min-height:38px;
+  gap:8px;
+  min-height:44px;
   margin:0;
-  padding:4px clamp(7px,.65vw,11px);
-  border-radius:8px;
+  padding:8px clamp(12px, 1.1vw, 18px);
+  border-radius:10px;
+  font-size:.9375rem;
+  font-weight:600;
   color:var(--form-muted);
 }
+.app-shell #app-header #nav-links .nav-item .ui-icon {width:19px;height:19px}
 .app-shell #app-header #nav-links .nav-item:hover {background:var(--form-soft);color:var(--form-ink)}
 .app-shell #app-header #nav-links .nav-item[aria-current] {background:var(--form-mint);color:var(--form-accent);font-weight:700}
 .app-shell #app-header #nav-links .nav-item[aria-current]::after {content:none}
 .app-shell #app-header :is(.md-action,#btn-header-profile) {
+  min-width:44px;
+  min-height:44px;
   border:1px solid var(--form-line);
   background:var(--form-surface);
   color:var(--form-ink);
@@ -52,7 +58,7 @@
   outline-offset:-3px;
 }
 .app-shell #app-header .header-date {
-  display:flex;align-items:center;gap:7px;color:var(--form-muted);font-size:12px;white-space:nowrap
+  display:flex;align-items:center;gap:7px;color:var(--form-muted);font-size:13px;white-space:nowrap
 }
 .app-shell #app-header .md-notification-popup {right:calc(var(--toolbar-edge) + 40px);width:min(324px,calc(100vw - 60px))}
 .app-shell #app-header .md-account-popup {right:var(--toolbar-edge)}
@@ -60,8 +66,9 @@
   .app-shell #app-header .header-date {display:none}
 }
 @media(max-width:600px) {
-  .app-shell #app-header {gap:0 5px}
-  .app-shell #app-header #nav-links .nav-item {min-height:40px}
+  .app-shell #app-header {gap:4px 6px;padding:6px 10px;grid-template-rows:minmax(56px,auto)}
+  .app-shell #app-header #nav-links {gap:4px;padding:4px 0}
+  .app-shell #app-header #nav-links .nav-item {min-height:42px;padding:6px 10px;font-size:.875rem}
 }
 
 .app-shell #app-header .md-tools.md-popover {
@@ -97,12 +104,12 @@
 }
 
 /* Shape reinforces the current route independently of its background color. */
-.app-shell #app-header #nav-links .nav-item {min-height:42px}
+.app-shell #app-header #nav-links .nav-item {min-height:44px}
 .app-shell #app-header #nav-links .nav-item[aria-current]::after {
   content:"";
   position:absolute;
-  inset:auto 10px 2px;
-  height:2px;
+  inset:auto 12px 3px;
+  height:2.5px;
   background:currentColor;
   border-radius:4px;
 }

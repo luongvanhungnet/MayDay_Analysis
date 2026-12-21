@@ -30,6 +30,30 @@ function nativeFields(raw:unknown,subtype:string) {
   });
 }
 
+// Read-side twin of nativeFields: turns the stored result row into labelled
+// values for display. Numbers keep their stored value; codes get their label.
+export function labResultValues(raw:unknown,stored:any){
+  if(!Array.isArray(raw)||!stored)return [];
+  return [...new Set(raw)].flatMap((key):{key:string;label:string;value:string}[]=>{
+    if(typeof key!=='string')return [];
+    const [table,col,extra]=key.split('.');
+    if(extra!==undefined||!Object.hasOwn(columns,table)||!Object.hasOwn(columns[table],col))return [];
+    const value=stored[table]?.[col];
+    if(value==null||String(value).trim()==='')return [];
+    const [label,kind]=columns[table][col];
+    const text=kind==='number'?String(Number(value)).replace('.',','):
+      (options.find(o=>o.value===value)?.label??String(value));
+    return [{key,label,value:text}];
+  });
+}
+
+// Replaces the raw stored columns on a lab item row with labelled values.
+export function labResultRow({result_columns,result_stored,...row}:any){
+  const results=labResultValues(result_columns,result_stored);
+  const ready=row.result_status==='CO_KET_QUA';
+  return {...row,results,result_value:ready?(results.map(r=>`${r.label}: ${r.value}`).join(', ')||'Đã có kết quả'):null};
+}
+
 function submitted(body:any,fields:Field[],mustContain?:string) {
   const values=body?.values;
   check(values&&typeof values==='object'&&!Array.isArray(values),1003);
@@ -73,7 +97,7 @@ export async function nativeLabResultEntry(c:Context) {
     const record=await nativeRecord(actor,recordId,save);
     check(record.assigned_doctor_id===actor.id,1009);
     check(['in_progress','completed'].includes(record.trang_thai),9994);
-    const item=await one(`select i.ma_chi_tiet as id,d.ten as test_name,d.cot_ket_qua,
+    const item=await one(`select i.ma_chi_tiet as id,d.ten as test_name,d.cot_ket_qua,i.ma_chi_dinh,
         p.ma_phien_kham,p.loai_benh_an,p.ma_bac_si,i.ma_ket_qua_can_lam_sang,i.trang_thai
       from chitietchidinhcanlamsang i join chidinhcanlamsang dct using(ma_chi_dinh)
       join phienkham p using(ma_phien_kham) join danhmuccanlamsang d using(ma_can_lam_sang)
@@ -95,8 +119,13 @@ export async function nativeLabResultEntry(c:Context) {
     [item.ma_phien_kham,item.loai_benh_an,...common.map(([,v])=>v)]);
     await sql(`insert into ${subtype}(ma_ket_qua_can_lam_sang${specific.map(([col])=>','+col).join('')})
       values(${placeholders(specific.length+1,1)})`,[result.ma_ket_qua_can_lam_sang,...specific.map(([,v])=>v)]);
-    await sql(`update chitietchidinhcanlamsang set ma_ket_qua_can_lam_sang=$2,trang_thai='CO_KET_QUA' where ma_chi_tiet=$1`,
+    await sql(`update chitietchidinhcanlamsang set ma_ket_qua_can_lam_sang=$2,trang_thai='CO_KET_QUA',thoi_diem_co_ket_qua=now() where ma_chi_tiet=$1`,
       [itemId,result.ma_ket_qua_can_lam_sang]);
+    // The patient is told a result is ready; the inbox shows only generic text.
+    await sql(`insert into thongbao(ma_tai_khoan,ma_loai_thong_bao,tieu_de,noi_dung,du_lieu)
+      select $1,ma_loai_thong_bao,'Có kết quả xét nghiệm','Vui lòng xem hồ sơ khám.',$2
+      from danhmucloaithongbao where ma_loai_thong_bao='KET_QUA_CAN_LAM_SANG'`,
+      [record.owner,{medical_record_id:recordId,lab_request_id:item.ma_chi_dinh,lab_item_id:itemId}]);
     return {id:itemId,result_status:'CO_KET_QUA'};
   };
   return save?tx(run):run();
@@ -118,7 +147,7 @@ export async function compatibleLabResultEntry(c:Context, getRecord:()=>Promise<
     const record=await getRecord();
     check(record.assigned_doctor_id===actor.id,1009);
     check(['in_progress','completed'].includes(record.trang_thai),9994);
-    const item=await one(`select i.test_name from lab_request_items i join lab_requests p on p.id=i.lab_request_id
+    const item=await one(`select i.test_name,i.lab_request_id from lab_request_items i join lab_requests p on p.id=i.lab_request_id
       where i.id=$1 and p.medical_record_id=$2 and p.created_by=$3${save?' for update of i':''}`,[itemId,recordId,actor.id]);
     check(item,9992);
     check(!await one('select id from lab_results where lab_request_item_id=$1',[itemId]),1010);
@@ -126,6 +155,8 @@ export async function compatibleLabResultEntry(c:Context, getRecord:()=>Promise<
     const values=submitted(c.body,legacyFields,'result_value');
     await sql('insert into lab_results(lab_request_item_id,result_value,unit,reference_range,note) values($1,$2,$3,$4,$5)',
       [itemId,...legacyFields.map(f=>values.get(f.key)??null)]);
+    if(record.owner!=null)await sql('insert into notifications(user_id,type,title,body,data) values($1,$2,$3,$4,$5)',
+      [record.owner,'lab_request','Có kết quả xét nghiệm','Vui lòng xem hồ sơ khám.',{medical_record_id:recordId,lab_request_id:item.lab_request_id,lab_item_id:itemId}]);
     return {id:itemId,result_status:'CO_KET_QUA'};
   };
   return save?tx(run):run();

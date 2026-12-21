@@ -43,6 +43,12 @@ import { bindEncounterForm, renderEncounterSections } from './encounter-form.js'
 import { bindRecordQuestions, recordQuestionProgress, renderRecordQuestions } from './record-progress.js';
 import { uploadRecordImages, addRecordScore, editRecordLesion, addRecordLesionPhoto } from './record-actions.js';
 
+// Native chitietdonthuoc stores dosage, frequency and instruction in one 100-char column.
+const RX_DOSE_MAX = 100;
+const rxDoseText = (it) => [it?.dosage, it?.frequency, it?.instruction].map((v) => String(v ?? '').trim()).filter(Boolean).join(' · ');
+const rxSummary = (it) => [['Liều', it.dosage], ['Tần suất', it.frequency], ['Thời gian', it.duration]]
+  .filter(([, v]) => v != null && String(v).trim() !== '').map(([k, v]) => `${k}: ${escapeHtml(v)}`).join(' · ') || '—';
+
 
 const notBlank = value => value !== null && value !== undefined && String(value).trim() !== '';
 const calendarDate = value => { if (!notBlank(value)) return ''; const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value)); return m ? m[3]+'/'+m[2]+'/'+m[1] : String(value); };
@@ -385,10 +391,11 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
                   <div class="two-col-grid">
                     <div class="field"><label for="rx-name-${idx}">Tên thuốc <span class="req-mark">*</span></label><input id="rx-name-${idx}" type="text" data-rx-f="medicine_name" data-idx="${idx}" value="${escapeHtml(it.medicine_name)}" placeholder="VD: Sản phẩm mẫu A (fixture)" required /></div>
                     <div class="field"><label for="rx-dose-${idx}">Liều dùng</label><input id="rx-dose-${idx}" type="text" data-rx-f="dosage" data-idx="${idx}" value="${escapeHtml(it.dosage)}" placeholder="VD: 1 đơn vị mẫu" /></div>
-                    ${appState.nativeSchema ? '' : `<div class="field"><label for="rx-freq-${idx}">Tần suất</label><input id="rx-freq-${idx}" type="text" data-rx-f="frequency" data-idx="${idx}" value="${escapeHtml(it.frequency)}" placeholder="VD: 1 lần/ngày" /></div>`}
+                    <div class="field"><label for="rx-freq-${idx}">Tần suất</label><input id="rx-freq-${idx}" type="text" data-rx-f="frequency" data-idx="${idx}" value="${escapeHtml(it.frequency)}" placeholder="VD: 2 lần/ngày" /></div>
                     <div class="field"><label for="rx-dur-${idx}">Thời gian dùng</label><input id="rx-dur-${idx}" type="text" data-rx-f="duration" data-idx="${idx}" value="${escapeHtml(it.duration)}" placeholder="VD: 7 ngày" /></div>
                   </div>
-                  ${appState.nativeSchema ? '' : `<div class="field"><label for="rx-inst-${idx}">Hướng dẫn sử dụng</label><input id="rx-inst-${idx}" type="text" data-rx-f="instruction" data-idx="${idx}" value="${escapeHtml(it.instruction)}" data-empty-note placeholder="Không có" /></div>`}
+                  <div class="field"><label for="rx-inst-${idx}">Hướng dẫn sử dụng</label><input id="rx-inst-${idx}" type="text" data-rx-f="instruction" data-idx="${idx}" value="${escapeHtml(it.instruction)}" data-empty-note placeholder="VD: Uống sau ăn" /></div>
+                  ${appState.nativeSchema ? `<p class="muted rx-dose-hint" id="rx-dose-hint-${idx}">Liều dùng, tần suất và hướng dẫn được lưu chung, tối đa ${RX_DOSE_MAX} ký tự (đang dùng <span data-rx-len="${idx}">${rxDoseText(it).length}</span>).</p>` : ''}
                 </div>
               `
                 )
@@ -417,6 +424,7 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
           dirty = true;
           rxDraft.submitIdempotencyKey = null;
           syncDraft();
+          root.querySelectorAll('[data-rx-len]').forEach((el) => { el.textContent = String(rxDoseText(rxDraft.items[Number(el.dataset.rxLen)]).length); });
         });
 
         root.querySelector('#btn-rx-add-row').addEventListener('click', () => {
@@ -472,8 +480,15 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
             return;
           }
           if (appState.nativeSchema && rxDraft.items.some((item) => !item.dosage.trim() || !item.duration.trim())) {
-            err.textContent = 'Vui lòng nhập liều dùng và thời gian dùng cho từng thuốc. Có thể ghi hướng dẫn chung vào ghi chú toa.';
+            err.textContent = 'Vui lòng nhập liều dùng và thời gian dùng cho từng thuốc.';
             err.hidden = false;
+            return;
+          }
+          const longIdx = appState.nativeSchema ? rxDraft.items.findIndex((item) => rxDoseText(item).length > RX_DOSE_MAX) : -1;
+          if (longIdx >= 0) {
+            err.textContent = `Dòng #${longIdx + 1}: liều dùng, tần suất và hướng dẫn cộng lại tối đa ${RX_DOSE_MAX} ký tự. Hãy rút gọn hoặc ghi phần còn lại vào ghi chú toa.`;
+            err.hidden = false;
+            root.querySelector(`#rx-inst-${longIdx}`)?.focus();
             return;
           }
           subMode = 'rx_review';
@@ -501,7 +516,7 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
                 (it, idx) => `
               <div class="list-card">
                 <strong>${idx + 1}. ${escapeHtml(it.medicine_name)}</strong>
-                <div class="muted">Liều: ${escapeHtml(it.dosage || '—')} · Tần suất: ${escapeHtml(it.frequency || '—')} · Thời gian: ${escapeHtml(it.duration || '—')}</div>
+                <div class="muted">${rxSummary(it)}</div>
                 ${it.instruction ? `<div class="muted">Hướng dẫn: ${escapeHtml(it.instruction)}</div>` : ''}
               </div>
             `
@@ -1249,7 +1264,7 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
                   (it, idx) => `
                 <div class="list-card">
                   <strong>${idx + 1}. ${escapeHtml(it.medicine_name)}</strong>
-                  <div class="muted">Liều: ${escapeHtml(it.dosage || '—')} · Tần suất: ${escapeHtml(it.frequency || '—')} · Thời gian: ${escapeHtml(it.duration || '—')}</div>
+                  <div class="muted">${rxSummary(it)}</div>
                   ${it.instruction ? `<div class="muted">Hướng dẫn: ${escapeHtml(it.instruction)}</div>` : ''}
                 </div>
               `

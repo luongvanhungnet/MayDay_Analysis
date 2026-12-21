@@ -146,26 +146,7 @@ const patientCopyIcons = {
 const headerDateFormat = new Intl.DateTimeFormat('vi-VN', {
   weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh',
 });
-function sectionLabel(path) {
-  if (path === '/care/prescriptions') return 'Theo dõi toa thuốc';
-  if (path === '/care/labs') return 'Theo dõi xét nghiệm';
-  if (path.startsWith('/records/')) return 'Chi tiết hồ sơ';
-  if (path.startsWith('/patient/intake')) return 'Tiếp nhận';
-  if (path.startsWith('/patient/tracking/')) return 'Theo dõi';
-  if (path.startsWith('/staff/patients/')) return 'Lịch sử khám';
-  if (path.startsWith('/admin/templates/')) return 'Chi tiết mẫu';
-  return ({ '/patient/overview':'Tổng quan', '/patient/records':'Hồ sơ của tôi', '/staff/queue':'Hàng đợi khám', '/library':'Hình ảnh',
-    '/notifications':'Hộp thư', '/profile':'Tài khoản', '/admin/overview':'Tổng quan', '/admin/facilities':'Tổ chức',
-    '/admin/users':'Tài khoản', '/admin/roles':'Phân quyền', '/admin/templates':'Biểu mẫu',
-    '/staff/templates':'Biểu mẫu', '/staff/patients':'Bệnh nhân' })[path] || 'Chi tiết';
-}
 // Body styles are independent from the shared header and its role-based menu.
-const workspaceTitles = Object.freeze({
-  patient: 'Cổng bệnh nhân',
-  doctor: 'Không gian bác sĩ',
-  nurse: 'Không gian điều dưỡng',
-  admin: 'Không gian quản trị',
-});
 function hasFigmaBody(role, path) {
   if (!['patient', 'doctor', 'nurse'].includes(role)) return false;
   return path === '/profile' || path === '/notifications' ||
@@ -179,7 +160,7 @@ function syncHeader(currentPath) {
   patientContact.hidden = user?.role !== 'patient' || !patientContact.firstElementChild;
   const items = user ? getRoleNavItems(user.role) : [];
   syncShell(user, user ? [...items, ...HEADER_TOOLS] : []);
-  context.hidden = !user;
+  context.hidden = !user || !appState.fixtureConfig.fixtureMode;
   appShell.classList.toggle('is-public', !user);
   appShell.classList.toggle('is-admin', user?.role === 'admin');
   const figmaBody = hasFigmaBody(user?.role, currentPath);
@@ -197,9 +178,6 @@ function syncHeader(currentPath) {
   headerDate.textContent = headerDateFormat.format(date);
   headerDate.parentElement.dateTime = date.toISOString();
   if (envModePill) envModePill.hidden = !appState.fixtureConfig.fixtureMode;
-
-  document.getElementById('workspace-label').textContent = workspaceTitles[user.role] ?? user.roleLabel;
-  document.getElementById('section-label').textContent = sectionLabel(currentPath);
   for (const [route, button] of [['/notifications', headerNotiBtn], ['/profile', headerProfileBtn]]) {
     if (currentPath === route) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');

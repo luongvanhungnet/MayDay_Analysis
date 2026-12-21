@@ -634,27 +634,98 @@ export async function renderProfileView(root, onUserUpdated) {
     setDirtyGuard(() => mode !== 'view' && dirty);
 
     if (mode === 'view') {
-      const dataGroup = (label, pairs) => `<section class="md-person-section"><h2>${label}</h2><dl class="md-person-fields">
-        ${pairs.map(([k,v])=>`<div><dt>${k}</dt><dd>${escapeHtml(v || 'Chưa cập nhật')}</dd></div>`).join('')}
-      </dl></section>`;
+      const addressText = [u.hamletAddress, u.communeAddress, u.cityAddress].filter(Boolean).join(', ');
+      const fieldItem = (label, value, wide = false, htmlValue = null) => {
+        const text = value == null || String(value).trim() === '' ? '' : String(value);
+        const content = htmlValue ?? escapeHtml(text || 'Chưa cập nhật');
+        return `<div${wide ? ' class="md-field-wide"' : ''}><dt>${label}</dt><dd${text ? '' : ' class="md-value-empty"'}>${content}</dd></div>`;
+      };
+      const infoCard = (title, iconSvg, items) => `
+        <section class="md-info-card">
+          <div class="md-info-card-head">
+            <span class="md-info-card-icon" aria-hidden="true">${iconSvg}</span>
+            <h2>${title}</h2>
+          </div>
+          <dl class="md-info-grid">
+            ${items.map(([k, v, wide, htmlVal]) => fieldItem(k, v, wide, htmlVal)).join('')}
+          </dl>
+        </section>`;
+      const bhytDateFormatted = u.healthInsuranceValidate ? u.healthInsuranceValidate.split('-').reverse().join('/') : '';
+      const bhytExpired = u.healthInsuranceValidate ? u.healthInsuranceValidate < new Date().toISOString().slice(0, 10) : false;
+      const bhytDateHtml = bhytDateFormatted
+        ? `<span>${escapeHtml(bhytDateFormatted)}</span><span class="md-bhyt-tag ${bhytExpired ? 'is-expired' : 'is-valid'}">${bhytExpired ? 'Hết hạn' : 'Còn hiệu lực'}</span>`
+        : null;
+      const bhytCodeHtml = u.healthInsuranceNumber ? `<span class="md-bhyt-code">${escapeHtml(u.healthInsuranceNumber)}</span>` : null;
+      const iconUser = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>';
+      const iconShield = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>';
+      const iconUsers = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>';
+      const iconBuilding = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01M16 6h.01M12 6h.01M8 10h.01M16 10h.01M12 10h.01M8 14h.01M16 14h.01M12 14h.01"/></svg>';
+      const facilitySteps = facilityLabel
+        ? facilityLabel.split(' → ').map((part, idx) => `${idx > 0 ? '<span class="md-facility-arrow" aria-hidden="true">→</span>' : ''}<span class="md-facility-chip">${escapeHtml(part)}</span>`).join('')
+        : '';
+
       root.innerHTML = `
         <div class="md-person-page">
           <div class="back-bar"><button type="button" id="btn-profile-back" class="btn btn-outline btn-sm">← Quay lại</button></div>
-          <div class="md-copy-heading"><p>Tài khoản</p><h1 class="page-title">Hồ sơ cá nhân</h1>
-            <span>Cập nhật thông tin hiển thị và phương thức liên hệ.</span></div>
-          <div class="md-person-card">
-            <div class="md-profile-photo"></div>
-            ${dataGroup('Thông tin cá nhân', [['Họ và tên',u.name],['Năm sinh',u.yearOfBirth],['Giới tính',u.genderLabel],['Địa chỉ',[u.hamletAddress,u.communeAddress,u.cityAddress].filter(Boolean).join(', ')]])}
-            <section class="md-person-section"><h2>Tài khoản và liên hệ</h2><dl class="md-person-fields">
-              <div><dt>Số điện thoại</dt><dd class="md-phone-pair"><span id="md-private-phone">${escapeHtml(u.phone ? u.phoneMasked : 'Chưa cập nhật')}</span>${u.phone ? '<button class="btn btn-ghost btn-sm" type="button" id="md-phone-reveal" aria-pressed="false" aria-controls="md-private-phone">Hiện số</button>' : ''}</dd></div>
-              <div><dt>Vai trò</dt><dd>${escapeHtml(u.roleLabel)}</dd></div>
-              ${facilityLabel ? `<div><dt>Phân công cơ sở</dt><dd>${escapeHtml(facilityLabel)}</dd></div>` : ''}
-            </dl></section>
-            ${u.role === 'patient' ? dataGroup('Hành chính và bảo hiểm', [['Nghề nghiệp',u.career],['Dân tộc',u.ethnic],['Số thẻ BHYT',u.healthInsuranceNumber],['BHYT có giá trị đến',u.healthInsuranceValidate ? u.healthInsuranceValidate.split('-').reverse().join('/') : '']])+
-              dataGroup('Liên hệ người nhà', [['Họ tên và địa chỉ người nhà',u.nextOfKinName],['Điện thoại người nhà',u.nextOfKinPhone]]) : ''}
-            <div class="md-person-actions">
+          <div class="md-person-top">
+            <div class="md-copy-heading">
+              <p>Tài khoản</p>
+              <h1 class="page-title">Hồ sơ cá nhân</h1>
+              <span>Quản lý thông tin hiển thị, liên hệ và bảo mật tài khoản của bạn.</span>
+            </div>
+            <div class="md-person-top-actions">
               <button type="button" id="btn-profile-pwd" class="btn btn-outline">Đổi mật khẩu</button>
               <button type="button" id="btn-profile-edit" class="btn btn-primary">Chỉnh sửa</button>
+            </div>
+          </div>
+
+          <div class="md-person-grid">
+            <aside class="md-person-aside">
+              <div class="md-person-cover" aria-hidden="true"></div>
+              <div class="md-profile-photo"></div>
+              <div class="md-person-aside-meta">
+                <div class="md-aside-row">
+                  <span class="md-aside-label">Trạng thái</span>
+                  <span class="md-status-pill">${u.isActive ? 'Đang hoạt động' : 'Tạm khóa'}</span>
+                </div>
+                <div class="md-aside-row">
+                  <span class="md-aside-label">Số điện thoại</span>
+                  <div class="md-aside-phone">
+                    <span id="md-private-phone" class="md-aside-value">${escapeHtml(u.phone ? u.phoneMasked : 'Chưa cập nhật')}</span>
+                    ${u.phone ? '<button class="btn btn-ghost btn-sm" type="button" id="md-phone-reveal" aria-pressed="false" aria-controls="md-private-phone">Hiện số</button>' : ''}
+                  </div>
+                </div>
+                <div class="md-aside-row">
+                  <span class="md-aside-label">Vai trò</span>
+                  <span class="md-aside-value">${escapeHtml(u.roleLabel)}</span>
+                </div>
+              </div>
+            </aside>
+
+            <div class="md-person-main">
+              ${infoCard('Thông tin cá nhân', iconUser, [
+                ['Họ và tên', u.name],
+                ['Năm sinh', u.yearOfBirth],
+                ['Giới tính', u.genderLabel],
+                ['Địa chỉ', addressText, true],
+              ])}
+              ${facilityLabel ? `
+                <section class="md-info-card">
+                  <div class="md-info-card-head">
+                    <span class="md-info-card-icon" aria-hidden="true">${iconBuilding}</span>
+                    <h2>Phân công cơ sở</h2>
+                  </div>
+                  <div class="md-facility-steps">${facilitySteps}</div>
+                </section>` : ''}
+              ${u.role === 'patient' ? infoCard('Hành chính và bảo hiểm', iconShield, [
+                ['Nghề nghiệp', u.career],
+                ['Dân tộc', u.ethnic],
+                ['Số thẻ BHYT', u.healthInsuranceNumber, false, bhytCodeHtml],
+                ['BHYT có giá trị đến', bhytDateFormatted, false, bhytDateHtml],
+              ]) + infoCard('Liên hệ người nhà', iconUsers, [
+                ['Họ tên và địa chỉ người nhà', u.nextOfKinName],
+                ['Điện thoại người nhà', u.nextOfKinPhone],
+              ]) : ''}
             </div>
           </div>
         </div>`;
@@ -683,65 +754,82 @@ export async function renderProfileView(root, onUserUpdated) {
 
     if (mode === 'edit') {
       root.innerHTML = `
-        <div class="page-header">
-          <div class="page-header-left">
-            <h1 class="page-title">Chỉnh sửa hồ sơ cá nhân</h1>
-            <p class="page-subtitle">Kiểm tra thông tin và nhấn Lưu khi hoàn tất.</p>
+        <div class="md-person-page">
+          <div class="back-bar"><button type="button" id="btn-pe-back" class="btn btn-outline btn-sm">← Quay lại</button></div>
+          <div class="md-copy-heading"><p>Tài khoản</p><h1 class="page-title">Chỉnh sửa hồ sơ cá nhân</h1>
+            <span>Kiểm tra thông tin và nhấn Lưu khi hoàn tất.</span></div>
+          <div class="md-person-card">
+            <div class="md-person-body">
+              <div id="prof-err" class="inline-notice notice-danger" role="alert" style="margin-bottom:14px;" hidden></div>
+              <form id="prof-edit-form" class="form-stack" novalidate>
+                <section class="md-person-section">
+                  <h2>Thông tin cơ bản</h2>
+                  <div class="form-stack" style="gap:14px;">
+                    <div class="field">
+                      <label for="pe-name">Họ và tên <span class="req-mark" aria-hidden="true">*</span></label>
+                      <input id="pe-name" type="text" value="${escapeHtml(u.name)}" required />
+                    </div>
+                    <div class="two-col-grid">
+                      <div class="field">
+                        <label for="pe-gender">Giới tính</label>
+                        <select id="pe-gender">
+                          <option value="female" ${u.gender === 'female' ? 'selected' : ''}>Nữ</option>
+                          <option value="male" ${u.gender === 'male' ? 'selected' : ''}>Nam</option>
+                          ${appState.nativeSchema ? `<option value="" ${!u.gender ? 'selected' : ''}>Chưa cập nhật</option>` : `<option value="other" ${u.gender === 'other' ? 'selected' : ''}>Khác</option>`}
+                        </select>
+                      </div>
+                      <div class="field">
+                        <label for="pe-year">Năm sinh</label>
+                        <input id="pe-year" type="number" inputmode="numeric" min="1900" max="2026" value="${escapeHtml(u.yearOfBirth)}" placeholder="VD: 1994" />
+                      </div>
+                    </div>
+                  </div>
+                </section>
+                <section class="md-person-section">
+                  <h2>Địa chỉ liên hệ</h2>
+                  <div class="three-col-grid">
+                    <div class="field"><label for="pe-hamlet">Số nhà / Đường</label><input id="pe-hamlet" type="text" value="${escapeHtml(u.hamletAddress)}" /></div>
+                    <div class="field"><label for="pe-commune">Phường / Xã</label><input id="pe-commune" type="text" value="${escapeHtml(u.communeAddress)}" /></div>
+                    <div class="field"><label for="pe-city">Tỉnh / Thành phố</label><input id="pe-city" type="text" value="${escapeHtml(u.cityAddress)}" /></div>
+                  </div>
+                </section>
+                ${
+                  u.role === 'patient'
+                    ? `
+                  <section class="md-person-section">
+                    <h2>Hành chính và bảo hiểm</h2>
+                    <div class="form-stack" style="gap:14px;">
+                      <div class="two-col-grid">
+                        <div class="field"><label for="pe-career">Nghề nghiệp</label>${appState.nativeSchema ?
+                          `<select id="pe-career"><option value="">Chưa cập nhật</option>${[['Cong nhan','Công nhân'],['Nong dan','Nông dân'],['Hoc sinh - Sinh vien','Học sinh - Sinh viên'],['Can bo cong chuc','Cán bộ công chức'],['Khac','Khác']].map(([value,label])=>`<option value="${value}" ${u.career===value?'selected':''}>${label}</option>`).join('')}</select>` :
+                          `<input id="pe-career" type="text" value="${escapeHtml(u.career)}" />`}</div>
+                        <div class="field"><label for="pe-ethnic">Dân tộc</label><input id="pe-ethnic" type="text" maxlength="50" value="${escapeHtml(u.ethnic)}" /></div>
+                      </div>
+                      <div class="two-col-grid">
+                        <div class="field"><label for="pe-bhyt">Số thẻ BHYT</label><input id="pe-bhyt" type="text" value="${escapeHtml(u.healthInsuranceNumber)}" /></div>
+                        <div class="field"><label for="pe-bhyt-until">BHYT có giá trị đến</label><input id="pe-bhyt-until" type="date" value="${escapeHtml(u.healthInsuranceValidate)}" /></div>
+                      </div>
+                    </div>
+                  </section>
+                  <section class="md-person-section">
+                    <h2>Liên hệ người nhà</h2>
+                    <div class="two-col-grid">
+                      <div class="field"><label for="pe-kin-name">Họ tên và địa chỉ người nhà</label><textarea id="pe-kin-name" rows="2" maxlength="255" placeholder="Họ tên, địa chỉ liên hệ">${escapeHtml(u.nextOfKinName)}</textarea></div>
+                      <div class="field"><label for="pe-kin-phone">Điện thoại người nhà</label>
+                        <input id="pe-kin-phone" type="tel" inputmode="tel" maxlength="10" pattern="0[35789][0-9]{8}" value="${escapeHtml(u.nextOfKinPhone)}" aria-describedby="pe-kin-phone-hint" />
+                        <span id="pe-kin-phone-hint" class="field-help">10 chữ số, bắt đầu bằng 03, 05, 07, 08 hoặc 09.</span></div>
+                    </div>
+                  </section>
+                `
+                    : ''
+                }
+                <div class="form-actions">
+                  <button type="button" id="btn-pe-cancel" class="btn btn-outline">Hủy</button>
+                  <button type="submit" id="btn-pe-save" class="btn btn-primary">Lưu</button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-        <div class="card">
-          <div id="prof-err" class="inline-notice notice-danger" role="alert" style="margin-bottom:12px;" hidden></div>
-          <form id="prof-edit-form" class="form-stack" novalidate>
-            <div class="field">
-              <label for="pe-name">Họ và tên <span class="req-mark" aria-hidden="true">*</span></label>
-              <input id="pe-name" type="text" value="${escapeHtml(u.name)}" required />
-            </div>
-            <div class="two-col-grid">
-              <div class="field">
-                <label for="pe-gender">Giới tính</label>
-                <select id="pe-gender">
-                  <option value="female" ${u.gender === 'female' ? 'selected' : ''}>Nữ</option>
-                  <option value="male" ${u.gender === 'male' ? 'selected' : ''}>Nam</option>
-                  ${appState.nativeSchema ? `<option value="" ${!u.gender ? 'selected' : ''}>Chưa cập nhật</option>` : `<option value="other" ${u.gender === 'other' ? 'selected' : ''}>Khác</option>`}
-                </select>
-              </div>
-              <div class="field">
-                <label for="pe-year">Năm sinh</label>
-                <input id="pe-year" type="number" inputmode="numeric" min="1900" max="2026" value="${escapeHtml(u.yearOfBirth)}" placeholder="VD: 1994" />
-              </div>
-            </div>
-            <div class="three-col-grid">
-              <div class="field"><label for="pe-hamlet">Số nhà / Đường</label><input id="pe-hamlet" type="text" value="${escapeHtml(u.hamletAddress)}" /></div>
-              <div class="field"><label for="pe-commune">Phường / Xã</label><input id="pe-commune" type="text" value="${escapeHtml(u.communeAddress)}" /></div>
-              <div class="field"><label for="pe-city">Tỉnh / Thành phố</label><input id="pe-city" type="text" value="${escapeHtml(u.cityAddress)}" /></div>
-            </div>
-            ${
-              u.role === 'patient'
-                ? `
-              <div class="two-col-grid">
-                <div class="field"><label for="pe-career">Nghề nghiệp</label>${appState.nativeSchema ?
-                  `<select id="pe-career"><option value="">Chưa cập nhật</option>${[['Cong nhan','Công nhân'],['Nong dan','Nông dân'],['Hoc sinh - Sinh vien','Học sinh - Sinh viên'],['Can bo cong chuc','Cán bộ công chức'],['Khac','Khác']].map(([value,label])=>`<option value="${value}" ${u.career===value?'selected':''}>${label}</option>`).join('')}</select>` :
-                  `<input id="pe-career" type="text" value="${escapeHtml(u.career)}" />`}</div>
-                <div class="field"><label for="pe-ethnic">Dân tộc</label><input id="pe-ethnic" type="text" maxlength="50" value="${escapeHtml(u.ethnic)}" /></div>
-              </div>
-              <div class="two-col-grid">
-                <div class="field"><label for="pe-bhyt">Số thẻ BHYT</label><input id="pe-bhyt" type="text" value="${escapeHtml(u.healthInsuranceNumber)}" /></div>
-                <div class="field"><label for="pe-bhyt-until">BHYT có giá trị đến</label><input id="pe-bhyt-until" type="date" value="${escapeHtml(u.healthInsuranceValidate)}" /></div>
-              </div>
-              <div class="two-col-grid">
-                <div class="field"><label for="pe-kin-name">Họ tên và địa chỉ người nhà</label><textarea id="pe-kin-name" rows="2" maxlength="255" placeholder="Họ tên, địa chỉ liên hệ">${escapeHtml(u.nextOfKinName)}</textarea></div>
-                <div class="field"><label for="pe-kin-phone">Điện thoại người nhà</label>
-                  <input id="pe-kin-phone" type="tel" inputmode="tel" maxlength="10" pattern="0[35789][0-9]{8}" value="${escapeHtml(u.nextOfKinPhone)}" aria-describedby="pe-kin-phone-hint" />
-                  <span id="pe-kin-phone-hint" class="field-help">10 chữ số, bắt đầu bằng 03, 05, 07, 08 hoặc 09.</span></div>
-              </div>
-            `
-                : ''
-            }
-            <div class="form-actions">
-              <button type="button" id="btn-pe-cancel" class="btn btn-outline">Hủy</button>
-              <button type="submit" id="btn-pe-save" class="btn btn-primary">Lưu</button>
-            </div>
-          </form>
         </div>
       `;
       focusHeadingOrMain();
@@ -751,7 +839,7 @@ export async function renderProfileView(root, onUserUpdated) {
         event.target.removeAttribute('aria-invalid');
         dirty = true;
       });
-      root.querySelector('#btn-pe-cancel').addEventListener('click', async () => {
+      const leaveEdit = async () => {
         if (dirty) {
           const ok = await confirmDialog({
             title: 'Rời khỏi biểu mẫu chưa lưu?',
@@ -765,7 +853,9 @@ export async function renderProfileView(root, onUserUpdated) {
         mode = 'view';
         dirty = false;
         render();
-      });
+      };
+      root.querySelector('#btn-pe-back').addEventListener('click', leaveEdit);
+      root.querySelector('#btn-pe-cancel').addEventListener('click', leaveEdit);
 
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -846,44 +936,55 @@ export async function renderProfileView(root, onUserUpdated) {
 
     // Change password mode
     root.innerHTML = `
-      <div class="page-header">
-        <div class="page-header-left">
-          <h1 class="page-title">Đổi mật khẩu</h1>
-          <p class="page-subtitle">Nhập mật khẩu hiện tại, sau đó chọn mật khẩu mới cho tài khoản.</p>
+      <div class="md-person-page">
+        <div class="back-bar"><button type="button" id="btn-cp-back" class="btn btn-outline btn-sm">← Quay lại</button></div>
+        <div class="md-copy-heading"><p>Tài khoản</p><h1 class="page-title">Đổi mật khẩu</h1>
+          <span>Nhập mật khẩu hiện tại, sau đó chọn mật khẩu mới cho tài khoản.</span></div>
+        <div class="md-person-card md-pwd-card">
+          <div class="md-person-body">
+            <div class="md-pwd-tip"><span aria-hidden="true">🔒</span><span>Mật khẩu mới cần tối thiểu 6 ký tự và khác với mật khẩu hiện tại để bảo vệ tài khoản.</span></div>
+            <div id="pwd-err" class="inline-notice notice-danger" role="alert" style="margin-bottom:14px;" hidden></div>
+            <form id="prof-pwd-form" class="form-stack" novalidate style="gap:14px;">
+              <div class="field">
+                <label for="cp-old">Mật khẩu hiện tại <span class="req-mark" aria-hidden="true">*</span></label>
+                <div class="auth-password">
+                  <input id="cp-old" type="password" autocomplete="current-password" required />
+                </div>
+              </div>
+              <div class="field">
+                <label for="cp-new">Mật khẩu mới <span class="req-mark" aria-hidden="true">*</span></label>
+                <div class="auth-password">
+                  <input id="cp-new" type="password" autocomplete="new-password" placeholder="Tối thiểu 6 ký tự, khác mật khẩu cũ" required />
+                </div>
+              </div>
+              <div class="field">
+                <label for="cp-conf">Xác nhận mật khẩu mới <span class="req-mark" aria-hidden="true">*</span></label>
+                <div class="auth-password">
+                  <input id="cp-conf" type="password" autocomplete="new-password" required />
+                </div>
+              </div>
+              <div class="form-actions">
+                <button type="button" id="btn-cp-cancel" class="btn btn-outline">Hủy</button>
+                <button type="submit" id="btn-cp-save" class="btn btn-primary">Lưu</button>
+              </div>
+            </form>
+          </div>
         </div>
-      </div>
-      <div class="card">
-        <div id="pwd-err" class="inline-notice notice-danger" role="alert" style="margin-bottom:12px;" hidden></div>
-        <form id="prof-pwd-form" class="form-stack" novalidate>
-          <div class="field">
-            <label for="cp-old">Mật khẩu hiện tại <span class="req-mark" aria-hidden="true">*</span></label>
-            <input id="cp-old" type="password" autocomplete="current-password" required />
-          </div>
-          <div class="field">
-            <label for="cp-new">Mật khẩu mới <span class="req-mark" aria-hidden="true">*</span></label>
-            <input id="cp-new" type="password" autocomplete="new-password" placeholder="Tối thiểu 6 ký tự, khác mật khẩu cũ" required />
-          </div>
-          <div class="field">
-            <label for="cp-conf">Xác nhận mật khẩu mới <span class="req-mark" aria-hidden="true">*</span></label>
-            <input id="cp-conf" type="password" autocomplete="new-password" required />
-          </div>
-          <div class="form-actions">
-            <button type="button" id="btn-cp-cancel" class="btn btn-outline">Hủy</button>
-            <button type="submit" id="btn-cp-save" class="btn btn-primary">Lưu</button>
-          </div>
-        </form>
       </div>
     `;
     focusHeadingOrMain();
     const form = root.querySelector('#prof-pwd-form');
+    bindPasswordReveals(form);
     form.addEventListener('input', () => {
       dirty = true;
     });
-    root.querySelector('#btn-cp-cancel').addEventListener('click', () => {
+    const leavePwd = () => {
       mode = 'view';
       dirty = false;
       render();
-    });
+    };
+    root.querySelector('#btn-cp-back').addEventListener('click', leavePwd);
+    root.querySelector('#btn-cp-cancel').addEventListener('click', leavePwd);
 
     form.addEventListener('submit', async (e) => {
       e.preventDefault();

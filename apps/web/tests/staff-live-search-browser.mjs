@@ -44,7 +44,7 @@ try{
     }
     if(u.pathname==='/api/medical_records/patients/9'){
       if(waitForFirstHistory)await waitForFirstHistory;
-      data=[{...record(8),exam_date:'2026-12-16'},{...record(217),exam_date:'2026-12-17'}];
+      data=[{...record(217),exam_date:'2026-12-17',created_at:null},{...record(8),exam_date:'2026-12-16',created_at:'2026-12-20T03:00:00Z'}];
     }
     if(u.pathname==='/api/medical_records/8')data={...record(8),patient_profile:patientProfile};
     if(u.pathname==='/api/medical_records/217')data={...record(217),patient_profile:patientProfile,status:'pending',has_assigned_doctor:assignedToAnother,assigned_doctor_id:assignedToAnother?99:null};

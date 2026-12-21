@@ -85,8 +85,8 @@ for (const width of widths) {
     if(path==='/api/medical_records/all'){
       const params=Object.fromEntries(url.searchParams);
       queries.push(params);
-      const items=!params.status?[waiting,completed]:params.status==='completed'?[completed]:params.status==='pending'?[waiting]:[];
-      data={items,total:items.length,page:Number(params.page),submitted_range_applied:true};
+      const items=!params.status?(params.sort==='oldest'?[waiting,completed]:[completed,waiting]):params.status==='completed'?[completed]:params.status==='pending'?[waiting]:[];
+      data={items,total:items.length,page:Number(params.page),submitted_range_applied:true,sort_applied:params.sort};
     }
     if(path==='/api/medical_records/14') data={...completed,patient_profile:{city_address:'Hà Nội'}};
     if(path==='/api/medical_records/patients/12'){
@@ -108,6 +108,15 @@ for (const width of widths) {
   await page.getByRole('button',{name:'Tất cả (trừ đã hủy)',exact:true}).click();
   await page.getByRole('heading',{name:'Tất cả (trừ đã hủy)',exact:true}).waitFor();
   assert.deepEqual(queries.at(-1),{page:'1',limit:'10'});
+  const queueIds=()=>page.locator('#q-results [data-open-record-btn]').evaluateAll(rows=>rows.map(row=>row.dataset.openRecordBtn));
+  assert.deepEqual(await queueIds(),['14','13']);
+  await page.selectOption('#q-filter-sort','oldest');
+  await page.getByRole('heading',{name:'Tất cả (trừ đã hủy)',exact:true}).waitFor();
+  assert.equal(queries.at(-1).sort,'oldest');
+  assert.deepEqual(await queueIds(),['13','14']);
+  await page.selectOption('#q-filter-sort','newest');
+  await page.getByRole('heading',{name:'Tất cả (trừ đã hủy)',exact:true}).waitFor();
+  assert.deepEqual(await queueIds(),['14','13']);
   await page.getByRole('button',{name:'Chờ tiếp nhận',exact:true}).click();
   await page.getByRole('heading',{name:'Chờ tiếp nhận',exact:true}).waitFor();
   await page.getByRole('button',{name:'Ngày gửi phiếu',exact:true}).click();
@@ -144,7 +153,15 @@ for (const width of widths) {
   await page.waitForURL('**/staff/patients/12');
   await page.getByRole('heading',{name:'Lịch sử khám · Nguyễn Mẫu An'}).waitFor();
   assert.equal(historyReads,1);
-  assert.deepEqual(await page.locator('[data-open-hist-rec]').evaluateAll(buttons=>buttons.map(b=>b.dataset.openHistRec)),['13','14']);
+  const historyIds=()=>page.locator('[data-open-hist-rec]').evaluateAll(buttons=>buttons.map(b=>b.dataset.openHistRec));
+  assert.deepEqual(await historyIds(),['14','13']);
+  await page.click('#search-fold-patient-history-toggle');
+  await page.selectOption('#ph-sort','oldest');
+  await page.locator('[data-open-hist-rec="13"]').waitFor();
+  assert.deepEqual(await historyIds(),['13','14']);
+  await page.click('#btn-ph-clear');
+  await page.locator('[data-open-hist-rec="14"]').waitFor();
+  assert.deepEqual(await historyIds(),['14','13']);
   await page.locator('.list-card [data-open-hist-rec="14"]').click();
   await page.waitForURL('**/records/14');
   await page.getByRole('button',{name:/Quay lại lịch sử bệnh nhân/}).click();

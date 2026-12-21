@@ -57,8 +57,8 @@ try{
    else if(p==='/api/medical_records/patients/8')data=[record];
    else if(p==='/api/medical_records/11/template')data={sections:[]};
    else if(p==='/api/lab-results/11')data=[
-    {id:51,test_name:'Xét nghiệm mẫu khác',lab_request_id:333,result_value:null},
-    {id:52,test_name:'Xét nghiệm mẫu được nhắc đến',lab_request_id:123,result_value:'Dữ liệu mẫu'},
+    {id:51,test_name:'Xét nghiệm mẫu khác',lab_request_id:333,ordered_on:'2026-11-30',result_value:null},
+    {id:52,test_name:'Xét nghiệm mẫu được nhắc đến',lab_request_id:123,ordered_on:'2026-12-01',result_value:'Dữ liệu mẫu'},
    ];
    else if(p==='/api/prescriptions/11')data=url.searchParams.get('prescription_id')==='96'
     ? {prescription_id:96,doctor_name:'Bác sĩ mẫu',items:[{medicine_name:'Thuốc mẫu thuộc toa 96'}]}
@@ -85,6 +85,9 @@ try{
   await popup.getByText('Chỉ định xét nghiệm #123',{exact:true}).click();
   await page.waitForURL('**/records/11');
   await page.locator('[data-active-tab="labs"] [data-notification-target]').getByText('Chỉ định #123',{exact:true}).waitFor();
+  // API creation order should survive even when shown order dates are reversed.
+  assert.deepEqual(await page.locator('[data-active-tab="labs"] .list-card strong.md-staff-icon-label').allTextContents(),
+    ['Xét nghiệm mẫu khác','Xét nghiệm mẫu được nhắc đến']);
   await waitForState(()=>row('9').is_read==='1');
   assert.deepEqual(writes,['9']);
   await page.waitForFunction(()=>document.getElementById('header-noti-badge').textContent==='39');

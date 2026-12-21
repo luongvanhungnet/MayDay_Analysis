@@ -6,6 +6,8 @@
 
 ## Đối chiếu bản Vercel ngày 21/12
 
-Với hồ sơ thử mới, bác sĩ chọn **Cấp tính** hoặc **Mạn tính**, đính kèm mẫu, và bật **Tiếp nhận và điền phần chuyên môn**: Vercel cũ trả `1004` dù chưa có phiếu chờ. Đổi mẫu hoặc bỏ trường loại lượt khám trong request thử vẫn tái hiện ở nhánh Cấp tính. Hai đối chứng đã chạy được: tạo **Cấp tính** vào hàng đợi rồi tiếp nhận riêng, và **Theo mẫu khám** với tiếp nhận ngay. Vì vậy không gộp `1004` vào lỗi trùng `1010` và không tự đổi loại bệnh án để bỏ qua lỗi.
+Với hồ sơ thử mới, bác sĩ chọn **Cấp tính** hoặc **Mạn tính**, đính kèm mẫu và bật **Tiếp nhận và điền phần chuyên môn**: Vercel trả `1004` dù chưa có phiếu chờ. Hai đối chứng đã chạy được: tạo **Cấp tính** vào hàng đợi rồi tiếp nhận riêng, và **Theo mẫu khám** với tiếp nhận ngay. Log Vercel đã xác nhận `stage=record_insert sqlstate=23514 constraint=ck_hoso_mau_ban_dau` lúc 09:34 (giờ Việt Nam), ngày 21/12/2026.
 
-Nếu triển khai bản vá rồi gặp lại lỗi, xem giai đoạn và tên ràng buộc ở log backend để đối chiếu với schema đang chạy. Không thay cấu trúc database từ bản vá này.
+Mã cũ ghi ID mẫu vào `hosobenhan.ma_mau_ban_dau` ngay cả ở hồ sơ **CAP/MAN**. Bản sửa chỉ ghi cột đó cho hồ sơ **TUY_CHINH**. Khi tiếp nhận ngay, giữ mẫu đã chọn ở `phienkham.ma_mau`. Các màn xem hồ sơ ưu tiên mẫu của phiên khám và dùng mẫu ban đầu nếu phiên chưa có mẫu. Khi chuyển sang loại CAP/MAN, chỉ chuyển liên kết mẫu nếu không phải bỏ một mẫu khác; không đổi ID hay câu trả lời.
+
+Kiểm thử hồi quy tái tạo điều kiện của ràng buộc trên dữ liệu cô lập. Nếu triển khai bản vá rồi gặp lại lỗi, xem giai đoạn và tên ràng buộc trong log backend. Không đổi cấu trúc database.

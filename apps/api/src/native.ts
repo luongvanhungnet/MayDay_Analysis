@@ -7,13 +7,13 @@ export function usesNativeRecords() {
 export const nativeRecordFrom=`from hosobenhan h
  join taikhoan a on a.ma_nguoi=h.ma_benh_nhan
  join nguoi n on n.ma_nguoi=a.ma_nguoi
- left join maubieu m on m.ma_mau=h.ma_mau_ban_dau
  left join lateral (
    select p.ma_phien_kham,p.ma_bac_si,p.ma_mau,p.dan_do,p.ngay_kham,p.lan_kham_thu,
     p.ngay_hen_tai_kham,p.loai_phien_kham
    from phienkham p where p.ma_ho_so=h.ma_ho_so
    order by p.lan_kham_thu desc,p.ma_phien_kham desc limit 1
  ) encounter on true
+ left join maubieu m on m.ma_mau=coalesce(encounter.ma_mau,h.ma_mau_ban_dau)
  left join nhanvien nv on nv.ma_nhan_vien=encounter.ma_bac_si
  left join lateral (
    select staff.ma_chi_nhanh from phieutraloi f join nhanvien staff on staff.ma_nhan_vien=f.ma_nguoi_tra_loi

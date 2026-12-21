@@ -2,6 +2,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {pool}=require('../dist/core');
 const {nativeIntake}=require('../dist/native-intake');
+const {nativeRecordFrom}=require('../dist/native');
 
 const pglite=process.env.MAYDAY_TEST_PGLITE;
 test('shortcut creates an assigned encounter atomically without changing classic intake', {skip:!pglite&&'set MAYDAY_TEST_PGLITE'},async t=>{
@@ -28,11 +29,13 @@ test('shortcut creates an assigned encounter atomically without changing classic
     create table taikhoan(ma_tai_khoan bigint primary key,ma_nguoi bigint,trang_thai_hoat_dong boolean);
     create table benhnhan(ma_benh_nhan bigint primary key);
     create table nhanvien(ma_nhan_vien bigint primary key,ma_chi_nhanh int,ma_phong_kham int);
-    create table maubieu(ma_mau bigint primary key,ma_code text,loai_mau text,trang_thai text,pham_vi_chia_se text);
+    create table maubieu(ma_mau bigint primary key,ma_code text,loai_mau text,trang_thai text,pham_vi_chia_se text,
+      ten_mau text,thoi_diem_tao timestamptz);
     create table cauhoi(ma_cau_hoi bigint primary key,ma_mau bigint references maubieu);
     create table hosobenhan(ma_ho_so bigint generated always as identity primary key,
       ma_benh_nhan bigint references benhnhan,loai_benh_an text,trang_thai text,
       ma_mau_ban_dau bigint references maubieu,thoi_diem_kham_lan_dau timestamptz,
+      constraint ck_hoso_mau_ban_dau check ((loai_benh_an='TUY_CHINH')=(ma_mau_ban_dau is not null)),
       unique(ma_ho_so,loai_benh_an));
     create table benhanmaydaycap(ma_ho_so bigint primary key references hosobenhan);
     create table benhanmaydayman(ma_ho_so bigint primary key references hosobenhan);
@@ -61,14 +64,25 @@ test('shortcut creates an assigned encounter atomically without changing classic
     insert into taikhoan values(3,30,true),(4,40,true),(8,80,true),(9,90,true);
     insert into benhnhan values(80);
     insert into nhanvien values(30,1,35),(40,1,45),(90,2,95);
-    insert into maubieu values(99,'SCREEN','PHAN_LOAI','DANG_DUNG','CONG_KHAI'),
-      (101,'MOT','BENH_AN','DANG_DUNG','CONG_KHAI'),(102,'HAI','BENH_AN','DANG_DUNG','CONG_KHAI'),
-      (103,'AN','BENH_AN','DANG_DUNG','RIENG_TU'),(104,'TRONG','BENH_AN','DANG_DUNG','CONG_KHAI');
+    insert into maubieu values(99,'SCREEN','PHAN_LOAI','DANG_DUNG','CONG_KHAI','Tiếp nhận',null),
+      (101,'MOT','BENH_AN','DANG_DUNG','CONG_KHAI','Z mẫu','2026-12-20'),
+      (102,'HAI','BENH_AN','DANG_DUNG','CONG_KHAI','A mẫu','2026-12-19'),
+      (103,'AN','BENH_AN','DANG_DUNG','RIENG_TU','Riêng tư','2026-12-21'),
+      (104,'TRONG','BENH_AN','DANG_DUNG','CONG_KHAI','Không có câu',null);
     insert into cauhoi values(1001,101),(1002,102),(1003,103);
   `);
   const counts=async()=>(await db.query(`select (select count(*)::int from hosobenhan) records,
     (select count(*)::int from phienkham) visits,(select count(*)::int from phieutraloi) forms,
     (select count(*)::int from intake_saved) saved`)).rows[0];
+  await t.test('public intake choices are newest-created before the UI groups them',async()=>{
+   const intake=await nativeIntake({actor:doctor,method:'GET',query:{patient_id:8}});
+   assert.deepEqual(intake.templates.map(t=>t.code),['MOT','HAI','TRONG']);
+  });
+  await t.test('the live check rejects a classified chart carrying the initial-template FK',async()=>{
+   await assert.rejects(db.query(`insert into hosobenhan(ma_benh_nhan,loai_benh_an,trang_thai,ma_mau_ban_dau)
+     values(80,'CAP','pending',102)`),{code:'23514',constraint:'ck_hoso_mau_ban_dau'});
+   assert.deepEqual(await counts(),{records:0,visits:0,forms:0,saved:0});
+  });
   await t.test('doctor-only, phone, active public template, non-empty questions; rollback invalid answers',async()=>{
    for(const actor of [patient,nurse])await assert.rejects(submit(actor),{code:1009});
    await assert.rejects(submit(doctor,{patient_phone:'wrong'}),{code:1009});
@@ -96,11 +110,21 @@ test('shortcut creates an assigned encounter atomically without changing classic
      f.loai_mau as form_kind,f.ma_mau as screening_id,s.answers
      from hosobenhan h join phienkham p using(ma_ho_so) join phieutraloi f using(ma_ho_so) join intake_saved s using(ma_phieu)
      join phienkhamman v using(ma_phien_kham) where h.ma_ho_so=$1`,[acceptedId])).rows,[{trang_thai:'in_progress',loai_benh_an:'MAN',
-      ma_mau_ban_dau:102,ma_bac_si:30,ma_phong_kham:35,lan_kham_thu:1,ma_mau:102,loai_phien_kham:'DA_TUNG_KHAM',
+      ma_mau_ban_dau:null,ma_bac_si:30,ma_phong_kham:35,lan_kham_thu:1,ma_mau:102,loai_phien_kham:'DA_TUNG_KHAM',
       form_kind:'PHAN_LOAI',screening_id:99,answers:{QUESTION_99:'Ghi nhận'}}]);
    await assert.rejects(submit(outOfScope),{code:1009});
    await assert.rejects(submit(),{code:1010,data:{intake_conflict:'active_match',existing_medical_record_id:acceptedId}});
    assert.deepEqual(await counts(),{records:1,visits:1,forms:1,saved:1});
+  });
+  await t.test('CAP and custom quick accepts keep the correct link and list metadata',async()=>{
+   for(const [kind,rootTemplate] of [['CAP',null],['TUY_CHINH',102]]){
+    const result=await submit(doctor,{record_type:kind,visit_type:'KHAM_LAN_DAU'});
+    assert.equal(result.status,'in_progress');
+    const {rows}=await db.query(`select h.loai_benh_an,h.ma_mau_ban_dau,
+      encounter.ma_mau,m.ma_code as template_id,encounter.loai_phien_kham
+      ${nativeRecordFrom} where h.ma_ho_so=$1`,[result.medical_record_id]);
+    assert.deepEqual(rows,[{loai_benh_an:kind,ma_mau_ban_dau:rootTemplate,ma_mau:102,template_id:'HAI',loai_phien_kham:'KHAM_LAN_DAU'}]);
+   }
   });
   await t.test('classic doctor CAP and patient submit are pending and cannot create encounters',async()=>{
    const classic=await submit(doctor,{accept_and_edit:false,record_type:'CAP',template_id:undefined,template_version:undefined});
@@ -118,7 +142,7 @@ test('shortcut creates an assigned encounter atomically without changing classic
    await db.query("update hosobenhan set trang_thai='cancelled' where ma_ho_so=$1",[classic.medical_record_id]);
    const fromPatient=await submit(patient,{accept_and_edit:undefined});
    assert.equal(fromPatient.status,'pending');
-   assert.deepEqual(await counts(),{records:3,visits:1,forms:3,saved:3});
+   assert.deepEqual(await counts(),{records:5,visits:3,forms:5,saved:5});
   });
  } finally {pool.query=originalQuery;pool.connect=originalConnect;await db.close();}
 });

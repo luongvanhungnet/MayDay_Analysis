@@ -69,6 +69,7 @@ function labs(native:boolean){
    ) v on true`;
  return `select h.medical_record_id,h.patient_name,i.ma_chi_tiet as id,d.ten as test_name,c.ma_chi_dinh as lab_request_id,
    i.trang_thai as result_status,null::text as unit,null::text as reference_range,
+   (to_jsonb(c)->>'thoi_diem_tao')::timestamptz as created_at,
    coalesce((to_jsonb(c)->>'thoi_diem_chi_dinh')::timestamptz,
      (to_jsonb(c)->>'thoi_diem_tao')::timestamptz) as ordered_at,
    (coalesce((to_jsonb(c)->>'thoi_diem_chi_dinh')::timestamptz,
@@ -89,6 +90,7 @@ const labRequests=`select h.medical_record_id,h.patient_name,c.ma_chi_dinh as id
    case when x.ready_count=0 then 'pending' when x.ready_count=x.item_count then 'ready' else 'partial' end as progress,
    c.muc_do_uu_tien as priority,c.ly_do_chi_dinh as reason,c.ghi_chu as note,bs.ho_ten as doctor_name,
    c.ma_bac_si=$11::bigint as mine,p.lan_kham_thu as visit_number,p.loai_benh_an as record_kind,
+   (to_jsonb(c)->>'thoi_diem_tao')::timestamptz as created_at,
    c.thoi_diem_chi_dinh as ordered_at,(c.thoi_diem_chi_dinh at time zone 'Asia/Ho_Chi_Minh')::date as ordered_on,
    ($1::text='doctor' and h.assigned_person=$11::bigint and c.ma_bac_si=$11::bigint
      and h.record_status in ('in_progress','completed') and p.loai_benh_an in ('CAP','MAN')) as can_enter,
@@ -133,8 +135,10 @@ export async function readCareFeed(c:Context){
  const date=rx?'tracking_date':'ordered_on', key=rx?'prescription_id':'id', direction=sort==='oldest'?'asc':'desc';
  // Keep calendar dates for filtering, not sorting. A backdated order still
  // belongs with the records created when it was entered, not the visit day.
- const stamp=rx?'created_at':'ordered_at';
- const order=`${stamp} ${direction} nulls last,${key} ${direction}`;
+ // Some native schemas have no creation column for lab requests. The request
+ // ID is the entry-order fallback; item order within a request never reverses.
+ const stamp=rx||native?'created_at':'ordered_at';
+ const order=`${stamp} ${direction} nulls last,${!rx&&native&&!grouped?`lab_request_id ${direction},id asc`:`${key} ${direction}`}`;
  // Bucket each row falls into for the status filter and its counts.
  const bucket=rx?"case prescription_status when 'DANG_DIEU_TRI' then 'active' when 'HOAN_THANH' then 'done' else 'unknown' end"
    :grouped?'progress':"case when result_status='CO_KET_QUA' then 'ready' else 'pending' end";

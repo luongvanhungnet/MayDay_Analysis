@@ -1219,7 +1219,8 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
       // A linked order can be on a later page. Select it once, never trap the
       // user on that page when they use Previous/Next after opening the link.
       const linked = related;
-      const orderedLabs=sortPatientRows(labResults,'newest',row=>row.ordered_on||row.created_at);
+      // Preserve request creation order from the API, not the clinical date shown to users.
+      const orderedLabs=labResults;
       if (activeTab === 'labs' && !pageNumbers.has('labs') && String(linked?.recordId)===recKey && linked?.tab==='labs' && linked.itemId) {
         const index = orderedLabs.findIndex(row => String(row.lab_request_id)===String(linked.itemId));
         if (index >= 0) pageNumbers.set('labs', Math.floor(index/labSize)+1);

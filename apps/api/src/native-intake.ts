@@ -70,7 +70,8 @@ export async function nativeIntake(c:Context){
     const [screening,templates,branch]=await Promise.all([
       one('select fn_bo_cau_hoi_phan_loai() as form'),
       sql(`select ma_code as code,ten_mau as name from maubieu where loai_mau='BENH_AN'
-        and trang_thai='DANG_DUNG' and pham_vi_chia_se='CONG_KHAI' order by ten_mau,ma_code`),
+        and trang_thai='DANG_DUNG' and pham_vi_chia_se='CONG_KHAI'
+        order by (to_jsonb(maubieu)->>'thoi_diem_tao')::timestamptz desc nulls last,ma_mau desc`),
       branchFor(actor,patient.person),
     ]);
     const configuredCode=process.env.MAYDAY_INTAKE_DEFAULT_TEMPLATE_CODE?.trim();
@@ -126,8 +127,11 @@ export async function nativeIntake(c:Context){
     if(!form||form.ma_mau!==version)fail(1010,{intake_conflict:'screening_changed'});
     const intakeVisit=applyIntakeVisitType(form,answers,body.visit_type,acceptAndEdit);
     if(Object.keys(intakeVisit.answers).length>200)fail(1004,{intake_issue:'too_many_answers'});
+    // ck_hoso_mau_ban_dau reserves the initial chart template for TUY_CHINH.
+    // In CAP/MAN the selected clinical template belongs to the encounter.
+    const initialTemplate=kind==='TUY_CHINH'?template?.ma_mau??null:null;
     const record=await one(`insert into hosobenhan(ma_benh_nhan,loai_benh_an,trang_thai,ma_mau_ban_dau)
-      values($1,$2,'pending',$3) returning ma_ho_so`,[patient.person,kind,template?.ma_mau??null])
+      values($1,$2,'pending',$3) returning ma_ho_so`,[patient.person,kind,initialTemplate])
       .catch(e=>rejectOnDatabaseValidation(e,'record_insert','record_configuration_rejected'));
     try{
       if(kind==='CAP')await sql('insert into benhanmaydaycap(ma_ho_so) values($1)',[record.ma_ho_so]);

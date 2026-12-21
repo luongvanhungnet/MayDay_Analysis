@@ -25,7 +25,11 @@ try{
      if(p==='/api/auth/login')data={token:'qa',refresh_token:'qa',user_info:patient};
      else if(p==='/api/profile')data=patient;
      else if(p==='/api/health')data={native_schema:true};
-     else if(p=== '/api/medical_records/patients/4')data=make('rec');
+     else if(p=== '/api/medical_records/patients/4')data=make('rec').reverse().map(r=>({...r,
+       created_at:r.medical_record_id===16?null:r.medical_record_id===1?'2026-12-30T00:00:00Z':r.created_at,
+       intake_submitted_at:r.medical_record_id===16?null:r.created_at,
+       template_name:r.medical_record_id===1?'A. Mẫu đầu':'Z. Mẫu cuối',
+     }));
      else if(p.startsWith('/api/uas7-scores/patient/'))data=make('score');
      else if(p.startsWith('/api/uas7-scores/week/')){
        const key=u.searchParams.get('start_date');
@@ -61,6 +65,20 @@ try{
      await toggle.click();
      assert.equal(await field.inputValue(),'2026-12-19');
    }
+   await page.click('#pr-next');
+   assert.equal(await page.locator('[data-rec-card]').first().getAttribute('data-rec-card'),'10');
+   await page.click('#pr-prev');
+   assert.equal(await page.locator('[data-rec-card]').first().getAttribute('data-rec-card'),'16');
+   await page.click('#search-fold-pr-toggle');
+   await page.selectOption('#pr-sort','oldest');
+   await page.locator('[data-rec-card="15"]').waitFor();
+   assert.notEqual(await page.locator('[data-rec-card]').first().getAttribute('data-rec-card'),'16');
+   await page.selectOption('#pr-sort','name-asc');
+   await page.locator('[data-rec-card="1"]').waitFor();
+   assert.equal(await page.locator('[data-rec-card]').first().getAttribute('data-rec-card'),'1');
+   await page.selectOption('#pr-sort','default');
+   await page.locator('[data-rec-card="16"]').waitFor();
+   await page.click('#search-fold-pr-toggle');
    await dateFilter('pr-date','#pr-matches','[data-rec-card="1"]','[data-rec-card="16"]');
    await page.click('[data-preview-rec="16"]');
    await page.getByRole('button',{name:'Mở hồ sơ đầy đủ'}).waitFor();

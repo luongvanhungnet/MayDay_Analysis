@@ -32,6 +32,10 @@ export async function changeNativeRecordKind(c:Context, recordId:number) {
    if(visits.length!==1 || String(visits[0].ma_phien_kham)!==String(record.ma_phien_kham) || visits[0].loai_benh_an!==prior)
      fail(1010,{record_type_conflict:'visit_history'});
    const visitId=visits[0].ma_phien_kham;
+   // Classified charts cannot retain ma_mau_ban_dau. Avoid dropping a
+   // different initial template that cannot fit on the only encounter.
+   if(record.ma_mau_ban_dau!=null&&record.ma_mau!=null&&String(record.ma_mau_ban_dau)!==String(record.ma_mau))
+     incompatible();
 
    if(isClassified(prior)){
     const from=tableFor[prior];
@@ -45,14 +49,14 @@ export async function changeNativeRecordKind(c:Context, recordId:number) {
     if(recordSubtype?.populated||visitSubtype?.populated)incompatible();
    }
    await setNativeClinician(actor);
-   // Keep the IDs and both template references unchanged. The immediate
-   // (ma_ho_so,loai_benh_an) FK sees both parent and child updates together.
+   // Keep IDs and the actual clinical template by keeping it on the visit.
+   // The immediate composite FK sees both category changes together.
    const changed=await one(`with record_change as (
-      update hosobenhan set loai_benh_an=$2 where ma_ho_so=$1 returning ma_ho_so
+      update hosobenhan set loai_benh_an=$2,ma_mau_ban_dau=null where ma_ho_so=$1 returning ma_ho_so
      ), visit_change as (
-      update phienkham set loai_benh_an=$2 where ma_phien_kham=$3 returning ma_phien_kham
+      update phienkham set loai_benh_an=$2,ma_mau=coalesce(ma_mau,$4::bigint) where ma_phien_kham=$3 returning ma_phien_kham
      )
-     select record_change.ma_ho_so,visit_change.ma_phien_kham from record_change cross join visit_change`,[recordId,target,visitId]);
+     select record_change.ma_ho_so,visit_change.ma_phien_kham from record_change cross join visit_change`,[recordId,target,visitId,record.ma_mau_ban_dau]);
    check(changed,1010);
    const to=tableFor[target];
    await sql(`insert into ${to.record}(ma_ho_so) values($1)`,[recordId]);

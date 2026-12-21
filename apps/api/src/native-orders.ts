@@ -19,7 +19,7 @@ export async function nativeOrders(c:Context){
           from chitietdonthuoc i left join thuoc t using(ma_thuoc) where i.ma_don_thuoc=d.ma_don_thuoc),'[]') as items
         from ${nativePrescriptionSource}
         where d.ma_ho_so=$1 and ($2::bigint is null or d.ma_don_thuoc=$2) and ${visiblePrescription}
-        order by d.ngay_ke_don desc nulls last,d.thoi_diem_tao desc nulls last,d.ma_don_thuoc desc`,record.ma_ho_so);
+        order by d.thoi_diem_tao desc nulls last,d.ma_don_thuoc desc`,record.ma_ho_so);
     }
     if(kind==='lab-catalog'){
       check(actor.role==='doctor'&&record.assigned_doctor_id===actor.id,1009);
@@ -39,7 +39,8 @@ export async function nativeOrders(c:Context){
         left join ketquacanlamsang r on r.ma_ket_qua_can_lam_sang=i.ma_ket_qua_can_lam_sang
         left join ketquacanlamsangcap cap on cap.ma_ket_qua_can_lam_sang=r.ma_ket_qua_can_lam_sang
         left join ketquacanlamsangman man on man.ma_ket_qua_can_lam_sang=r.ma_ket_qua_can_lam_sang
-        where p.ma_ho_so=$1 and ${visibleNativeLab} order by coalesce((to_jsonb(c)->>'thoi_diem_chi_dinh')::timestamptz,(to_jsonb(c)->>'thoi_diem_tao')::timestamptz) desc nulls last,c.ma_chi_dinh desc,i.ma_chi_tiet`,[record.ma_ho_so]);
+        where p.ma_ho_so=$1 and ${visibleNativeLab}
+        order by (to_jsonb(c)->>'thoi_diem_tao')::timestamptz desc nulls last,c.ma_chi_dinh desc,i.ma_chi_tiet`,[record.ma_ho_so]);
       return rows.map(labResultRow);
     }
     fail(9992);

@@ -30,6 +30,7 @@ test('assigned doctor can safely reclassify a native record and its visit', {ski
   await db.exec(related.join('\n'));
   await db.exec(`
     alter table hosobenhan add column ma_mau_ban_dau bigint;
+    alter table hosobenhan add constraint ck_hoso_mau_ban_dau check ((loai_benh_an='TUY_CHINH')=(ma_mau_ban_dau is not null));
     alter table phienkham add column ma_mau bigint;
     create table taikhoan(ma_tai_khoan bigint primary key,ma_nguoi bigint);
     create table nguoi(ma_nguoi bigint primary key);
@@ -45,12 +46,12 @@ test('assigned doctor can safely reclassify a native record and its visit', {ski
     insert into hosobenhan(ma_ho_so,ma_benh_nhan,loai_benh_an,trang_thai,ma_mau_ban_dau) values
       (211,80,'TUY_CHINH','in_progress',42),
       (212,80,'TUY_CHINH','completed',42),
-      (213,80,'CAP','in_progress',42),
-      (214,80,'MAN','in_progress',42),
-      (215,80,'CAP','in_progress',42),
-      (216,80,'CAP','in_progress',42);
+      (213,80,'CAP','in_progress',null),
+      (214,80,'MAN','in_progress',null),
+      (215,80,'CAP','in_progress',null),
+      (216,80,'CAP','in_progress',null);
     insert into phienkham(ma_phien_kham,ma_ho_so,ma_bac_si,loai_benh_an,ngay_kham,lan_kham_thu,ma_mau,dan_do) values
-      (311,211,30,'TUY_CHINH',current_date,1,42,'Giữ nguyên'),
+      (311,211,30,'TUY_CHINH',current_date,1,null,'Giữ nguyên'),
       (312,212,30,'TUY_CHINH',current_date,1,42,null),
       (313,213,30,'CAP',current_date,1,42,null),
       (314,214,30,'MAN',current_date,1,42,null),
@@ -81,7 +82,7 @@ test('assigned doctor can safely reclassify a native record and its visit', {ski
      f.ma_phieu,s.ma_ho_so as chronic_record,v.ma_phien_kham as chronic_visit
      from hosobenhan h join phienkham p using(ma_ho_so) join phieutraloi f using(ma_phien_kham)
      join benhanmaydayman s on s.ma_ho_so=h.ma_ho_so join phienkhamman v using(ma_phien_kham)
-     where h.ma_ho_so=211`)).rows,[{loai_benh_an:'MAN',visit_kind:'MAN',ma_mau_ban_dau:42,ma_mau:42,dan_do:'Giữ nguyên',ma_phieu:411,chronic_record:211,chronic_visit:311}]);
+     where h.ma_ho_so=211`)).rows,[{loai_benh_an:'MAN',visit_kind:'MAN',ma_mau_ban_dau:null,ma_mau:42,dan_do:'Giữ nguyên',ma_phieu:411,chronic_record:211,chronic_visit:311}]);
    await assert.rejects(call(211,'TUY_CHINH','CAP'),{code:1010,data:{record_type_conflict:'stale_record'}});
    assert.deepEqual(await call(211,'MAN','MAN'),{medical_record_id:211,record_type:'MAN'});
   });

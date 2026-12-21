@@ -15,13 +15,14 @@ const patient={user_id:8,role_key:'patient',role_id:4,full_name:'Bệnh nhân M�
 try {
  for(const [actor,width] of [[doctor,1440],[doctor,390],[nurse,1440],[patient,390]]){
   const page=await browser.newPage({viewport:{width,height:950}});
+  const kind=width===1440?'CAP':'MAN';
   const problems=[], intakePosts=[], clinicalPosts=[];
   page.on('pageerror',err=>problems.push(err.message));
   let accepted=false, saved=false, conflict=actor===doctor, rejectEncounter=actor===doctor;
   const sections=[{section_id:1,title:'Phần chuyên môn',questions:[
     {question_id:'Q_CLINICAL',question_text:'Ghi chú bác sĩ',type_question:'text',is_required:true,options:[]},
   ]}];
-  const record=()=>({record_type:'MAN',medical_record_id:211,patient_id:8,patient_name:'Bệnh nhân Mẫu',
+  const record=()=>({record_type:kind,medical_record_id:211,patient_id:8,patient_name:'Bệnh nhân Mẫu',
     assigned_doctor_id:accepted?3:null,status:accepted?'in_progress':'pending',template_id:'MAU'});
   await page.route('**/api/**',async route=>{
    const u=new URL(route.request().url()), method=route.request().method();
@@ -74,7 +75,7 @@ try {
   const quickAccept=page.getByLabel('Tiếp nhận và điền phần chuyên môn',{exact:true});
   if(actor===doctor){
    assert(!await quickAccept.isChecked(),'classic flow is the default');
-   await page.selectOption('#native-record-type','MAN');
+   await page.selectOption('#native-record-type',kind);
    assert(await page.locator('#native-template-field').isHidden());
    await quickAccept.check();
    await page.selectOption('#native-visit-type','DA_TUNG_KHAM');
@@ -97,7 +98,7 @@ try {
    await page.locator('#ea-Q_CLINICAL').fill('Đã ghi chuyên môn');
    await page.getByRole('button',{name:'Lưu câu trả lời theo mẫu'}).click();
    await page.getByText('Đã ghi chuyên môn',{exact:true}).waitFor();
-   const expected={patient_id:8,patient_phone:'0900000008',record_type:'MAN',template_id:'MAU',template_version:102,
+   const expected={patient_id:8,patient_phone:'0900000008',record_type:kind,template_id:'MAU',template_version:102,
     screening_version:9,screening_answers:{Q_INTAKE:'Khai báo'},visit_type:'DA_TUNG_KHAM',accept_and_edit:true};
    assert.deepEqual(intakePosts,[expected,expected,expected]);
    assert.deepEqual(clinicalPosts,[{answers:[{question_id:'Q_CLINICAL',answer_text:'Đã ghi chuyên môn'}]}]);

@@ -75,8 +75,10 @@ for (const native of [true,false]) test((native?'native':'compatibility')+' inbo
  });
  await t.test('an older specified active Rx is returned, never another chart or a cancelled Rx',async()=>{
   await db.exec(`insert into donthuoc(ma_don_thuoc,ma_ho_so,ma_phien_kham,created_by,trang_thai_don) values(970,101,3001,30,'DANG_DIEU_TRI'),(971,101,3001,30,'HUY'),(972,102,3002,30,'DANG_DIEU_TRI'),(973,101,3001,30,'DANG_DIEU_TRI')`);
+  await db.exec(`update donthuoc set ngay_ke_don='2025-01-01',thoi_diem_tao=now()+interval '1 hour' where ma_don_thuoc=973`);
   const rx=(q={},rid=101)=>call(patient,'GET','prescriptions/'+rid,q);
-  assert.equal((await rx()).prescription_id,973);
+  assert.equal((await rx()).prescription_id,973); // a newer entry can have a backdated prescription date
+  assert.equal((await rx({history:'1'})).items[0].prescription_id,973);
   assert.deepEqual(Object.keys(await rx({prescription_id:'970'})).sort(),Object.keys(await rx()).sort());
   assert.equal((await rx({prescription_id:'970'})).prescription_id,970);
   assert.deepEqual(await rx({prescription_id:'971'}),{}); assert.deepEqual(await rx({prescription_id:'972'}),{});

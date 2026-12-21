@@ -29,7 +29,7 @@ for (const native of [true,false]) test(`scoped live search, ${native?'native':'
     create table taikhoan(ma_tai_khoan int,ma_nguoi int,ma_vai_tro int default 1,deleted_at timestamp,trang_thai_hoat_dong bool default true,thoi_diem_tao timestamptz);
     create table benhnhan(ma_benh_nhan int,ma_his text);
     create table nhanvien(ma_nhan_vien int,ma_chi_nhanh int);
-    create table maubieu(ma_mau int, ma_code text);
+    create table maubieu(ma_mau int, ma_code text,ten_mau text);
     create table phieutraloi(ma_ho_so int,ma_nguoi_tra_loi int,loai_mau text,ma_phieu int,thoi_diem_nop timestamptz,ma_mau int);
     create table cautraloi(ma_cau_tra_loi int,ma_phieu int,ma_cau_hoi int,ma_lua_chon int);
     create table cauhoi(ma_cau_hoi int,ma_mau int,ma_code text,loai_cau_hoi text);
@@ -42,7 +42,7 @@ for (const native of [true,false]) test(`scoped live search, ${native?'native':'
     update taikhoan set thoi_diem_tao=case ma_tai_khoan when 81 then '2026-02-01'::timestamptz when 84 then '2026-01-01'::timestamptz else null end;
     insert into benhnhan values(801,'HIS-FOO'),(802,'HIS-HIDDEN'),(803,'HIS-NEW'),(804,'HIS-VISIBLE');
     insert into nhanvien values(401,1),(402,2);
-    insert into maubieu values(1,'MAU-CAP'),(2,'MAU-MAN');
+    insert into maubieu(ma_mau,ma_code) values(1,'MAU-CAP'),(2,'MAU-MAN');
     insert into hosobenhan(ma_ho_so,ma_benh_nhan,loai_benh_an,trang_thai,ma_mau_ban_dau,thoi_diem_kham_lan_dau) values
       (1,801,'CAP','completed',1,'2020-01-01'),(217,804,'MAN','completed',2,'2020-02-01'),(600,802,'MAN','in_progress',2,'2020-03-01');
     insert into phienkham(ma_phien_kham,ma_ho_so,ma_bac_si,lan_kham_thu) values (31,1,401,1),(32,217,401,1),(33,600,402,1);
@@ -103,6 +103,33 @@ for (const native of [true,false]) test(`scoped live search, ${native?'native':'
         } finally {await db.exec('alter table native_intakes_unavailable rename to phieutraloi')}
       }
    });
+   await t.test('native identity order wins over submission and visit dates across queue pages and histories',async()=>{
+      await db.exec(`insert into hosobenhan(ma_ho_so,ma_benh_nhan,loai_benh_an,trang_thai,ma_mau_ban_dau,thoi_diem_kham_lan_dau) values
+        (1201,801,'CAP','in_progress',1,'2025-04-11'),
+        (1202,801,'CAP','in_progress',1,'2025-04-01'),
+        (1203,801,'CAP','draft',1,null);
+        insert into phienkham (ma_phien_kham,ma_ho_so,ma_bac_si,lan_kham_thu) values (2101,1201,401,1),(2102,1202,401,1),(2103,1203,401,1);
+        insert into phieutraloi(ma_ho_so,ma_phieu,loai_mau,thoi_diem_nop) values (1201,2401,'PHAN_LOAI','2025-04-14T01:00:00Z');
+        ${native?'':"update hosobenhan set assigned_doctor_id=41,created_at=thoi_diem_kham_lan_dau where ma_ho_so between 1201 and 1203;"}
+      `);
+      try {
+        const q={patient_id:81,limit:2};
+        const first=await rec(doctor,q), second=await rec(doctor,{...q,page:2});
+        assert.equal(Number(first.total),4);
+        assert.deepEqual(recordIds(first),native?[1203,1202]:[1201,1202]);
+        assert.deepEqual(recordIds(second),native?[1201,1]:[1,1203]);
+        assert.deepEqual(recordIds(await rec(doctor,{...q,sort:'oldest',page:2})),native?[1202,1203]:[1201,1203]);
+        for(const actor of [patient,doctor,nurse,admin])
+          assert.deepEqual((await own(81,{},actor)).map(r=>Number(r.medical_record_id)),native?[1203,1202,1201,1]:[1201,1202,1,1203]);
+        const dated=await rec(doctor,{...q,submitted_from:'2025-04-14',submitted_to:'2025-04-14'});
+        assert.deepEqual(recordIds(dated),[1201]);
+        assert.equal(dated.submitted_range_applied,true);
+      } finally {
+        await db.exec(`delete from phieutraloi where ma_ho_so between 1201 and 1203;
+          delete from phienkham where ma_ho_so between 1201 and 1203;
+          delete from hosobenhan where ma_ho_so between 1201 and 1203;`);
+      }
+   });
    await t.test('patient directory sorts all authorized matches without exposing registration metadata',async()=>{
       const newest=await pat({sort:'newest',limit:1});
       assert.deepEqual(patientIds(newest),[81]);
@@ -157,7 +184,7 @@ for (const native of [true,false]) test(`scoped live search, ${native?'native':'
       `);
       if(native)await db.exec(`
         create table chidinhcanlamsang(ma_chi_dinh int,ma_phien_kham int,trang_thai text,
-          thoi_diem_chi_dinh timestamptz,ghi_chu text,muc_do_uu_tien text,ly_do_chi_dinh text, ma_bac_si int);
+          thoi_diem_chi_dinh timestamptz,thoi_diem_tao timestamptz,ghi_chu text,muc_do_uu_tien text,ly_do_chi_dinh text, ma_bac_si int);
         create table chitietchidinhcanlamsang(ma_chi_tiet int,ma_chi_dinh int,ma_can_lam_sang text,
           trang_thai text,ma_ket_qua_can_lam_sang int,ghi_chu text,thoi_diem_co_ket_qua timestamptz);
         create table danhmuccanlamsang(ma_can_lam_sang text,ten text,cot_ket_qua text[],nhom text);
@@ -172,8 +199,8 @@ for (const native of [true,false]) test(`scoped live search, ${native?'native':'
           (101,101,'MO_PHONG','CHO_KET_QUA'),(102,102,'MO_PHONG','CHO_KET_QUA'),(103,103,'MO_PHONG','CHO_KET_QUA'),
           (600,600,'MO_PHONG','CHO_KET_QUA'),(905,905,'MO_PHONG','CHO_KET_QUA'),(902,902,'MO_PHONG','CHO_KET_QUA'),
           (912,912,'MO_PHONG','HUY');
-        update chidinhcanlamsang set thoi_diem_chi_dinh='2020-01-01T17:00:00Z' where ma_chi_dinh in (101,102);
-        update chidinhcanlamsang set thoi_diem_chi_dinh='2020-02-01T16:59:59Z' where ma_chi_dinh=103;
+        update chidinhcanlamsang set thoi_diem_chi_dinh='2020-01-01T17:00:00Z',thoi_diem_tao='2020-01-01T17:00:00Z' where ma_chi_dinh in (101,102);
+        update chidinhcanlamsang set thoi_diem_chi_dinh='2020-02-01T16:59:59Z',thoi_diem_tao='2020-02-01T16:59:59Z' where ma_chi_dinh=103;
         insert into ketquacanlamsang values(43,'0');
         update danhmuccanlamsang set cot_ket_qua=array['ketquacanlamsang.can_lam_sang_khac_ghi_chu'];
         update chitietchidinhcanlamsang set trang_thai='CO_KET_QUA',ma_ket_qua_can_lam_sang=43 where ma_chi_tiet=101;
@@ -222,7 +249,7 @@ for (const native of [true,false]) test(`scoped live search, ${native?'native':'
       // IDs and displayed clinic dates do not replace the full entry timestamp.
       await db.exec(`update donthuoc set thoi_diem_tao='2020-01-02T01:00:00Z' where ma_don_thuoc=11;
         update donthuoc set ngay_ke_don='2019-01-01' where ma_don_thuoc=41;
-        ${native?"update chidinhcanlamsang set thoi_diem_chi_dinh='2020-01-02T01:00:00Z' where ma_chi_dinh=101;":
+        ${native?"update chidinhcanlamsang set thoi_diem_tao='2020-01-02T01:00:00Z' where ma_chi_dinh=101; update chidinhcanlamsang set thoi_diem_chi_dinh='2019-01-01T12:00:00Z' where ma_chi_dinh=103;":
         "update lab_requests set created_at='2020-01-02T01:00:00Z' where id=101;"}`);
       for(const [kind,idOf,expected] of [
         ['prescriptions','prescription_id',[41,11,12]],['labs','id',[103,101,102]]]){
@@ -234,6 +261,12 @@ for (const native of [true,false]) test(`scoped live search, ${native?'native':'
       if(native){
         const grouped=await feed(patient,{kind:'labs',group:'request',limit:1,page:2});
         assert.equal(Number(grouped.items[0].lab_request_id),101);
+        const labId = row => Number(row.lab_request_id);
+        const byClinicalDate = await feed(patient,{kind:'labs',group:'request',date_from:'2019-01-01',date_to:'2019-01-01'});
+        assert.deepEqual(byClinicalDate.items.map(labId),[103]);
+        assert.equal(String(byClinicalDate.items[0].ordered_on).slice(0,10),'2019-01-01');
+        const recordLabs=(await history('lab-results',1)).map(labId);
+        assert.deepEqual(recordLabs,[101,102]); // same shown date; newest creation first despite lower ID
         assert.equal((await feed(patient,{kind:'prescriptions',date_from:'2019-01-01',date_to:'2019-01-01'})).items[0].prescription_id,41);
       }
       const states=await feed(patient,{kind:'labs',status:'pending'});
@@ -270,6 +303,20 @@ for (const native of [true,false]) test(`scoped live search, ${native?'native':'
       assert.deepEqual(await history('lab-results',906),[]);
       assert.deepEqual(await history('lab-results',902),[]);
       assert.deepEqual((await own(81)).map(r=>Number(r.medical_record_id)),[906,904,903,902,901,1]);
+      if(native){
+        // Older deployments may not expose a separate creation timestamp; do not substitute the clinical date.
+        await db.exec(`alter table chidinhcanlamsang drop column thoi_diem_tao;
+          insert into chitietchidinhcanlamsang(ma_chi_tiet,ma_chi_dinh,ma_can_lam_sang,trang_thai)
+            values(42,102,'MO_PHONG','CHO_KET_QUA')`);
+        const ids=(order,field='id')=>order.items.map(row=>Number(row[field]));
+        assert.deepEqual(ids(await feed(patient,{kind:'labs',limit:2})),[103,42]);
+        assert.deepEqual(ids(await feed(patient,{kind:'labs',limit:2,page:2})),[102,101]);
+        assert.deepEqual(ids(await feed(patient,{kind:'labs',sort:'oldest'})),[101,42,102,103]);
+        const grouped=await feed(patient,{kind:'labs',group:'request'});
+        assert.deepEqual(ids(grouped,'lab_request_id'),[103,102,101]);
+        assert.deepEqual(grouped.items[1].items.map(i=>Number(i.id)),[42,102]);
+        assert.deepEqual((await history('lab-results',1)).map(row=>Number(row.id)),[42,102,101]);
+      }
 
    });
  } finally {pool.query=original;await db.close();}

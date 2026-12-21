@@ -18,7 +18,3 @@ export function newestCreatedRows(rows, stamp = row => row.created_at, id = row 
     return a.id === null ? b.id === null ? 0 : 1 : -1;
   }).map(entry => entry.row);
 }
-
-export const newestRecordRows = rows => newestCreatedRows(
-  rows, row => row.created_at || row.intake_submitted_at, row => row.medical_record_id,
-);

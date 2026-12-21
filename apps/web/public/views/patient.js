@@ -1,4 +1,4 @@
-import {newestCreatedRows,newestRecordRows} from '../list-order.js';
+import {newestCreatedRows} from '../list-order.js';
 import {openAuthImageViewer} from './image-viewer.js';
 import {searchFoldButton,searchFoldPanel,bindSearchFold} from '../search-fold.js';
 import {bindPageJump, paginationControls} from '../page-jump.js';
@@ -227,7 +227,7 @@ export async function renderPatientOverviewView(root) {
     apiRequest('/api/uas7-scores/week/'+encodeURIComponent(owner.id)+'?start_date='+encodeURIComponent(startDate)),
   ]);
   if (!marker.isConnected || owner!==appState.user) return;
-  const records=recordsResult.ok && Array.isArray(recordsResult.data)?newestRecordRows(recordsResult.data):null;
+  const records=recordsResult.ok && Array.isArray(recordsResult.data)?recordsResult.data:null;
   const week=weekResult.ok && weekResult.data && !Array.isArray(weekResult.data)?buildUas7WeekModel(startDate,weekResult.data):null;
   const shortcuts=[['records','record','Hồ sơ của tôi','Xem lần khám, đơn thuốc và dặn dò.'],['lesions','photos','Theo dõi tổn thương','Ghi lại thay đổi trên da bằng ảnh.'],['intake','plus','Gửi phiếu khám','Gửi thông tin trước khi được tiếp nhận.']];
   const retry='<button type="button" class="btn btn-outline btn-sm" data-ps-retry>Thử lại</button>';
@@ -377,7 +377,9 @@ export async function renderPatientRecordsView(root) {
       const date=r=>r.exam_date||r.exam_started_at;
       const sortDate=r=>r.exam_started_at||r.exam_date||r.intake_submitted_at||r.created_at;
       const matching = allRecords.filter(r => (statusFilter==='all'||r.status===statusFilter) && dateInRange(date(r),cache.dateRange)&&matchesCareRecord(r, keyword));
-      const filtered = sortBy==='default'?newestRecordRows(matching):sortPatientRows(matching,sortBy,sortDate,recordTitle);
+      // Keep the API's creation order: native clinical timestamps describe
+      // submission or examination, not when the chart was created.
+      const filtered = sortBy==='default'?matching:sortPatientRows(matching,sortBy,sortDate,recordTitle);
       const total = filtered.length, totalPages = Math.max(1, Math.ceil(total / PAGE_LIMIT));
       cache.page = Math.max(1, Math.min(cache.page, totalPages));
       const pageItems = filtered.slice((cache.page - 1) * PAGE_LIMIT, cache.page * PAGE_LIMIT);

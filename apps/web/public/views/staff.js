@@ -1,4 +1,3 @@
-import {newestRecordRows} from '../list-order.js';
 import {bindPageJump, paginationControls} from '../page-jump.js';
 import {bindSearchFold, searchFoldButton, searchFoldPanel} from '../search-fold.js';
 import {bindSearchInput, createLiveSearch, matchesSearch, preserveSearchFocus, searchSpinner} from '../live-search.js';
@@ -605,7 +604,7 @@ export async function renderPatientSearchView(root, { forceReadback = false } = 
       drawPatientDetail();
       return;
     }
-    const records = newestRecordRows(res.data.filter(record => record.patient_id == null || String(record.patient_id) === id));
+    const records = res.data.filter(record => record.patient_id == null || String(record.patient_id) === id);
     Object.assign(selection,{state:'ready',records});
     drawPatientDetail();
     const latest = records[0];
@@ -987,8 +986,8 @@ export async function renderPatientHistoryView(root, patientId) {
   // Doctors and nurses see the same patient chart (overview + history).
   const doctorHistory = ['doctor', 'nurse'].includes(appState.user.role);
   const adminHistory = appState.user.role === 'admin';
-  const historyDate = adminHistory ? r => r.created_at : visitTime;
-  const latestRecord = newestRecordRows(items)[0];
+  // The scoped history endpoint already sorts by chart creation.
+  const latestRecord = items[0];
   const historyInitials = patientName.trim().split(/\s+/).slice(-2).map(x=>Array.from(x)[0]||'').join('').toLocaleUpperCase('vi');
   const cache = appState.viewCache.patientSearch;
   if (cache.history?.patientId !== patientId) cache.history = {patientId,page:1};
@@ -1019,7 +1018,9 @@ export async function renderPatientHistoryView(root, patientId) {
       return;
     }
     const matching=items.filter(r=>dateInRange(r.exam_date||r.exam_started_at,cache.history.dateRange)&&matchesSearch(cache.history.keyword,formatRecordCode(r.medical_record_id),r.medical_record_id,r.template_id,r.template_name,r.assigned_doctor_name,statusLabel(r.status),examDetails(r)));
-    const filtered=!cache.history.sort||cache.history.sort==='default'?newestRecordRows(matching):sortPatientRows(matching,cache.history.sort,historyDate);
+    const sort=cache.history.sort||'default';
+    const filtered=sort==='default'?matching:adminHistory&&appState.nativeSchema?[...matching].reverse()
+      :sortPatientRows(matching,sort,adminHistory?r=>r.created_at:visitTime);
     const page = listPage(filtered,cache.history.page,6);
     cache.history.page = page.current;
     count.textContent=` (${filtered.length})`;

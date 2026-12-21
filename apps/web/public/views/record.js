@@ -106,6 +106,8 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
   let prescriptionFixture = null;
   let prescriptionSubmittedLocal = null; // In-memory confirmation right after POST /api/prescriptions
   let uas7WeekApi = null;
+  let uas7History = [];
+  let uas7Error = '';
   let lesionRange={}, lesionSearchOpen=false, lesionSort='newest';
   let lesionEpisodes = [];
   let lesionError = '';
@@ -184,7 +186,7 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
     record = recRes.data;
     if(appState.nativeSchema && record.record_type!=='MAN'){
       // A doctor may have just changed the type. Do not retain a previous chronic week's data.
-      uas7WeekApi=null;lesionEpisodes=[];lesionError='';
+      uas7WeekApi=null;uas7History=[];uas7Error='';lesionEpisodes=[];lesionError='';
     }
     recordTabDataLoaded = false;
     summary = sumRes?.ok ? sumRes.data : record;
@@ -225,13 +227,17 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
       imageError = res.ok ? '' : res.message || 'Không tải được ảnh hồ sơ.';
     };
     const loadScores = async () => {
-      const startDate = noticeWeekStart || appState.viewCache.uas7.startDate || formatDateOffset(-3);
+      const startDate = noticeWeekStart || appState.viewCache.uas7.startDate || formatDateOffset(-6);
       noticeWeekStart = null;
       appState.viewCache.uas7.startDate = startDate;
-      const res = await apiRequest(
-        `/api/uas7-scores/week/${encodeURIComponent(record.patient_id)}?start_date=${encodeURIComponent(startDate)}&medical_record_id=${key}`
-      );
+      const pid = encodeURIComponent(record.patient_id);
+      const [res, histRes] = await Promise.all([
+        apiRequest(`/api/uas7-scores/week/${pid}?start_date=${encodeURIComponent(startDate)}&medical_record_id=${key}`),
+        apiRequest(`/api/uas7-scores/patient/${pid}?medical_record_id=${key}`),
+      ]);
       uas7WeekApi = res.ok ? res.data : null;
+      uas7Error = res.ok ? '' : res.message || 'Không tải được dữ liệu UAS7.';
+      uas7History = histRes.ok && Array.isArray(histRes.data) ? histRes.data : [];
     };
     const loadLesions = async () => {
       const epPath =
@@ -1106,13 +1112,14 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
         </div>
       `;
     } else if (activeTab === 'uas7') {
-      const startDate = appState.viewCache.uas7.startDate || formatDateOffset(-3);
+      const startDate = appState.viewCache.uas7.startDate || formatDateOffset(-6);
       const addScore = perms.canScore ? '<button type="button" id="btn-rec-uas-add" class="btn btn-primary btn-sm">Ghi điểm UAS7</button>' : '';
       if (!eligibleTracking) {
         tabBodyHtml = `<div class="card"><div class="card-header"><h2 class="card-title">UAS7</h2>${addScore}</div>
           ${trackingNotice('Nhật ký UAS7')}</div>`;
       } else {
         const w = buildUas7WeekModel(startDate, uas7WeekApi);
+        const recentRows = uas7History.slice(0, 7);
         tabBodyHtml = `
           <div class="card">
             <div class="card-header">
@@ -1125,7 +1132,26 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
                 <input id="rec-uas-start" type="date" max="${escapeHtml(formatDateOffset(0))}" value="${escapeHtml(w.startDate)}" />
               </div>
             </div>
-            <div id="rec-uas-results" ${related?.tab==='uas7'?'data-notification-target tabindex="-1"':''}>${uas7WeekApi?paintRecordWeek(w):'<div class="empty-state">Chưa tải được tuần này. Chọn ngày đầu tuần để thử lại.</div>'}</div>
+            <div id="rec-uas-results" ${related?.tab==='uas7'?'data-notification-target tabindex="-1"':''}>${uas7WeekApi?paintRecordWeek(w):`<div class="inline-notice notice-danger" role="alert">${escapeHtml(uas7Error || 'Chưa tải được tuần này. Chọn ngày đầu tuần để thử lại.')}</div>`}</div>
+            ${recentRows.length ? `
+              <div style="margin-top:16px;">
+                <h3 style="margin:0 0 8px; font-size:0.95rem;">Lịch sử ghi điểm gần đây (${uas7History.length} ngày)</h3>
+                <div class="card-list">
+                  ${recentRows.map((entry) => {
+                    const day = String(entry.score_date || '').slice(0, 10);
+                    return `
+                      <div class="list-card" style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+                        <div>
+                          <strong class="mono">${escapeHtml(day)}</strong>
+                          <div class="muted">Tổng: <strong>${escapeHtml(entry.daily_score)}</strong> · Ngứa: ${escapeHtml(entry.iss7)} · Sẩn phù: ${escapeHtml(entry.hss7)}${entry.medical_record_id ? ` · ${escapeHtml(formatRecordCode(entry.medical_record_id))}` : ''}</div>
+                        </div>
+                        <button type="button" class="btn btn-outline btn-sm" data-rec-uas-jump="${escapeHtml(day)}">Xem tuần này</button>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+            ` : ''}
           </div>
         `;
       }
@@ -1868,6 +1894,15 @@ export async function renderClinicalRecordView(root, recordId, isCurrent = () =>
         return;
       }
       void recordWeekSearch.schedule({start,box});
+    });
+    root.querySelectorAll('[data-rec-uas-jump]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = btn.getAttribute('data-rec-uas-jump');
+        const box = root.querySelector('#rec-uas-results');
+        if (!target || !box) return;
+        if (recordWeekStart) recordWeekStart.value = target;
+        void recordWeekSearch.schedule({ start: target, box }, { immediate: true });
+      });
     });
     bindSearchFold(root,'rec-lesions',{onToggle:open=>{lesionSearchOpen=open;}});
     root.querySelector('#rec-lesion-sort')?.addEventListener('change',event=>{

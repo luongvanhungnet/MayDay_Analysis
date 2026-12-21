@@ -234,21 +234,22 @@ async function scores(c:Context){
  const today=uas7ClinicDate();
  const start=q.start_date?dateString(q.start_date,today):null;
  const active=native?`trang_thai_ngay='HOP_LE' and not exists(select 1 from hosobenhan h where h.ma_ho_so=ma_ho_so_man and h.trang_thai='cancelled')`:'archived_at is null';
+ if(q.medical_record_id!=null){
+  const requested=id(q.medical_record_id)
+  const rec=native?await nativeRecord(a,requested):await record(c,requested)
+  check(Number(rec.ma_benh_nhan)===Number(owner.ma_nguoi),1009)
+ }
  const rawItems=(await sql('select '+fields+' from nhatkyuashangngay where ma_benh_nhan=$1 and '+active+' '+(k==='week'?'and ngay_cham_diem between coalesce($2::date,$3::date-6) and coalesce($2::date+6,$3::date)':'')+' order by '+(k==='week'?'ngay_cham_diem desc,ma_nhat_ky_uas desc':'ma_nhat_ky_uas desc'),k==='week'?[owner.ma_nguoi,start,today]:[owner.ma_nguoi])).map(row=>({...row,patient_id:String(v)}))
  let items=rawItems
  if(a.role==='doctor'||a.role==='nurse'){
   const scoped:any[]=[]
   for(const row of rawItems){
    if(native){
-    if(row.medical_record_id==null)continue;
+    if(row.medical_record_id==null){scoped.push(row);continue;}
     try{await nativeRecord(a,id(row.medical_record_id));scoped.push(row)}catch(e:any){if(![1009,9992].includes(e.code))throw e}
    }else if(await isRecordIdInStaffScope(a,row.medical_record_id,owner.ma_nguoi))scoped.push(row)
   }
   items=scoped
- }
- if(q.medical_record_id!=null){
-  const requested=id(q.medical_record_id)
-  items=items.filter(row=>Number(row.medical_record_id)===requested)
  }
  if(k==='patient')return items
  const total=items.reduce((s,x)=>s+Number(x.daily_score),0)

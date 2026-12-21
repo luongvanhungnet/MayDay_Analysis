@@ -116,7 +116,8 @@ export async function renderStaffQueueView(root) {
   const user = appState.user;
   const isAdmin = user.role === 'admin';
   const isDoctor = user.role === 'doctor';
-  const usesStatusFilters = isAdmin || isDoctor;
+  // Nurses share the doctor/admin workspace: same status chips, table and paging.
+  const usesStatusFilters = isAdmin || isDoctor || user.role === 'nurse';
   const cache = appState.viewCache[isAdmin ? 'adminQueue' : isDoctor ? 'doctorQueue' : 'queue'];
   const PAGE_LIMIT = usesStatusFilters ? 10 : 6;
   const queueOrigin = {type: 'queue', label: 'Quay lại hàng đợi', path: '/staff/queue'};
@@ -982,7 +983,8 @@ export async function renderPatientHistoryView(root, patientId) {
   const items = Array.isArray(res.data) ? res.data : [];
   const matchedPatient = appState.viewCache.patientSearch.results?.items.find(p => String(p.patient_id)===String(patientId));
   const patientName = items[0]?.patient_name || matchedPatient?.full_name || `Bệnh nhân #${patientId}`;
-  const doctorHistory = appState.user.role === 'doctor';
+  // Doctors and nurses see the same patient chart (overview + history).
+  const doctorHistory = ['doctor', 'nurse'].includes(appState.user.role);
   const adminHistory = appState.user.role === 'admin';
   const historyDate = adminHistory ? r => r.created_at : visitTime;
   const latestRecord = sortPatientRows(items,'newest',historyDate)[0];

@@ -40,7 +40,8 @@ try{
   await pg.goto(base+'/login');await pg.fill('#login-phone',actor.phone);await pg.fill('#login-password','LocalOnly!1234');await pg.click('#btn-login-submit');
   for(const kind of ['labs','prescriptions']){
    await pg.locator('[data-nav-path="/care/'+kind+'"]').first().evaluate(el=>el.click());
-   const split=role===2, rows=pg.locator(split?'[data-ot-select]':'.ot-order');
+   // Doctors, nurses and patients all use the split tracking view now.
+   const split=true, rows=pg.locator(split?'[data-ot-select]':'.ot-order');
    await rows.nth(1).waitFor();
    assert.equal(await rows.count(),2);
    if(split){
@@ -55,7 +56,7 @@ try{
     assert.equal(await rows.nth(1).getAttribute('aria-pressed'),'true');
     assert.equal(await pg.locator('.ot-order').count(),1);
    }
-   await pg.click('#ot-order-open');
+   if(!split)await pg.click('#ot-order-open');
    await pg.fill('#ot-date-from','2026-12-20');await pg.fill('#ot-date-to','2026-12-20');
    await pg.waitForFunction(selector=>document.querySelectorAll(selector).length===1,split?'[data-ot-select]':'.ot-order');
    if(split)assert.equal(await pg.locator('.ot-order').count(),0);
@@ -65,7 +66,8 @@ try{
    await pg.fill('#ot-date-from','');
    await rows.first().waitFor();
    assert(requestLog.some(q=>q.kind===kind&&q.date_from==='2026-12-20'&&q.date_to==='2026-12-20'&&q.page==='1'));
-   await pg.keyboard.press('Escape');await pg.click('#ot-clear-quick');
+   if(!split)await pg.keyboard.press('Escape');
+   await pg.click('#ot-clear-quick');
    await rows.nth(1).waitFor();
    if(split){
     await pg.fill('#ot-detail-query',kind==='labs'?'Xét nghiệm mẫu':'Tên thuốc mẫu');
@@ -74,7 +76,7 @@ try{
     assert.equal(await first.getAttribute('aria-pressed'),'true');
     if(kind==='labs')await pg.locator('#ot-detail').getByText('Chưa có kết quả được trả về cho mục xét nghiệm này.',{exact:true}).waitFor();
     else await pg.locator('#ot-detail').getByText('Hướng dẫn mẫu',{exact:true}).waitFor();
-    await pg.getByRole('button',{name:'Mở bệnh án',exact:true}).click();
+    await pg.getByRole('button',{name:role===8?'Mở hồ sơ khám':'Mở bệnh án',exact:true}).click();
     await pg.waitForURL(`**/records/5?tab=${kind}`);
     await pg.getByRole('button',{name:/Quay lại theo dõi/}).click();
     await pg.waitForURL(`**/care/${kind}`);

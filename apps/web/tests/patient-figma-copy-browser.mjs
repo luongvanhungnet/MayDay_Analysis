@@ -55,7 +55,7 @@ try {
   state='empty';await go('/patient/records');await pg.locator('#search-fold-pr-toggle').waitFor();await go('/patient/overview');await pg.locator('.ps-week').waitFor();assert.match(await pg.locator('.ps-week').innerText(),/Chưa có điểm/);
   state='error';await go('/patient/records');await pg.locator('#search-fold-pr-toggle').waitFor();await go('/patient/overview');await pg.getByText('Chưa tải được nhật ký 7 ngày gần nhất.').waitFor();
   state='partial';await pg.click('[data-ps-retry]');await pg.locator('.ps-week-day').first().waitFor();
-  await pg.click('[data-ps-route=uas]');await pg.locator('.ps-chart').waitFor();assert.equal(await pg.inputValue('#uas-week-start'),'2026-12-21');await pg.click('#btn-uas-log-today');
+  await pg.click('[data-ps-route=uas]');await pg.locator('.uas-chart').waitFor();assert.equal(await pg.inputValue('#uas-week-start'),'2026-12-21');await pg.click('#btn-uas-log-today');
   assert(await pg.getByRole('dialog').isVisible());assert.equal(await pg.locator('#uas-week-start').count(),1);
   await pg.locator('#uas-iss + .quick-inputs [data-quick-value="0"]').click();assert.equal(await pg.locator('#ps-daily-total').innerText(),'— / 6');
   await pg.locator('#uas-hss + .quick-inputs [data-quick-value="3"]').click();assert.equal(await pg.locator('#ps-daily-total').innerText(),'3 / 6');

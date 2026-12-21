@@ -19,6 +19,68 @@ const fileProblem=file=>file&&(file.size===0||file.size>10*1024*1024||!['image/p
 const chosenDate=value=>value?value+' 00:00:00':undefined;
 const createStepNames={episode:'đợt tổn thương',location:'vị trí cơ thể',attachment:'tệp ảnh',photo:'liên kết ảnh'};
 
+// Spec: an episode records its trigger context and the medicine taken around onset; DB keeps one context value.
+const CONTEXTS=['Sau ăn','Sau vận động','Sau dùng thuốc','Khi trời nóng','Khi trời lạnh','Khi căng thẳng','Chiều tối','Ban đêm'];
+const TIME_UNITS=[['hour','giờ'],['day','ngày'],['week','tuần'],['month','tháng'],['minute','phút']];
+const unitLabel=u=>(TIME_UNITS.find(([v])=>v===u)||[,u||''])[1];
+function contextOf(row){
+  let tag=row?.context_tags;
+  try{const parsed=typeof tag==='string'?JSON.parse(tag):tag;tag=Array.isArray(parsed)?parsed[0]:parsed;}catch{}
+  // Older rows may hold the label itself wrapped as JSON text.
+  try{const inner=typeof tag==='string'&&tag.startsWith('[')?JSON.parse(tag):null;if(Array.isArray(inner))tag=inner[0];}catch{}
+  if(tag==='other'||tag==='Khac')return {tag:'other',other:row?.context_other||''};
+  return {tag:tag?String(tag):'',other:''};
+}
+function contextText(row){const c=contextOf(row);return c.tag==='other'?c.other:c.tag;}
+function medicationText(row){
+  if(!row?.medication_name)return '';
+  return row.medication_name+(row.medication_taken_ago?` · dùng ${row.medication_taken_ago} ${unitLabel(row.medication_unit)} trước khi xuất hiện`:'');
+}
+function contextFields(row={}){
+  const c=contextOf(row),known=!c.tag||c.tag==='other'||CONTEXTS.includes(c.tag);
+  const choices=[['','Không rõ / không ghi'],...CONTEXTS.map(x=>[x,x]),...(known?[]:[[c.tag,c.tag]]),['other','Khác (ghi rõ)']];
+  return `<fieldset class="les-context"><legend>Hoàn cảnh và thuốc liên quan (tùy chọn)</legend>
+    <div class="field"><label for="ep-context">Hoàn cảnh xuất hiện</label><select id="ep-context">${options(choices,c.tag)}</select></div>
+    <div class="field" data-context-other ${c.tag==='other'?'':'hidden'}><label for="ep-context-other">Ghi rõ hoàn cảnh *</label><input id="ep-context-other" maxlength="255" value="${h(c.other)}"></div>
+    <div class="field"><label for="ep-med">Thuốc đã dùng gần thời điểm xuất hiện</label><input id="ep-med" maxlength="100" value="${h(row.medication_name)}" placeholder="Tên thuốc, nếu có"></div>
+    <div class="field les-med-ago"><label for="ep-med-ago">Dùng thuốc bao lâu trước khi xuất hiện</label>
+      <div><input id="ep-med-ago" type="number" min="0" max="9999" step="1" inputmode="numeric" value="${h(row.medication_taken_ago)}" aria-describedby="ep-med-ago-help">
+      <select id="ep-med-unit" aria-label="Đơn vị thời gian">${options(TIME_UNITS,row.medication_unit||'hour')}</select></div>
+      <small id="ep-med-ago-help">Bỏ trống nếu không nhớ.</small></div>
+  </fieldset>`;
+}
+function bindContextFields(form){
+  const sel=form.querySelector('#ep-context'),box=form.querySelector('[data-context-other]'),other=form.querySelector('#ep-context-other');
+  const sync=()=>{box.hidden=sel.value!=='other';other.required=sel.value==='other';};
+  sel.addEventListener('change',sync);sync();
+}
+// Returns [body fields, error message].
+function readContextFields(form){
+  const tag=form.querySelector('#ep-context').value,other=form.querySelector('#ep-context-other').value.trim();
+  const med=form.querySelector('#ep-med').value.trim(),ago=form.querySelector('#ep-med-ago').value.trim(),unit=form.querySelector('#ep-med-unit').value;
+  if(tag==='other'&&!other)return [null,'Ghi rõ hoàn cảnh xuất hiện.'];
+  if(ago&&!/^\d{1,4}$/.test(ago))return [null,'Thời gian dùng thuốc phải là số nguyên không âm.'];
+  if(ago&&!med)return [null,'Nhập tên thuốc trước khi ghi thời gian dùng thuốc.'];
+  if([other,med].some(v=>/[<>]/.test(v)))return [null,'Không dùng ký tự < hoặc > trong hoàn cảnh hoặc tên thuốc.'];
+  return [{context_tags:tag?JSON.stringify([tag]):null,context_other:tag==='other'?other:null,
+    medication_name:med||null,medication_taken_ago:ago||null,medication_unit:ago?unit:null},''];
+}
+const SCORE_FIELDS=[['itch_score','lp-itch','Ngứa',10],['pain_score','lp-pain','Đau',10],['burn_score','lp-burn','Bỏng rát',10],['hives_count','lp-hives','Số nốt sẩn',500]];
+function scoreFields(photo={}){
+  return `<fieldset class="les-scores"><legend>Điểm lâm sàng (tùy chọn)</legend><div class="les-score-grid">${SCORE_FIELDS.map(([key,id,label,max])=>
+    `<div class="field"><label for="${id}">${label} ${max===10?'(0–10)':'(số nốt)'}</label><input id="${id}" type="number" min="0" max="${max}" step="1" inputmode="numeric" value="${h(photo[key])}"></div>`).join('')}</div></fieldset>`;
+}
+function readScores(form){
+  const body={};
+  for(const [key,id,label,max] of SCORE_FIELDS){
+    const v=form.querySelector('#'+id).value.trim();
+    if(v==='')continue;
+    if(!/^\d+$/.test(v)||Number(v)>max)return [null,`${label} phải là số nguyên từ 0 đến ${max}.`];
+    body[key]=String(Number(v));
+  }
+  return [body,''];
+}
+const scoreText=p=>SCORE_FIELDS.filter(([key])=>p[key]!=null&&p[key]!=='').map(([key,,label])=>`${label} ${p[key]}`).join(' · ');
 const button=(id,label,primary=false)=>`<button type="button" class="btn ${primary?'btn-primary':'btn-outline'} btn-sm" id="${id}">${h(label)}</button>`;
 const note=msg=>`<p class="empty-state">${h(msg)}</p>`;
 const warn=msg=>`<p class="inline-notice notice-danger" role="alert">${h(msg)}</p>`;
@@ -72,10 +134,13 @@ export async function renderPatientLesionsView(root) {
   const act=(scope,id,fn)=>{const b=scope.querySelector('#'+id);if(b)b.onclick=ev=>fn(ev.currentTarget);};
   const episodeForm=(opener,e)=>submitDialog({title:'Sửa đợt tổn thương',opener,focus:'#ep-name',id:'btn-add-ep',save:'Lưu thay đổi',
     body:`<div class="field"><label for="ep-name">Tên đợt *</label><input required id="ep-name" maxlength="100" value="${h(e.name)}"></div>
-      <div class="field"><label for="ep-desc">Ghi chú</label><textarea id="ep-desc" maxlength="1000" rows="3">${h(e.description)}</textarea></div>`,
+      <div class="field"><label for="ep-desc">Ghi chú</label><textarea id="ep-desc" maxlength="1000" rows="3">${h(e.description)}</textarea></div>
+      ${appState.nativeSchema?contextFields(e):''}`,
+    onMount:f=>{if(appState.nativeSchema)bindContextFields(f);},
     submit:async f=>{
       const name=f.querySelector('#ep-name').value.trim();if(!name)return 'Nhập tên đợt tổn thương.';
       const body={name,description:f.querySelector('#ep-desc').value.trim()||null};
+      if(appState.nativeSchema){const [extra,error]=readContextFields(f);if(error)return error;Object.assign(body,extra);}
       const res=await req('/api/lesion-episodes/'+enc(e.episode_id),'PATCH',body);
       if(!res.ok)return res.message;if(!alive())return;
       episodes=episodes.map(x=>eq(x.episode_id,e.episode_id)?{...e,...body,...res.data}:x);
@@ -150,7 +215,7 @@ export async function renderPatientLesionsView(root) {
   function openCreate(opener){
     const prior=cache.createDraft;
     if(prior?.busy){showToast('Đang lưu ghi nhận. Vui lòng đợi phản hồi.');return;}
-    const draft=prior||{values:{record:String(writeRecords()[0]?.medical_record_id??''),name:'',date:'',desc:'',part:'',taken:'',milestone:'start'},file:null,skipPhoto:false,
+    const draft=prior||{values:{record:String(writeRecords()[0]?.medical_record_id??''),name:'',date:'',desc:'',part:'',taken:'',milestone:'start',extra:null},file:null,skipPhoto:false,
       knownEpisodes:new Set(episodes.map(row=>String(row.episode_id))),episode:null,location:null,attachment:null,photo:null,uncertain:'',busy:false,error:''};
     const v=draft.values;
     const owned=writeRecords();
@@ -169,6 +234,7 @@ export async function renderPatientLesionsView(root) {
           <div class="field"><label for="ep-create-part">Vùng cơ thể *</label><select id="ep-create-part" required>${bodyZoneOptions(v.part)}</select></div>
           <div class="field"><label for="ep-date">Ngày xuất hiện (tùy chọn)</label><input id="ep-date" type="date" max="${clinicDateKey()}" value="${h(v.date)}"></div>
           <div class="field"><label for="ep-desc">Ghi chú (tùy chọn)</label><textarea id="ep-desc" maxlength="1000" rows="2">${h(v.desc)}</textarea></div>
+          ${appState.nativeSchema?contextFields(v.extra||{}):''}
           <div class="field"><label for="ep-create-file">Ảnh ban đầu (tùy chọn)</label><input id="ep-create-file" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="ep-create-file-help">
             <small id="ep-create-file-help">JPEG, PNG hoặc WebP, tối đa 10 MiB.</small><small data-file-note></small></div>
           <div class="form-stack" data-photo-meta hidden>
@@ -187,6 +253,8 @@ export async function renderPatientLesionsView(root) {
         snapshot(form);
         if(!canWrite(v.record))return fail('Hồ sơ này không còn cho phép ghi nhận. Chọn một hồ sơ đang mở.');
         if(!v.name||/[<>]/.test(v.name))return fail('Nhập tên đợt hợp lệ, không dùng ký tự < hoặc >.');
+        let extra={};
+        if(appState.nativeSchema&&!draft.episode){const [fields,error]=readContextFields(form);if(error)return fail(error);extra=fields;v.extra=fields;}
         if(!draft.skipPhoto&&fileProblem(draft.file))return fail('Chọn ảnh JPEG, PNG hoặc WebP không rỗng, tối đa 10 MiB.');
         cache.createDraft=draft;draft.busy=true;draft.error='';paintControls();
         const escapeGuard=new AbortController();
@@ -196,7 +264,7 @@ export async function renderPatientLesionsView(root) {
         const canContinue=()=>alive()&&form.isConnected&&sameSession();
         try{
           let error=await saveCreateStep(draft,'episode','/api/lesion-episodes',{
-            medical_record_id:Number(v.record),name:v.name,description:v.desc||null,occurred_at:chosenDate(v.date)
+            medical_record_id:Number(v.record),name:v.name,description:v.desc||null,occurred_at:chosenDate(v.date),...extra
           },'episode_id');
           if(!sameSession())return true;
           if(draft.episode)rememberEpisode(draft.episode);
@@ -236,6 +304,7 @@ export async function renderPatientLesionsView(root) {
       }}],
       onMount:dialog=>{
         const form=mountedForm=dialog.querySelector('#les-create-form'),file=form.querySelector('#ep-create-file');
+        if(appState.nativeSchema)bindContextFields(form);
         const save=dialog.querySelector('[data-dlg-btn="1"]');save.id='btn-add-ep';
         const skip=form.querySelector('#ep-skip-photo');
         form.addEventListener('input',()=>snapshot(form));
@@ -271,7 +340,8 @@ export async function renderPatientLesionsView(root) {
         (showProgress.length?'Đã lưu: '+showProgress.join(', ')+'. ':'')+
         (draft.busy?'Đang lưu ghi nhận…':cache.createDraft===draft?'Có thể đóng và tiếp tục trong phiên hiện tại.':'');
       current.textContent=draft.error;current.hidden=!draft.error;
-      for(const id of ['ep-rec','ep-name','ep-date','ep-desc'])form.querySelector('#'+id).disabled=lockEpisode;
+      for(const id of ['ep-rec','ep-name','ep-date','ep-desc','ep-context','ep-context-other','ep-med','ep-med-ago','ep-med-unit'])
+        {const field=form.querySelector('#'+id);if(field)field.disabled=lockEpisode;}
       form.querySelector('#ep-create-part').disabled=lockLocation;
       form.querySelector('#ep-create-file').disabled=lockImage;
       form.querySelector('[data-photo-meta]').hidden=!withPhoto;
@@ -334,6 +404,7 @@ export async function renderPatientLesionsView(root) {
     locations=Array.isArray(ls.data)?ls.data:[]; const e=selected,write=canWrite(e.medical_record_id);
     detail.innerHTML=`<header><span class="ps-kicker">Chi tiết tổn thương · ${h(formatRecordCode(e.medical_record_id))}</span><h2 class="card-title">${h(e.name)}</h2>
       <p class="muted">${e.occurred_at?h(displayDate(String(e.occurred_at).slice(0,10)))+' · ':''}${h(e.description||'Chưa có ghi chú')}</p>
+      ${contextText(e)||medicationText(e)?`<dl class="les-facts">${contextText(e)?`<div><dt>Hoàn cảnh xuất hiện</dt><dd>${h(contextText(e))}</dd></div>`:''}${medicationText(e)?`<div><dt>Thuốc liên quan</dt><dd>${h(medicationText(e))}</dd></div>`:''}</dl>`:''}
       ${write?`<div class="page-actions">${button('btn-edit-ep','Sửa đợt')}${button('btn-del-ep','Xóa đợt')}</div>`:note('Hồ sơ chỉ đọc.')}</header>
       <section class="les-section" data-locations></section><section class="les-section" data-gallery></section>`;
     act(detail,'btn-edit-ep',b=>episodeForm(b,e));act(detail,'btn-del-ep',b=>deleteEpisode(b,e));locBox=detail.querySelector('[data-locations]');gallery=detail.querySelector('[data-gallery]');drawLocations();
@@ -396,7 +467,7 @@ export async function renderPatientLesionsView(root) {
       const page=listPage(sortPatientRows(photos,'newest',p=>p.taken_at||p.created_at),photoPage,6);photoPage=page.current;
       entry.innerHTML=`<p class="muted">${photos.length} ảnh</p>`+(page.items.length?`<div class="image-grid lesion-photo-grid" id="lesion-photo-grid">${page.items.map(p=>`<article class="image-tile">
         <button type="button" class="image-thumb-btn" data-lp-view="${h(p.attachment_id)}" aria-label="Mở ảnh ${h(milestoneLabel(p.milestone))}"><img data-auth-img="${h(p.attachment_id)}" alt="${h(milestoneLabel(p.milestone))}" /></button>
-        <div class="image-tile-body"><strong>${h(milestoneLabel(p.milestone))}</strong><small>${h(formatTime(p.taken_at))}</small>${write?`<div class="page-actions"><button class="btn btn-outline btn-sm" data-lp-edit="${h(p.photo_id)}">Đổi mốc</button><button class="btn btn-danger-soft btn-sm" data-lp-del="${h(p.photo_id)}">Gỡ ảnh</button></div>`:''}</div></article>`).join('')}</div>`:note('Chưa có ảnh ở vị trí này.'))+listPageControls(page,'pt-lesion-photos','Phân trang ảnh tổn thương');
+        <div class="image-tile-body"><strong>${h(milestoneLabel(p.milestone))}</strong><small>${h(formatTime(p.taken_at))}</small>${scoreText(p)?`<small class="les-photo-scores">${h(scoreText(p))}</small>`:''}${write?`<div class="page-actions"><button class="btn btn-outline btn-sm" data-lp-edit="${h(p.photo_id)}">Sửa mốc &amp; điểm</button><button class="btn btn-danger-soft btn-sm" data-lp-del="${h(p.photo_id)}">Gỡ ảnh</button></div>`:''}</div></article>`).join('')}</div>`:note('Chưa có ảnh ở vị trí này.'))+listPageControls(page,'pt-lesion-photos','Phân trang ảnh tổn thương');
       attachListPagination(entry,'pt-lesion-photos',d=>{photoPage+=d;},paintPhotos);
       for(const img of entry.querySelectorAll('img[data-auth-img]')){
         const attachment=img.dataset.authImg;
@@ -404,8 +475,10 @@ export async function renderPatientLesionsView(root) {
       }
       for(const b of entry.querySelectorAll('[data-lp-view]'))b.onclick=()=>openAuthImageViewer(b.dataset.lpView,b.querySelector('img').alt,b);
       for(const b of entry.querySelectorAll('[data-lp-edit]'))b.onclick=()=>{const p=photos.find(x=>eq(x.photo_id,b.dataset.lpEdit));if(!p)return;
-        submitDialog({title:'Đổi mốc ảnh',opener:b,focus:'#ms-sel',body:`<div class="field"><label for="ms-sel">Mốc tiến triển</label><select id="ms-sel">${options(Object.entries(MILESTONE_LABELS),p.milestone)}</select></div>`,
-          submit:async form=>{const milestone=form.querySelector('select').value,r=await req('/api/lesion-photos/'+enc(p.photo_id)+'/milestone','PATCH',{milestone});if(!r.ok)return r.message;if(!entry.isConnected)return;p.milestone=milestone;paintPhotos();showToast('Đã đổi mốc','success');}});
+        submitDialog({title:'Sửa mốc và điểm ảnh',opener:b,focus:'#ms-sel',body:`<div class="field"><label for="ms-sel">Mốc tiến triển</label><select id="ms-sel">${options(Object.entries(MILESTONE_LABELS),p.milestone)}</select></div>${scoreFields(p)}`,
+          submit:async form=>{const milestone=form.querySelector('#ms-sel').value;const [scores,error]=readScores(form);if(error)return error;
+            const r=await req('/api/lesion-photos/'+enc(p.photo_id)+'/milestone','PATCH',{milestone,...scores});if(!r.ok)return r.message;if(!entry.isConnected)return;
+            Object.assign(p,{milestone,...scores},r.data&&typeof r.data==='object'?r.data:{});paintPhotos();showToast('Đã lưu mốc và điểm','success');}});
       };
       for(const b of entry.querySelectorAll('[data-lp-del]'))b.onclick=async()=>{
         const id=b.dataset.lpDel;if(!await confirmDialog({title:'Gỡ ảnh khỏi dòng thời gian?',message:'Tệp gốc trong thư viện vẫn được giữ.',danger:true,confirmLabel:'Gỡ ảnh',opener:b}))return;
@@ -423,12 +496,12 @@ export async function renderPatientLesionsView(root) {
     submitDialog({title:'Thêm ảnh tổn thương',opener,id:'btn-save-lp',focus:'#lp-file',save:'Lưu ảnh',
       body:`<p class="field-help">${h(loc.body_part)} · ${h(formatRecordCode(record))}</p><div class="field"><label for="lp-file">Tải ảnh mới</label><input id="lp-file" type="file" accept="image/jpeg,image/png,image/webp"><small>JPEG, PNG hoặc WebP, tối đa 10 MiB.</small></div>
         <div class="field"><label for="lp-img">Hoặc chọn ảnh đã tải lên</label><select id="lp-img" disabled><option value="">Đang tải…</option></select><small data-file-status aria-live="polite"></small></div>
-        <div class="field"><label for="lp-milestone">Mốc tiến triển *</label><select required id="lp-milestone">${options(Object.entries(MILESTONE_LABELS))}</select></div><div class="field"><label for="lp-itch">Điểm ngứa (0–10, tùy chọn)</label><input id="lp-itch" type="number" min="0" max="10" step="1"></div>`,
+        <div class="field"><label for="lp-milestone">Mốc tiến triển *</label><select required id="lp-milestone">${options(Object.entries(MILESTONE_LABELS))}</select></div>${scoreFields()}`,
       onMount:f=>{
         const select=f.querySelector('#lp-img'), file=f.querySelector('#lp-file'),msg=f.querySelector('[data-file-status]');
         file.onchange=()=>{uploaded=null;uploadedFile=null;if(file.files.length)select.value='';};
         select.onchange=()=>{if(select.value){file.value='';uploaded=null;uploadedFile=null;}};
-        mountQuickInputs(f,'#lp-milestone,#lp-itch');
+        mountQuickInputs(f,'#lp-milestone');
         void apiRequest('/api/image-attachments/user/'+enc(owner.id)).then(r=>{if(!f.isConnected)return;
           const eligible=r.ok&&Array.isArray(r.data)?r.data.filter(x=>!appState.nativeSchema||eq(x.medical_record_id,record)):[];
           select.innerHTML='<option value="">Chọn ảnh đã tải</option>'+options(eligible.map(x=>[x.attachment_id,x.file_name||'Ảnh '+x.attachment_id]));
@@ -436,6 +509,8 @@ export async function renderPatientLesionsView(root) {
         });
       },
       submit:async f=>{
+        // Validate scores before uploading so a typo never leaves an orphan file.
+        const [scores,scoreError]=readScores(f);if(scoreError)return scoreError;
         const file=f.querySelector('#lp-file').files[0], select=f.querySelector('#lp-img');let id=select.value;
         if(file){
           if(file.size===0||file.size>10*1024*1024||!['image/png','image/jpeg','image/webp'].includes(file.type))return 'Chọn ảnh JPEG, PNG hoặc WebP không rỗng, tối đa 10 MiB.';
@@ -448,7 +523,7 @@ export async function renderPatientLesionsView(root) {
         if(!id)return 'Chọn một ảnh mới hoặc một tệp đã tải.';
         if(!f.isConnected||!alive())return;
         const body={episode_id:Number(eid),location_id:Number(lid),attachment_id:Number(id),milestone:f.querySelector('#lp-milestone').value};
-        const itch=f.querySelector('#lp-itch').value;if(itch!=='')body.itch_score=itch;
+        Object.assign(body,scores);
         const r=await req('/api/lesion-photos','POST',body);
         if(!r.ok)return (uploaded?'Đã tải ảnh lên nhưng chưa gắn được. ':'')+r.message;
         if(alive()&&eq(eid,episodeKey)&&eq(lid,locationKey)){await openGallery(lid,true);showToast('Đã thêm ảnh','success');}

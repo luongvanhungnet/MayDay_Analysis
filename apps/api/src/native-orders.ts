@@ -1,6 +1,7 @@
 import {Context, check, fail, id, one, required, sql, str, tx} from './core';
 import {nativeRecord} from './native';
 import {readRecordPrescriptions} from './prescription-history';
+import {labResultRow} from './lab-result-entry';
 import {nativeLabSource,nativePrescriptionSource,visibleNativeLab,visiblePrescription} from './care-order-source';
 
 const noteOf=(value:any)=>value==null||value===''?null:str(value,1000);
@@ -26,25 +27,20 @@ export async function nativeOrders(c:Context){
         where dang_su_dung and pham_vi in ('CA_HAI',$1) order by ten,ma_can_lam_sang`,[record.loai_benh_an]);
     }
     if(kind==='lab-results'){
-      return sql(`select i.ma_chi_tiet as id,d.ten as test_name,c.ma_chi_dinh as lab_request_id,
+      const rows=await sql(`select i.ma_chi_tiet as id,d.ten as test_name,c.ma_chi_dinh as lab_request_id,
         i.trang_thai as result_status,
         (coalesce((to_jsonb(c)->>'thoi_diem_chi_dinh')::timestamptz,
           (to_jsonb(c)->>'thoi_diem_tao')::timestamptz) at time zone 'Asia/Ho_Chi_Minh')::date::text as ordered_on,
-        case when i.trang_thai='CO_KET_QUA' then coalesce((
-          select string_agg(split_part(k.column_name,'.',2)||': '||m.value,', ' order by k.position)
-          from unnest(d.cot_ket_qua) with ordinality k(column_name,position)
-          cross join lateral (select case split_part(k.column_name,'.',1)
-            when 'ketquacanlamsang' then to_jsonb(r)->>split_part(k.column_name,'.',2)
-            when 'ketquacanlamsangcap' then to_jsonb(cap)->>split_part(k.column_name,'.',2)
-            when 'ketquacanlamsangman' then to_jsonb(man)->>split_part(k.column_name,'.',2)
-            end as value) m where m.value is not null
-        ),'Đã có kết quả') end as result_value,
+        i.thoi_diem_co_ket_qua as result_at,d.cot_ket_qua as result_columns,
+        case when r.ma_ket_qua_can_lam_sang is not null then jsonb_build_object('ketquacanlamsang',to_jsonb(r),
+          'ketquacanlamsangcap',to_jsonb(cap),'ketquacanlamsangman',to_jsonb(man)) end as result_stored,
         coalesce(i.ghi_chu,r.can_lam_sang_khac_ghi_chu,c.ghi_chu) as note
         from ${nativeLabSource}
         left join ketquacanlamsang r on r.ma_ket_qua_can_lam_sang=i.ma_ket_qua_can_lam_sang
         left join ketquacanlamsangcap cap on cap.ma_ket_qua_can_lam_sang=r.ma_ket_qua_can_lam_sang
         left join ketquacanlamsangman man on man.ma_ket_qua_can_lam_sang=r.ma_ket_qua_can_lam_sang
         where p.ma_ho_so=$1 and ${visibleNativeLab} order by coalesce((to_jsonb(c)->>'thoi_diem_chi_dinh')::timestamptz,(to_jsonb(c)->>'thoi_diem_tao')::timestamptz) desc nulls last,c.ma_chi_dinh desc,i.ma_chi_tiet`,[record.ma_ho_so]);
+      return rows.map(labResultRow);
     }
     fail(9992);
   }
@@ -66,11 +62,13 @@ export async function nativeOrders(c:Context){
     if(prescription){
       check(!await one("select 1 from donthuoc where ma_phien_kham=$1 and trang_thai_don is distinct from 'HUY'",[record.ma_phien_kham]),1010);
       const row=await one(`insert into donthuoc(ma_ho_so,ma_phien_kham,ghi_chu_dieu_tri) values($1,$2,$3) returning ma_don_thuoc`,[rid,record.ma_phien_kham,note]);
-      for(const item of body.items){
+      for(const [index,item] of body.items.entries()){
         required(item,'medicine_name','dosage','duration');
-        check(!item.frequency&&!item.instruction,1004);
+        // chitietdonthuoc has no frequency/instruction columns: keep them in the dosage text.
+        const dosage=[item.dosage,item.frequency,item.instruction].map(v=>v==null||v===''?'':str(v,100).trim()).filter(Boolean).join(' · ');
+        if(!dosage||dosage.length>100)fail(1004,{field:'dosage',row:index,max_length:100});
         await sql(`insert into chitietdonthuoc(ma_don_thuoc,ten_thuoc_bo_sung,lieu_dung,thoi_gian_dung) values($1,$2,$3,$4)`,
-          [row.ma_don_thuoc,str(item.medicine_name,255),str(item.dosage,100),str(item.duration,100)]);
+          [row.ma_don_thuoc,str(item.medicine_name,255),dosage,str(item.duration,100)]);
       }
       orderId=row.ma_don_thuoc;
       result={prescription_id:orderId};

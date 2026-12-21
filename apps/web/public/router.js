@@ -19,6 +19,8 @@ export const appState = {
   // In-memory UI restoration cache (never written to URL, localStorage, or sessionStorage)
   viewCache: {
     queue: { status: 'active', keyword: '', page: 1, scrollY: 0 },
+    doctorQueue: { status: 'pending', keyword: '', page: 1, scrollY: 0 },
+    adminQueue: { status: 'pending', keyword: '', page: 1, scrollY: 0 },
     patientSearch: {
       keyword: '',
       gender: 'all',
@@ -31,6 +33,7 @@ export const appState = {
       scrollY: 0,
     },
     patientRecords: { page: 1, scrollY: 0 },
+    doctorOrderTracking: {},
     notifications: { page: 1, selectedId: null, scrollY: 0 },
     adminUsers: { roleId: 'all', keyword: '', page: 1, selectedId: null, scrollY: 0 },
     adminFacilities: { branchId: '', departmentId: '', roomId: '' },
@@ -145,6 +148,8 @@ export function clearSessionMemory() {
   appState.drafts.labOrder = {};
   appState.submittedIntakeTokens.clear();
   appState.viewCache.queue = { status: 'active', keyword: '', page: 1, scrollY: 0 };
+  appState.viewCache.doctorQueue = { status: 'pending', keyword: '', page: 1, scrollY: 0 };
+  appState.viewCache.adminQueue = { status: 'pending', keyword: '', page: 1, scrollY: 0 };
   appState.viewCache.patientSearch = {
     keyword: '',
     gender: 'all',
@@ -157,6 +162,7 @@ export function clearSessionMemory() {
     scrollY: 0,
   };
   appState.viewCache.patientRecords = { page: 1, scrollY: 0 };
+  appState.viewCache.doctorOrderTracking = {};
   appState.viewCache.notifications = { page: 1, selectedId: null, scrollY: 0 };
   appState.viewCache.adminUsers = { roleId: 'all', keyword: '', page: 1, selectedId: null, scrollY: 0 };
   appState.viewCache.adminFacilities = { branchId: '', departmentId: '', roomId: '' };

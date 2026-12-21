@@ -20,13 +20,15 @@ test('clinical template catalog scope, immutable authorship, real create/read an
   await db.exec("update maubieu set thoi_diem_tao='2026-12-20' where ma_code='SHARED'; update maubieu set thoi_diem_tao='2026-12-19' where ma_code='DRAFT';");
   assert.deepEqual((await op(reader,'GET')).map(t=>[t.code,t.can_edit]),[['SHARED',false]]);
   assert.deepEqual((await op(author,'GET')).map(t=>t.code),['SHARED','DRAFT']);
-  assert.deepEqual((await op(admin,'GET')).map(t=>t.code),['SHARED','DRAFT']);
+  assert.deepEqual((await op(admin,'GET')).map(t=>[t.code,t.can_edit]),[['SHARED',false],['DRAFT',false]]);
+  assert.deepEqual((await op(author,'GET')).map(t=>t.can_edit),[true,true]);
   await assert.rejects(op(reader,'PUT',['2'],{name:'Test'}),{code:9992});
   await assert.rejects(op({role:'patient',person:201},'GET'),{code:1009});
-  const draft=await op(admin,'POST',[],{code:'ADMIN_DRAFT',name:'Do quản trị tạo',shared:false});
+  await assert.rejects(op(admin,'POST',[],{code:'ADMIN_DRAFT',name:'Do quản trị tạo',shared:false}),{code:1009});
+  const draft=await op(author,'POST',[],{code:'DOCTOR_DRAFT',name:'Do bác sĩ tạo',shared:false});
   assert.equal(draft.status,'NHAP'); assert.equal(draft.shared,false);
-  await op(admin,'PUT',[String(draft.id)],{name:'Cập nhật'});
-  assert.deepEqual((await db.query('select ten_mau,ma_nguoi_tao from maubieu where ma_mau=$1',[draft.id])).rows,[{ten_mau:'Cập nhật',ma_nguoi_tao:101}]);
+  await op(author,'PUT',[String(draft.id)],{name:'Cập nhật'});
+  assert.deepEqual((await db.query('select ten_mau,ma_nguoi_tao from maubieu where ma_mau=$1',[draft.id])).rows,[{ten_mau:'Cập nhật',ma_nguoi_tao:201}]);
   const {id:section}=await op(author,'POST',['2','sections'],{title:'Triệu chứng'});
   const body={section,type:'CHU',text:'Triệu chứng hiện tại',required:true};
   const first=await op(author,'POST',['2','questions'],body);
@@ -38,15 +40,11 @@ test('clinical template catalog scope, immutable authorship, real create/read an
     [{ma_code:first.code,noi_dung:'Nội dung đã sửa'},{ma_code:second.code,noi_dung:body.text}]);
   await assert.rejects(op(reader,'POST',['2','questions'],body),{code:9992});
   await assert.rejects(op(author,'POST',['1','questions'],body),{code:1010});
-  await assert.rejects(op(author,'POST',[String(draft.id),'questions'],body),{code:9992});
-  await assert.rejects(op(admin,'POST',[String(draft.id),'questions'],body),{code:9992});
-  assert.equal((await op(author,'GET')).some(t=>t.code==='ADMIN_DRAFT'),false);
-  await assert.rejects(op(admin,'PUT',['1'],{name:'Test'}),{code:1010});
-  await assert.rejects(op(admin,'PUT',['3'],{name:'Test'}),{code:9992});
-  await db.exec(`create function deny_admin_creator() returns trigger language plpgsql as $$ begin
-   if NEW.ma_nguoi_tao=101 then raise exception 'deployment-specific constraint'; end if;
-   return NEW; end $$; create trigger admin_limit before insert on maubieu for each row execute function deny_admin_creator()`);
-  await assert.rejects(op(admin,'POST',[],{name:'Draft',code:'BLOCKED_DRAFT'}),{code:1009,data:{reason:'admin_template_create_restricted'}});
-  assert.equal((await db.query("select 1 from maubieu where ma_code='BLOCKED_DRAFT'")).rows.length,0);
+  await assert.rejects(op(reader,'POST',[String(draft.id),'questions'],body),{code:9992});
+  await assert.rejects(op(admin,'POST',[String(draft.id),'questions'],body),{code:1009});
+  assert.equal((await op(reader,'GET')).some(t=>t.code==='DOCTOR_DRAFT'),false);
+  await assert.rejects(op(admin,'PUT',['1'],{name:'Test'}),{code:1009});
+  await assert.rejects(op(admin,'PUT',['3'],{name:'Test'}),{code:1009});
+  assert.equal((await db.query("select 1 from maubieu where ma_code='ADMIN_DRAFT'")).rows.length,0);
  }finally{pool.query=oq;pool.connect=oc;await db.close();}
 });

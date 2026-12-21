@@ -5,7 +5,7 @@ Bản sửa này dựa trên `origin/main` ở `d1a7703019fd81387eb812ed84843754
 | Màn hình | Nghiệm thu |
 | --- | --- |
 | Header | Menu ngang cùng hàng avatar; kính lúp mở tìm công cụ, phím `/` mở, `Esc` đóng và trả focus; không còn nút đồng bộ/cài đặt giao diện. |
-| Danh sách hồ sơ bệnh nhân | Điền số trang vào ô, bấm **Đi**; xử lý không tìm được hoặc ngoài giới hạn trang theo phân trang hiện có. |
+| Danh sách hồ sơ bệnh nhân | Ô số trang hiện tại nằm giữa **Trang trước** và **Trang sau**. Sửa số trang rồi nhấn **Enter** để chuyển. Số trang ngoài phạm vi được báo ngay tại ô nhập. |
 | Tổng quan bệnh nhân / UAS7 | Đọc dữ liệu thực tế, không thay ngày chưa ghi bằng điểm 0; mở form ghi UAS7 hôm nay bằng popup. |
 | Tổn thương | Giữ một trang khi đổi đợt, mở chi tiết và thao tác bằng popup; danh sách ảnh dạng lưới, tối đa sáu ảnh mỗi trang; dùng các vùng cơ thể có sẵn. |
 | Theo dõi toa thuốc / xét nghiệm | Bộ lọc chỉ hiện khi mở popup; giữ phân biệt ngày gửi phiếu, ngày kê toa hoặc ngày chỉ định. |

@@ -15,7 +15,8 @@ export async function facilities(c:Context) {
   const config=parts[0]==='rooms'?room:department;
   const {table,key,name,parent,parameter}=config;
   const parentValue=config===room?`(to_jsonb(${table})->>'${parent}')::bigint`:parent;
-  const columns=`${key} AS id, ${name} AS name, ${parentValue} AS ${parameter},
+  // Rooms also report their branch: a room whose department was removed still belongs to one.
+  const columns=`${key} AS id, ${name} AS name, ${parentValue} AS ${parameter},${config===room?` ${table}.ma_chi_nhanh AS branch_id,`:''}
     to_jsonb(${table})->>'mo_ta' AS description,
     (to_jsonb(${table})->>'thoi_diem_tao')::timestamptz AS created_at,
     (to_jsonb(${table})->>'thoi_diem_cap_nhat')::timestamptz AS updated_at`;
@@ -33,8 +34,17 @@ export async function facilities(c:Context) {
       [filter===undefined?null:id(filter)]);
   }
   if(method==='DELETE'&&recordId!==undefined){
-    const result=await one(`DELETE FROM ${table} WHERE ${key}=$1 RETURNING ${key}`,[recordId]);
-    check(result,9992);
+    if(config===department)return tx(async()=>{
+      check(await one('SELECT 1 FROM khoaphong WHERE ma_khoa_phong=$1 FOR UPDATE',[recordId]),9992);
+      // Spec dept05: rooms survive with no department. The FK has no ON DELETE SET NULL, so detach first;
+      // staff still assigned here keep the RESTRICT behaviour (1009).
+      check(!await one('SELECT 1 FROM nhanvien WHERE ma_khoa_phong=$1 LIMIT 1',[recordId]),1009);
+      await sql('UPDATE phongkham SET ma_khoa_phong=NULL WHERE ma_khoa_phong=$1',[recordId]);
+      await one('DELETE FROM khoaphong WHERE ma_khoa_phong=$1 RETURNING ma_khoa_phong',[recordId]);
+      return {};
+    });
+    try {check(await one(`DELETE FROM ${table} WHERE ${key}=$1 RETURNING ${key}`,[recordId]),9992);}
+    catch(e:any){if(e.code==='23503')fail(1009);throw e}
     return {};
   }
   const creating=method==='POST'&&recordId===undefined;
@@ -52,6 +62,11 @@ export async function facilities(c:Context) {
     if(Object.hasOwn(body,parameter))check(body[parameter]!==null);
     const parentId=next[parameter]==null?null:int(next[parameter]);
     const timestamp=await hasColumn(table,'thoi_diem_cap_nhat')?',thoi_diem_cap_nhat=now()':'';
+    const moving=!creating&&parentId!=null&&String(parentId)!==String(before[parameter]);
+    if(config===room&&moving){
+      // Staff hold branch/department/room together; moving an occupied room would split them.
+      check(!await one('SELECT 1 FROM nhanvien WHERE ma_phong_kham=$1 LIMIT 1',[recordId]),1009);
+    }
     if(config===room){
       let branch=before.ma_chi_nhanh;
       if(parentId!=null){
@@ -69,11 +84,21 @@ export async function facilities(c:Context) {
         one(`UPDATE phongkham SET ten_phong_kham=$1,ma_khoa_phong=$2,ma_chi_nhanh=$3
           ${hasDescription?',mo_ta=$4':''}${timestamp} WHERE ma_phong_kham=$${params.length+1} RETURNING ${columns}`,[...params,recordId]);
     }
+    // Spec dept01/04: unknown branch is 1004; a name repeated within one branch is 9996.
+    check(parentId!=null&&await one('SELECT 1 FROM chinhanh WHERE ma_chi_nhanh=$1',[parentId]),1004);
+    check(!await one(`SELECT 1 FROM khoaphong WHERE ma_chi_nhanh=$1 AND lower(btrim(ten_khoa_phong))=lower($2)
+      AND ($3::bigint IS NULL OR ma_khoa_phong<>$3) LIMIT 1`,[parentId,title,recordId??null]),9996);
+    // Staff pin (department, branch) together, so a staffed department cannot change branch.
+    if(moving)check(!await one('SELECT 1 FROM nhanvien WHERE ma_khoa_phong=$1 LIMIT 1',[recordId]),1009);
+    // Rooms reference (department, branch) with a non-deferrable FK: detach them, move, then re-attach in the new branch.
+    const rooms=moving?(await sql('UPDATE phongkham SET ma_khoa_phong=NULL WHERE ma_khoa_phong=$1 RETURNING ma_phong_kham',[recordId])).map((r:any)=>r.ma_phong_kham):[];
     const params=[title,description,parentId];
-    return creating?
-      one(`INSERT INTO khoaphong(ten_khoa_phong,mo_ta,ma_chi_nhanh,loai_khoa)
+    const saved=creating?
+      await one(`INSERT INTO khoaphong(ten_khoa_phong,mo_ta,ma_chi_nhanh,loai_khoa)
         VALUES($1,$2,$3,'KHOA') RETURNING ${columns}`,params):
-      one(`UPDATE khoaphong SET ten_khoa_phong=$1,mo_ta=$2,ma_chi_nhanh=$3${timestamp}
+      await one(`UPDATE khoaphong SET ten_khoa_phong=$1,mo_ta=$2,ma_chi_nhanh=$3${timestamp}
         WHERE ma_khoa_phong=$4 RETURNING ${columns}`,[...params,recordId]);
+    if(rooms.length)await sql('UPDATE phongkham SET ma_khoa_phong=$1,ma_chi_nhanh=$2 WHERE ma_phong_kham=ANY($3::bigint[])',[recordId,parentId,rooms]);
+    return saved;
   });
 }

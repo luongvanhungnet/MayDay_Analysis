@@ -38,30 +38,22 @@ export async function nativeTemplateStudio(c:Context){
   if(method==='GET'){
     // Doctors can browse active shared clinical templates, but can mutate only their own.
     const scope="($1::boolean OR ma_nguoi_tao=$2 OR (trang_thai='DANG_DUNG' AND pham_vi_chia_se='CONG_KHAI'))";
-    const readable=`select ${columns},($1::boolean OR coalesce(ma_nguoi_tao=$2,false)) as can_edit from maubieu where loai_mau='BENH_AN' and ${scope}`;
+    const readable=`select ${columns},(not $1::boolean and coalesce(ma_nguoi_tao=$2,false)) as can_edit from maubieu where loai_mau='BENH_AN' and ${scope}`;
     if(!key)return sql(readable+' order by coalesce(thoi_diem_tao,thoi_diem_cap_nhat) desc nulls last,ma_mau desc',[admin,actor.person]);
     const t=await one(readable+' and ma_mau=$3',[admin,actor.person,id(key)]);
     check(t,9992);
     return {...t,sections:await nativeTemplateSections(t.id)};
   }
+  check(actor.role==='doctor',1009);
   return tx(async()=>{
-    // Supply the authenticated admin's own person for template audit triggers.
-    // Never assign drafts to another person or bypass DB ownership constraints.
-    if(admin)await sql("select set_config('mayday.ma_nguoi',$1,true)",[String(actor.person)]);
-    else await setNativeClinician(actor);
+    await setNativeClinician(actor);
     if(method==='POST'&&!key){
       required(body,'code','name');
-      try {return await one(`insert into maubieu(ma_code,loai_mau,ten_mau,mo_ta,ma_nguoi_tao,pham_vi_chia_se)
+      return one(`insert into maubieu(ma_code,loai_mau,ten_mau,mo_ta,ma_nguoi_tao,pham_vi_chia_se)
         values($1,'BENH_AN',$2,$3,$4,$5) returning ${columns}`,
         [code(body.code),str(body.name,200),optional(body.description,1000),actor.person,body.shared===true?'CONG_KHAI':'RIENG_TU']);
-      } catch(e:any) {
-        // Older installations may enforce a doctor-only creator FK, trigger, or RLS policy.
-        // Roll the same transaction back. Never substitute another person's identifier.
-        if(admin && ['23503','42501','P0001'].includes(e?.code)) fail(1009,{reason:'admin_template_create_restricted'});
-        throw e;
-      }
     }
-    const t=await one(`select ${columns} from maubieu where ma_mau=$1 and (ma_nguoi_tao=$2 or $3::boolean) and loai_mau='BENH_AN' for update`,[id(key),actor.person,admin]);
+    const t=await one(`select ${columns} from maubieu where ma_mau=$1 and ma_nguoi_tao=$2 and loai_mau='BENH_AN' for update`,[id(key),actor.person]);
     check(t,9992);
     if(method==='POST'&&action==='version'){
       check(t.status!=='NHAP',1010);

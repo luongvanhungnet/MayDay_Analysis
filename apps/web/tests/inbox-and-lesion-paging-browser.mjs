@@ -85,7 +85,7 @@ try{
   const unreadStyle=await styleOf('[data-noti-select="2"]'),readStyle=await styleOf('[data-noti-select="4"]');
   assert(unreadStyle.weight>readStyle.weight);
   assert.notEqual(unreadStyle.bg,readStyle.bg);
-  await page.fill('#noti-page-number','2');await page.click('#noti-go-page');await heading(2,10);
+  await page.fill('#noti-page-number','2');await page.press('#noti-page-number','Enter');await heading(2,10);
   assert(await page.locator('#noti-next').isDisabled());
   if(width===1440&&process.env.MAYDAY_INBOX_SCREENSHOT)await page.screenshot({path:process.env.MAYDAY_INBOX_SCREENSHOT});
   await page.click('#noti-prev');await heading(1,10);
@@ -176,7 +176,7 @@ try{
   assert.match(await page.getByRole('navigation',{name:'Phân trang đợt tổn thương'}).innerText(),/Trang 1\/1/);
   assert(await page.locator('#les-page-prev').isDisabled());
   assert(await page.locator('#les-page-next').isDisabled());
-  assert(await page.locator('#les-page-go-page').isDisabled());
+  assert.equal(await page.locator('#les-page-page-number').getAttribute('max'),'1');
   assert.equal(await page.locator('#search-fold-les-location-toggle').count(),0);
   for (const prefix of ['les-page','pt-lesion-locations']) {
     const prev=page.locator('#'+prefix+'-prev'),next=page.locator('#'+prefix+'-next');

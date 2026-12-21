@@ -48,20 +48,17 @@ try{
   await page.locator('#record-tab-content[data-active-tab="overview"]').waitFor();
   if(role==='admin'){
     assert.equal(await page.locator('[data-rec-tab]').count(),7);
-    assert.equal(await page.locator('#btn-rec-admin-del').isVisible(),false);
-    await page.locator('.rec-admin-menu > summary').click();
-    const del=page.getByRole('button',{name:'Xóa hồ sơ',exact:true});
-    assert(await del.isDisabled(),'native completed charts cannot be deleted by the API');
-    await page.getByText('Không thể xóa hồ sơ đã hoàn tất hoặc đã hủy.').waitFor();
+    assert.equal(await page.locator('#btn-rec-admin-del,#btn-rec-cancel').count(),0);
     for(const path of ['/api/medical_records/237/template','/api/medical_records/237/answers','/api/prescriptions/237','/api/lab-results/237','/api/image-attachments/record/237']){
       assert(requests.includes(path),'admin should read '+path);
     }
   }
   {
     const overview=page.locator('#record-tab-content'),profile=page.locator('.rp-disclosure');
-    await overview.getByText('Hướng dẫn minh họa sau khám',{exact:true}).waitFor();assert.equal(await overview.locator('[data-record-question]:visible').count(),3);
+    await overview.getByText('Hướng dẫn minh họa sau khám',{exact:true}).waitFor();
+    assert.equal(await overview.locator('[data-record-question]:visible').count(),role==='admin'?0:3);
     assert.doesNotMatch(await overview.innerText(),/câu chuyên môn đã (điền|lưu)/i);
-    assert(await page.locator('.rec-aftercare').evaluate(el=>Boolean(el.compareDocumentPosition(document.querySelector('.rp-disclosure'))&Node.DOCUMENT_POSITION_FOLLOWING)));
+    assert.equal(await page.locator('.rec-aftercare').evaluate(el=>Boolean(el.compareDocumentPosition(document.querySelector('.rp-disclosure'))&Node.DOCUMENT_POSITION_FOLLOWING)),role!=='admin');
     assert.equal(await profile.getAttribute('open'),null);await profile.locator(':scope > summary').focus();await page.keyboard.press('Enter');assert.equal(await profile.getAttribute('open'),'');
     for(const tab of ['images','labs','prescriptions','lesions'])assert.equal(await page.locator('#rec-tab-'+tab+' .rec-progress').count(),0);
     for(const tab of ['uas7','lesions'])assert.match(await page.locator('#rec-tab-'+tab).textContent(),/Không áp dụng/);
@@ -88,10 +85,11 @@ try{
   if(role==='admin'){
     failingRx=false;status='in_progress';await page.locator('#btn-record-reload').click();
     await page.locator('.rec-admin-menu > summary').click();
-    const del=page.getByRole('button',{name:'Xóa hồ sơ',exact:true});assert(await del.isEnabled());
-    await del.click();const dlg=page.getByRole('dialog');
-    await dlg.getByRole('button',{name:'Xóa hồ sơ',exact:true}).waitFor();
-    assert.match(await dlg.innerText(),/không xóa tài khoản bệnh nhân/);
+    assert.equal(await page.getByRole('button',{name:'Xóa hồ sơ',exact:true}).count(),0);
+    await page.getByRole('button',{name:'Hủy hồ sơ',exact:true}).click();
+    const dlg=page.getByRole('dialog');
+    await dlg.getByRole('button',{name:'Xác nhận hủy',exact:true}).waitFor();
+    assert(await dlg.getByLabel('Lý do hủy (không bắt buộc)').isVisible());
     await page.keyboard.press('Escape');await dlg.waitFor({state:'hidden'});
     await select('images');await page.locator('#btn-record-image-upload').waitFor();
     await select('labs');await page.getByText('Xét nghiệm minh họa',{exact:true}).waitFor();assert.equal(await page.locator('[data-enter-lab-result],#btn-open-lab-form').count(),0);

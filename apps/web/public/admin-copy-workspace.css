@@ -311,28 +311,39 @@
   }
 }
 
-/* Roles tab: master-detail (role list left, permission checklist right). */
+/* Roles directory and on-demand permission dialog. */
 @media screen {
   .is-admin #view-root .admin-role-management { padding: 0; overflow: hidden; }
-  .ar-split { display: grid; grid-template-columns: minmax(260px, 320px) minmax(0, 1fr); min-height: 520px; }
-  .ar-role-pane { display: flex; flex-direction: column; gap: 10px; padding: 18px 14px 14px; border-inline-end: 1px solid var(--form-line); background: color-mix(in srgb, var(--form-soft) 45%, var(--form-surface)); min-width: 0; }
+  .ar-role-pane { display: flex; flex-direction: column; gap: 10px; padding: 18px 18px 14px; background: color-mix(in srgb, var(--form-soft) 45%, var(--form-surface)); min-width: 0; }
   .ar-pane-title { display: flex; align-items: center; gap: 8px; padding: 0 6px; }
   .ar-pane-title .card-title { margin: 0; }
-  .ar-role-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  .ar-role-help { margin: 0 6px; }
+  .ar-role-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,280px),1fr)); gap: 8px; }
+  .ar-role-list li { min-width: 0; }
   .ar-role-item { width: 100%; display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 9px 10px;
-    border: 1px solid transparent; border-radius: 12px; background: none; color: var(--form-ink); font: inherit; text-align: start; cursor: pointer; }
-  .ar-role-item:hover { background: var(--form-surface); border-color: var(--form-line); }
-  .ar-role-item.selected { background: var(--form-surface); border-color: var(--form-accent); box-shadow: inset 3px 0 0 var(--form-accent); }
+    border: 1px solid var(--form-line); border-radius: 12px; background: var(--form-surface); color: var(--form-ink); font: inherit; text-align: start; cursor: pointer; }
+  .ar-role-item:hover, .ar-role-item[aria-expanded=true] { border-color: var(--form-accent); }
   .ar-role-item .ar-role-avatar { width: 36px; height: 36px; font-size: 14px; }
   .ar-role-item-copy { display: grid; gap: 2px; min-width: 0; }
   .ar-role-item-copy strong { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ar-role-item-copy small { font-size: 12px; color: var(--form-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ar-role-item-count { min-width: 26px; padding: 3px 8px; border-radius: 999px; background: var(--form-soft); color: var(--form-muted); font-size: 12px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
-  .ar-role-item.selected .ar-role-item-count { background: var(--form-mint); color: var(--form-accent); }
+  .ar-role-item[aria-expanded=true] .ar-role-item-count { background: var(--form-mint); color: var(--form-accent); }
   .ar-role-pane .pagination { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--form-line); flex-wrap: wrap; gap: 8px; font-size: 13px; }
 
-  .ar-grant-pane { display: flex; flex-direction: column; min-width: 0; padding: 20px 22px 0; }
-  .ar-grant-pane > .empty-state { margin: auto; }
+  .ar-role-dialog {
+    width: min(660px, calc(100% - 32px)); max-height: calc(100dvh - 32px);
+    box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain;
+    border: 1px solid var(--form-line); border-radius: 16px; padding: 16px 18px 0;
+    background: var(--form-surface); color: var(--form-ink);
+    box-shadow: 0 16px 64px rgb(16 42 38 / .24);
+  }
+  .ar-role-dialog::backdrop { background: rgb(13 31 37 / .54); }
+  body:has(.ar-role-dialog[open]) { overflow: hidden; }
+  .ar-role-dialog-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  .ar-role-dialog-header h2 { font-size: 20px; margin: 0; }
+  .ar-role-dialog-header .icon-btn { flex: none; }
+  .ar-discard-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-block: 16px; }
   .ar-grant-head { display: flex; align-items: flex-start; gap: 14px; padding-bottom: 16px; margin-bottom: 14px; border-bottom: 1px solid var(--form-line); }
   .ar-role-avatar.is-lg { width: 48px; height: 48px; font-size: 19px; border-radius: 14px; }
   .ar-grant-identity { flex: 1; min-width: 0; }
@@ -345,16 +356,18 @@
   .ar-grant-stat strong { font-size: 22px; line-height: 1; color: var(--form-accent); font-variant-numeric: tabular-nums; }
   .ar-grant-stat strong span { font-size: 14px; color: var(--form-muted); font-weight: 600; }
   .ar-grant-stat small { font-size: 11.5px; color: var(--form-muted); }
-  .ar-grant-pane .ar-grant-list-wrap { flex: 1; max-height: min(60vh, 560px); }
+  .ar-role-dialog .ar-grant-list-wrap { max-height: min(39dvh, 440px); }
   .ar-grant-empty { display: grid; justify-items: center; gap: 10px; }
-  .ar-grant-bar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px; margin: 12px -22px 0; padding: 12px 22px;
+  .ar-grant-bar { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px -18px 0; padding: 12px 18px;
     border-top: 1px solid var(--form-line); background: var(--form-surface); }
   .ar-grant-bar .ar-grant-summary { margin: 0 auto 0 0; }
   .ar-grant-bar.is-dirty { background: color-mix(in srgb, var(--form-mint) 55%, var(--form-surface)); }
   .ar-grant-bar.is-dirty .ar-grant-summary { color: var(--form-accent); font-weight: 600; }
-  @media (max-width: 840px) {
-    .ar-split { grid-template-columns: 1fr; }
-    .ar-role-pane { border-inline-end: 0; border-bottom: 1px solid var(--form-line); }
+  @media (max-width: 600px) {
+    .ar-grant-bar .ar-grant-summary { flex-basis: 100%; }
+    .ar-role-dialog .ar-grant-head { gap: 8px; }
+    .ar-role-dialog .ar-grant-stat { padding-inline: 8px; }
+    .ar-role-dialog .ar-grant-copy strong, .ar-role-dialog .ar-grant-copy small { white-space: normal; }
   }
 }
 

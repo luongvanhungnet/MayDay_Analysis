@@ -12,6 +12,11 @@ const appURL='http://127.0.0.1:'+web.address().port;
 const oldNotice={id:'50000',type:'lab_request',data:{medical_record_id:11}};
 assert.equal(notificationDisplay(oldNotice).title,'Chỉ định xét nghiệm');
 assert.equal(notificationDisplay(oldNotice).context,'Hồ sơ HS-11');
+const historicalResult={type:'KET_QUA_CAN_LAM_SANG',title:'Có kết quả xét nghiệm',data:{medical_record_id:11,lab_request_id:123}};
+assert.equal(notificationDisplay(historicalResult).title,'Có kết quả xét nghiệm · Chỉ định #123');
+assert.equal(notificationDisplay({...historicalResult,title:'Kết quả xét nghiệm'}).title,'Kết quả xét nghiệm · Chỉ định #123');
+assert.equal(notificationDisplay({type:'lab_request',data:{event:'lab_result_ready',medical_record_id:11}}).title,'Có kết quả xét nghiệm');
+assert.equal(notificationDisplay({...historicalResult,title:'Chỉ định xét nghiệm'}).title,'Chỉ định xét nghiệm #123');
 assert.equal(notificationDestination({type:'DON_THUOC',data:{medical_record_id:'//example.com/',url:'https://example.com/'}}).recordId,null);
 
 try{
@@ -21,7 +26,7 @@ try{
   const user={role_key:'patient',user_id:8,full_name:'Bệnh nhân mẫu',phone:'0900000123',is_active:1};
   const record={medical_record_id:11,patient_id:8,patient_name:'Bệnh nhân mẫu',assigned_doctor_id:3,record_type:'MAN',status:'completed'};
   const rows=[
-   {id:'9',type:'KET_QUA_CAN_LAM_SANG',title:'Chỉ định xét nghiệm',body:'Vui lòng xem hồ sơ khám.',data:{medical_record_id:11,lab_request_id:123}},
+   {id:'9',type:'KET_QUA_CAN_LAM_SANG',title:'Có kết quả xét nghiệm',body:'Vui lòng xem hồ sơ khám.',data:{medical_record_id:11,lab_request_id:123}},
    {id:'8',type:'DON_THUOC',title:'Đơn thuốc mới',body:'Vui lòng xem hồ sơ khám.',data:{medical_record_id:11,prescription_id:96}},
    {id:'7',type:'lab_request',body:'Mục cũ không có mã chỉ định',data:{medical_record_id:11}},
    {id:'6',type:'lab_request',data:{medical_record_id:99,lab_request_id:234}},
@@ -75,14 +80,14 @@ try{
   const popup = page.locator('#md-notification-popup');
   await page.waitForFunction(()=>document.getElementById('header-noti-badge').textContent==='40');
   await bell.click();
-  await popup.getByText('Chỉ định xét nghiệm #123',{exact:true}).waitFor();
+  await popup.getByText('Có kết quả xét nghiệm · Chỉ định #123',{exact:true}).waitFor();
   assert.equal(await popup.locator('[data-open-notification]').count(),5);
   assert.equal(await popup.getByText('Chỉ định xét nghiệm #7',{exact:true}).count(),0,'Old notice cannot invent order ID');
   if(width===1440&&process.env.MAYDAY_NOTI_SCREENSHOT) await page.screenshot({path:process.env.MAYDAY_NOTI_SCREENSHOT});
   await popup.getByText('Chỉ định xét nghiệm #234',{exact:true}).click();
   await page.locator('#toast-container').getByText(/Không mở được hồ sơ đích/).waitFor();
   assert.deepEqual(writes,[]);assert.equal(row('6').is_read,'0');
-  await popup.getByText('Chỉ định xét nghiệm #123',{exact:true}).click();
+  await popup.getByText('Có kết quả xét nghiệm · Chỉ định #123',{exact:true}).click();
   await page.waitForURL('**/records/11');
   await page.locator('[data-active-tab="labs"] [data-notification-target]').getByText('Chỉ định #123',{exact:true}).waitFor();
   // API creation order should survive even when shown order dates are reversed.

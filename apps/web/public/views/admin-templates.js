@@ -10,6 +10,7 @@ import {listPage, listPageControls, attachListPagination} from './patient.js';
 import {CODE_HINT, suggestCode} from './studio-validation.js';
 import {previewField, previewVisible, savePreviewInput} from './template-preview.js';
 import {quizAnswer} from './quiz-builder.js';
+import {intakeVisitPreset, intakeVisitQuestionCode} from './visit-type.js';
 
 const STATUS = {DANG_DUNG:'Đang dùng', NHAP:'Bản nháp', NGUNG_DUNG:'Ngừng dùng'};
 const KIND = {PHAN_LOAI:'Phiếu sàng lọc', BENH_AN:'Phiếu khám bệnh án', CAP:'Cấp tính', MAN:'Mạn tính'};
@@ -427,12 +428,15 @@ export async function renderTemplateWorkspace(root, code) {
       </li>`;
     };
     const composing=quizEditor?.section===String(section.section_id) && !quizEditor.question;
+    const canAddVisitType = appState.nativeSchema && editable && tpl.record_type === 'PHAN_LOAI'
+      && !allQuestions().some(question=>question.question_id === intakeVisitQuestionCode);
     return `<section class="quiz-workspace" aria-labelledby="tw-sec-title">
       <div class="card tw-main tw-main-head quiz-section-head">
         <div><p class="tw-kicker">Phần ${index + 1}/${tpl.sections.length}</p><h2 id="tw-sec-title">${esc(section.title)}</h2>
           ${audience ? `<small class="muted">Đối tượng điền · ${audience}</small>` : ''}</div>
         ${editable ? `<div class="tw-sec-actions">
           <button type="button" class="btn btn-primary btn-sm" data-q-add>${tplIcon('plus',17)} Thêm câu hỏi</button>
+          ${canAddVisitType ? '<button type="button" class="btn btn-outline btn-sm" data-q-add-visit>Thêm loại lượt khám</button>' : ''}
           <details class="tw-builder-section-menu"><summary>Thao tác phần ${tplIcon('down',15)}</summary>
             <div class="tw-builder-menu-body tw-builder-menu-actions">
               <button type="button" class="btn btn-outline btn-sm" data-sec-rename>${tplIcon('edit', 15)} Đổi tên</button>
@@ -543,6 +547,18 @@ export async function renderTemplateWorkspace(root, code) {
 
     root.querySelector('[data-sec-add]')?.addEventListener('click', e => addSection(e.currentTarget));
     if (!section) return;
+    root.querySelector('[data-q-add-visit]')?.addEventListener('click', async event=>{
+      const button=event.currentTarget;
+      if(quizEditor){
+        showToast('Lưu hoặc hủy câu hỏi đang soạn trước khi thêm loại lượt khám.','warn');
+        return;
+      }
+      button.disabled=true;
+      const result=await act(apiRequest(`/api/templates/sections/${encodeURIComponent(section.section_id)}/questions`,{
+        method:'POST',body:intakeVisitPreset(),
+      }), 'Đã thêm loại lượt khám vào bản nháp. Phát hành khi đã kiểm tra.');
+      if(!result && button.isConnected)button.disabled=false;
+    });
     root.querySelectorAll('[data-sec-move]').forEach(b => b.addEventListener('click', async () => {
       const order = tpl.sections.indexOf(section) + 1 + Number(b.dataset.secMove);
       b.disabled = true;

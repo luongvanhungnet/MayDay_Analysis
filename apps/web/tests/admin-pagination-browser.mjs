@@ -124,23 +124,38 @@ try{
       await page.press('#ar-tab-matrix','ArrowRight');
       assert.equal(await page.locator('[role=tabpanel]:visible').count(),1);
       assert.equal(await page.locator('#ar-tab-assignment').getAttribute('aria-selected'),'true');
-      // Master-detail: roles on the left, the selected role's checklist on the right (no dialog).
-      const grantPane=page.locator('#ar-grant-pane');
-      assert.equal(await page.locator('[data-pick-role="17"]').getAttribute('aria-pressed'),'true');
+      // Permissions render only when requested, with focus returned to the opener.
+      const grantPane=page.getByRole('dialog',{name:'Xem và cấp quyền'});
+      assert.equal(await page.locator('#ar-grant-pane').count(),0);
+      assert.equal(await page.locator('[data-pick-role="17"]').getAttribute('aria-haspopup'),'dialog');
+      await page.click('[data-pick-role="17"]');
       await grantPane.locator('[data-perm="24"]').waitFor({state:'attached'});
       assert(await grantPane.locator('#ar-grant-save').isDisabled());
+      assert.equal(await page.evaluate(()=>document.activeElement.id),'ar-grant-q');
+      assert(await grantPane.evaluate(d=>d.matches(':modal') && d.scrollWidth<=d.clientWidth));
       await grantPane.locator('#ar-grant-q').fill('quyen 24');
       await grantPane.locator('[data-perm="1"]').waitFor({state:'detached'});
       await grantPane.locator('label:has([data-perm="24"])').click();
       await grantPane.getByText('Sẽ cấp').waitFor();
       assert(await grantPane.locator('#ar-grant-save').isEnabled());
       await grantPane.locator('#ar-grant-reset').click();assert(await grantPane.locator('#ar-grant-save').isDisabled());
+      await page.keyboard.press('Escape');
+      await grantPane.waitFor({state:'detached'});
+      assert.equal(await page.locator('[data-pick-role="17"]').evaluate(b=>b===document.activeElement),true);
       await page.click('#ar-roles-next');
       assert.equal(await page.locator('[data-pick-role]').first().getAttribute('data-pick-role'),'9');
       await page.press('[data-pick-role="8"]','Enter');
-      await page.locator('[data-pick-role="8"][aria-pressed="true"]').waitFor();
-      assert.equal(await page.locator('#ar-grant-title').innerText(),'role_8');
+      assert.equal(await grantPane.locator('#ar-grant-title').innerText(),'role_8');
+      await grantPane.getByRole('button',{name:'Đóng hộp thoại'}).click();
+      await grantPane.waitFor({state:'detached'});
       assert.equal(await page.locator('[data-pick-role="8"]').evaluate(b=>b===document.activeElement),true);
+      await page.click('#ar-tab-matrix');
+      await matrix.locator('[data-open-role="1"]').click();
+      assert.equal(await grantPane.locator('#ar-grant-title').innerText(),'Bác sĩ');
+      await page.keyboard.press('Escape');
+      await grantPane.waitFor({state:'detached'});
+      assert.equal(await matrix.locator('[data-open-role="1"]').evaluate(b=>b===document.activeElement),true);
+      assert.equal(await page.locator('#ar-tab-matrix').getAttribute('aria-selected'),'true');
       await go('/admin/templates');await page.locator('[data-open-tpl="QA_TEMPLATE"]').waitFor();
       // The search bar lives on the page: no search popup, no dialog.
       assert.equal(await page.locator('#tpl-search-open').count(),0);
@@ -183,29 +198,49 @@ try{
       });
       await go('/admin/roles');await page.click('#ar-tab-assignment');
       const pane=page.locator('#ar-grant-pane'),save=pane.locator('#ar-grant-save');
+      const opener=page.locator('[data-pick-role="1"]');
+      await opener.click();
       await pane.locator('label:has([data-perm="2"])').click();await save.click();
       await pane.getByText('Chưa có thay đổi.').waitFor();
       const matrixCell=page.locator('.admin-role-matrix tbody tr').nth(1).locator('td').first();
+      await page.keyboard.press('Escape');await pane.waitFor({state:'detached'});
       await page.click('#ar-tab-matrix');
       assert.equal((await matrixCell.innerText()).trim(),'Đã cấp');
-      await page.click('#ar-tab-assignment');
+      await page.click('#ar-tab-assignment');await opener.click();
       await pane.locator('label:has([data-perm="2"])').click();await pane.getByText('Sẽ thu hồi').waitFor();
-      // Switching role with unsaved ticks asks first; cancelling keeps the draft.
-      await page.click('[data-pick-role="2"]');const discard=page.getByRole('dialog');
-      await discard.getByText('Bỏ thay đổi chưa lưu?').waitFor();await discard.getByRole('button',{name:'Hủy'}).click();
-      assert.equal(await page.locator('[data-pick-role="1"]').getAttribute('aria-pressed'),'true');
+      await page.keyboard.press('Escape');
+      const discard=page.getByRole('dialog',{name:'Bỏ thay đổi chưa lưu?'});
+      await discard.getByRole('button',{name:'Tiếp tục chỉnh'}).click();
+      await pane.getByText('Sẽ thu hồi').waitFor();
+      assert.equal(await opener.getAttribute('aria-expanded'),'true');
       await save.click();await pane.getByText('Chưa có thay đổi.').waitFor();
       assert.deepEqual(audit,['grant','revoke']);
+      await page.keyboard.press('Escape');await pane.waitFor({state:'detached'});
       await page.click('#ar-tab-matrix');
       assert.match(await matrixCell.innerText(),/Chưa cấp/);
-      // A slow grant still lands in the matrix once the readback arrives.
+      // The modal cannot close while a write is in flight. A fresh read updates the matrix.
       let releaseGrant;
       holdGrant=new Promise(resolve=>releaseGrant=resolve);
-      await page.click('#ar-tab-assignment');
+      await page.click('#ar-tab-assignment');await opener.click();
       await pane.locator('label:has([data-perm="2"])').click();
       const posted=page.waitForRequest(req=>new URL(req.url()).pathname==='/api/role_permissions'&&req.method()==='POST');
-      await save.click();await posted;await page.click('#ar-tab-matrix');releaseGrant();
+      await save.click();await posted;
+      assert.equal(await pane.getAttribute('aria-busy'),'true');
+      await page.keyboard.press('Escape');assert(await pane.isVisible());
+      releaseGrant();
+      await pane.getByText('Chưa có thay đổi.').waitFor();
+      await page.keyboard.press('Escape');await pane.waitFor({state:'detached'});
+      await page.click('#ar-tab-matrix');
       await matrixCell.getByText('Đã cấp',{exact:true}).waitFor({state:'attached'});
+      // Explicit discard keeps the saved permission and returns to the matrix cell.
+      const matrixOpener=page.locator('[data-open-role="1"]');await matrixOpener.click();
+      await pane.locator('label:has([data-perm="2"])').click();
+      await pane.getByRole('button',{name:'Đóng hộp thoại'}).click();
+      await discard.getByRole('button',{name:'Bỏ thay đổi',exact:true}).click();
+      await pane.waitFor({state:'detached'});
+      assert.equal(await matrixOpener.evaluate(b=>b===document.activeElement),true);
+      assert.deepEqual(audit,['grant','revoke','grant']);
+      await matrixCell.getByText('Đã cấp',{exact:true}).waitFor();
       await page.route('**/api/templates',async route=>{
         const r=route.request();
         if(r.method()!=='POST')return route.fallback();

@@ -8,7 +8,7 @@ import {applyIntakeVisitType,hasIntakeVisitQuestion} from './native-intake-visit
 const log=new Logger('NativeIntake');
 // Only the operation, SQL state and a schema label belong in runtime logs.
 // Driver text and parameters can include clinical answers or personal data.
-function rejectOnDatabaseValidation(e:unknown,stage:string,intakeIssue:string){
+function rejectOnDatabaseValidation(e:unknown,stage:string,intakeIssue:string):never{
   const {code,constraint}=(e??{}) as {code?:string,constraint?:string};
   if(e instanceof ApiError || typeof code!=='string' ||
     !(code==='P0001'||(/^(22|23)[0-9A-Z]{3}$/.test(code)&&!['23503','23505'].includes(code))))throw e;
@@ -17,12 +17,18 @@ function rejectOnDatabaseValidation(e:unknown,stage:string,intakeIssue:string){
   fail(1004,{intake_issue:intakeIssue});
 }
 
-async function branchFor(actor:Actor,person:number){
-  if(actor.role!=='patient')return staffBranch(actor.person);
+async function branchFor(actor:Actor,person:number) {
+  if(actor.role!=='patient')return {branch:await staffBranch(actor.person),issue:'staff_branch_required'};
   const previous=await one(`select nv.ma_chi_nhanh as branch ${nativeRecordFrom}
     where h.ma_benh_nhan=$1 and h.trang_thai<>'cancelled' and nv.ma_chi_nhanh is not null
     order by encounter.ma_phien_kham desc limit 1`,[person]);
-  return previous?.branch??configuredClinicBranch();
+  if(previous?.branch!=null)return {branch:previous.branch};
+  // No new chart has a persistent branch column. Staff scope uses this same
+  // explicit default for unassigned first-visit charts; never pick a branch by ID order.
+  const configured=configuredClinicBranch();
+  if(configured==null)return {branch:null,issue:'clinic_default_not_configured'};
+  const clinic=await one('select 1 from chinhanh where ma_chi_nhanh=$1 and trang_thai is true',[configured]);
+  return clinic ? {branch:configured} : {branch:null,issue:'clinic_default_unavailable'};
 }
 
 function intakePhone(value:unknown) {
@@ -67,7 +73,7 @@ export async function nativeIntake(c:Context){
       c.res.set('Cache-Control','private, no-store');
       return {...template,sections:await nativeTemplateSections(template.id)};
     }
-    const [screening,templates,branch]=await Promise.all([
+    const [screening,templates,access]=await Promise.all([
       one('select fn_bo_cau_hoi_phan_loai() as form'),
       sql(`select ma_code as code,ten_mau as name from maubieu where loai_mau='BENH_AN'
         and trang_thai='DANG_DUNG' and pham_vi_chia_se='CONG_KHAI'
@@ -76,7 +82,8 @@ export async function nativeIntake(c:Context){
     ]);
     const configuredCode=process.env.MAYDAY_INTAKE_DEFAULT_TEMPLATE_CODE?.trim();
     const defaultCode=configuredCode && templates.some(t=>t.code===configuredCode) ? configuredCode : null;
-    return {templates,default_template_code:defaultCode,screening:screening.form,can_submit:branch!=null,visit_type_configured:hasIntakeVisitQuestion(screening.form)};
+    return {templates,default_template_code:defaultCode,screening:screening.form,can_submit:access.branch!=null,visit_type_configured:hasIntakeVisitQuestion(screening.form),
+      ...(access.branch==null?{intake_conflict:access.issue}:{})};
   }
   check(method==='POST',9992);
   check(body.accept_and_edit==null||typeof body.accept_and_edit==='boolean',1003);
@@ -84,6 +91,12 @@ export async function nativeIntake(c:Context){
   if(acceptAndEdit)check(actor.role==='doctor',1009);
   const kind=actor.role==='doctor'?(body.record_type??'TUY_CHINH'):'TUY_CHINH';
   check(kind==='CAP'||kind==='MAN'||kind==='TUY_CHINH');
+  // Live native CAP/MAN encounters reject this linkage. Until the deployed
+  // constraints are confirmed, neither discard a selected template nor
+  // silently substitute a different record kind. The client offers both
+  // known-good alternatives as explicit choices.
+  if(acceptAndEdit&&kind!=='TUY_CHINH')
+    fail(1004,{intake_issue:'classified_quick_template_unsupported'});
   const usesTemplate=kind==='TUY_CHINH'||acceptAndEdit;
   required(body,'screening_version','screening_answers',...(usesTemplate?['template_id']:[]),...(acceptAndEdit?['template_version']:[]));
   const code=usesTemplate?str(body.template_id,50):null,version=id(body.screening_version);
@@ -91,7 +104,8 @@ export async function nativeIntake(c:Context){
   check(answers&&typeof answers==='object'&&!Array.isArray(answers),1003);
   if(Object.keys(answers).length>200)fail(1004,{intake_issue:'too_many_answers'});
   return tx(async()=>{
-    check(await branchFor(actor,patient.person),1009);
+    const access=await branchFor(actor,patient.person);
+    if(access.branch==null)fail(1009,{intake_conflict:access.issue});
     // Serialise requests from the same patient so a retry cannot create a second pending intake.
     await one('select ma_tai_khoan from taikhoan where ma_tai_khoan=$1 for update',[patient.account]);
     const pending=await one(`select h.ma_ho_so from hosobenhan h join phieutraloi f using(ma_ho_so)
@@ -128,7 +142,6 @@ export async function nativeIntake(c:Context){
     const intakeVisit=applyIntakeVisitType(form,answers,body.visit_type,acceptAndEdit);
     if(Object.keys(intakeVisit.answers).length>200)fail(1004,{intake_issue:'too_many_answers'});
     // ck_hoso_mau_ban_dau reserves the initial chart template for TUY_CHINH.
-    // In CAP/MAN the selected clinical template belongs to the encounter.
     const initialTemplate=kind==='TUY_CHINH'?template?.ma_mau??null:null;
     const record=await one(`insert into hosobenhan(ma_benh_nhan,loai_benh_an,trang_thai,ma_mau_ban_dau)
       values($1,$2,'pending',$3) returning ma_ho_so`,[patient.person,kind,initialTemplate])
@@ -148,8 +161,8 @@ export async function nativeIntake(c:Context){
       if(checked?.valid===false)fail(1004,{intake_issue:'screening_required'});
     }catch(e){rejectOnDatabaseValidation(e,'screening_required','screening_required');}
     if(acceptAndEdit){
-      try{await createInitialDoctorEncounter(actor,record.ma_ho_so,kind,template.ma_mau,intakeVisit.visitType);}
-      catch(e){rejectOnDatabaseValidation(e,'encounter_start','encounter_start_rejected');}
+      await createInitialDoctorEncounter(actor,record.ma_ho_so,kind,template.ma_mau,intakeVisit.visitType,
+        (e,stage)=>rejectOnDatabaseValidation(e,stage,'encounter_start_rejected'));
     }
     return {medical_record_id:record.ma_ho_so,status:acceptAndEdit?'in_progress':'pending'};
   });

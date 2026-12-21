@@ -58,23 +58,31 @@ export async function renderNativeIntake(root) {
   const patientInfo = isPatient ? {name: appState.user.name || appState.user.full_name || 'Bạn', detail: ''} : draft?.patientSummary;
   const origin = getCurrentOrigin() || (isPatient ? {path:'/patient/records',label:'Về hồ sơ của tôi'} : {path:'/staff/queue',label:'Về hàng đợi'});
   const back = `<div class="back-bar"><button type="button" id="btn-native-intake-back" class="btn btn-outline btn-sm">← ${escapeHtml(origin.label)}</button></div>`;
-  const report = (message) => {
-    root.innerHTML = `${back}<div class="inline-notice notice-warn" role="alert">${escapeHtml(message)}</div>`;
+  const report = (message, retry = false) => {
+    root.innerHTML = `${back}<div class="page-header"><h1 class="page-title">Phiếu tiếp nhận khám</h1></div>
+      <div class="inline-notice notice-warn" role="alert">${escapeHtml(message)}</div>
+      ${retry ? '<button type="button" id="btn-native-intake-retry" class="btn btn-outline">Kiểm tra lại</button>' : ''}`;
     root.querySelector('#btn-native-intake-back').addEventListener('click', () => goBackToOrigin(origin));
+    root.querySelector('#btn-native-intake-retry')?.addEventListener('click', () => void renderNativeIntake(root));
+    focusHeadingOrMain();
   };
   clearDirtyGuard();
   if (!isPatient && !patient) return report('Chọn bệnh nhân trước khi tạo phiếu khám.');
   root.innerHTML = renderSkeleton('Đang tải phiếu tiếp nhận...');
   const path = '/api/medical_records/intake';
+  const loading = root.firstElementChild;
   const res = await apiRequest(patient ? `${path}?patient_id=${encodeURIComponent(patient)}` : path);
+  if (!loading?.isConnected || root.firstElementChild !== loading) return;
   const intakeAccessMessage = result => ({
+    clinic_default_not_configured:'Cơ sở y tế chưa thiết lập nơi nhận phiếu khám lần đầu. Hãy liên hệ cơ sở bạn muốn khám để nhân viên tạo phiếu.',
+    clinic_default_unavailable:'Chi nhánh mặc định hiện không nhận phiếu khám trực tuyến. Hãy liên hệ cơ sở bạn muốn khám để nhân viên tạo phiếu.',
     staff_branch_required:'Tài khoản nhân viên chưa được phân công chi nhánh để tạo bệnh án.',
     patient_outside_branch:'Bệnh nhân nằm ngoài phạm vi tiếp nhận của chi nhánh này.',
     patient_phone_mismatch:'Số điện thoại không khớp với hồ sơ bệnh nhân đã chọn.',
   })[result.data?.intake_conflict];
   if (!res.ok) return report(intakeAccessMessage(res) || res.message);
   const {templates,screening,can_submit:canSubmit,visit_type_configured:visitConfigured=false} = res.data;
-  if (!canSubmit) return report('Chưa xác định được chi nhánh tiếp nhận. Hãy liên hệ cơ sở y tế để nhân viên tạo phiếu khám.');
+  if (!canSubmit) return report(intakeAccessMessage(res) || 'Chưa xác định được chi nhánh tiếp nhận. Hãy liên hệ cơ sở y tế để nhân viên tạo phiếu khám.', isPatient);
   if (!screening || (!isDoctor && !templates.length)) return report('Cơ sở y tế chưa cấu hình bộ câu hỏi tiếp nhận hoặc mẫu khám đang sử dụng.');
   const screeningSections = (screening.phan || []).map(section => ({...section,
     cau_hoi: section.cau_hoi.filter(q=>!visitConfigured || q.ma_code!==intakeVisitQuestionCode),
@@ -107,7 +115,8 @@ export async function renderNativeIntake(root) {
       </div>`;
   const setupStep = step(++n, isDoctor ? 'Loại bệnh án và mẫu khám' : 'Mẫu khám',
     isDoctor ? 'Chọn cách lập bệnh án cho lượt khám này.' : 'Mẫu khám do cơ sở y tế cấu hình sẵn.',
-    `<div class="ni-setup">${kindField}${templateField}${intakeVisitMarkup(visitConfigured,isDoctor)}</div>`);
+    `<div class="ni-setup">${kindField}${templateField}${intakeVisitMarkup(visitConfigured,isDoctor)}
+      ${!visitConfigured && !isDoctor ? '<small class="field-help" id="native-visit-type-unavailable">Phiếu này không có mục chọn loại lượt khám. Vui lòng báo nhân viên khi tiếp nhận.</small>' : ''}</div>`);
   const questionsStep = step(++n, 'Câu hỏi tiếp nhận', 'Thông tin ban đầu giúp bác sĩ nắm tình trạng trước khi khám.', `
       ${screeningSections.length > 1 ? `<nav class="ni-jump" aria-label="Phần trong phiếu tiếp nhận">${screeningSections.map((section, si) => `<button type="button" data-intake-jump="${si}">${si+1}. ${escapeHtml(section.tieu_de)}</button>`).join('')}</nav>` : ''}
       ${screeningSections.map((section, si) => `<fieldset class="ni-section" id="intake-section-${si}" tabindex="-1">
@@ -142,7 +151,14 @@ export async function renderNativeIntake(root) {
           ${isDoctor ? `<label class="ni-accept" for="native-intake-accept">
               <input type="checkbox" id="native-intake-accept" role="switch" aria-describedby="native-intake-accept-help" />
               <span class="ni-switch" aria-hidden="true"></span><span class="ni-accept-text">Tiếp nhận và điền phần chuyên môn</span></label>
-            <p id="native-intake-accept-help" class="ni-accept-help">Bỏ qua hàng đợi: tạo hồ sơ, nhận khám ngay và mở phần chuyên môn.</p>` : ''}
+            <p id="native-intake-accept-help" class="ni-accept-help">Bỏ qua hàng đợi: tạo hồ sơ, nhận khám ngay và mở phần chuyên môn.</p>
+            <div id="ni-classified-quick-choice" class="inline-notice notice-warn ni-quick-choice" hidden>
+              <p role="status">Chưa thể tiếp nhận ngay bệnh án cấp tính hoặc mạn tính cùng mẫu khám. Hãy chọn cách tiếp tục; chưa có phiếu nào được gửi.</p>
+              <div class="form-actions">
+                <button type="button" id="ni-preserve-kind" class="btn btn-outline btn-sm">Giữ loại bệnh án, gửi vào hàng đợi</button>
+                <button type="button" id="ni-preserve-template" class="btn btn-outline btn-sm">Giữ mẫu, chuyển sang Theo mẫu khám</button>
+              </div>
+            </div>` : ''}
           <button id="btn-native-intake-send" class="btn btn-primary ni-send" type="submit">Gửi phiếu tiếp nhận</button>
           <p id="ni-send-note" class="ni-send-note">Phiếu sẽ vào Hàng đợi khám ở trạng thái Chờ tiếp nhận.</p>
         </div>
@@ -184,8 +200,13 @@ export async function renderNativeIntake(root) {
     resume.onclick=()=>openRecord(id,editOnOpen);
   };
   const quickAccept = form.querySelector('#native-intake-accept');
+  const classifiedChoice = form.querySelector('#ni-classified-quick-choice');
+  const preserveKind = form.querySelector('#ni-preserve-kind');
+  const preserveTemplate = form.querySelector('#ni-preserve-template');
   const resume = form.querySelector('#native-intake-resume');
   const usesTemplate = () => !isDoctor || recordKind() === 'TUY_CHINH' || quickAccept?.checked;
+  const classifiedQuickBlocked = () => isDoctor && Boolean(quickAccept?.checked) &&
+    (recordKind() === 'CAP' || recordKind() === 'MAN');
   const openRecord = (id, editOnOpen) => navigate(`/records/${encodeURIComponent(id)}`,{
     replace:true,origin,extraState:editOnOpen ? {editEncounterOnOpen:String(id)} : null,
   });
@@ -201,9 +222,13 @@ export async function renderNativeIntake(root) {
     form.querySelector('#ni-sum-bar').style.width = requiredCount ? `${Math.round(done / requiredCount * 100)}%` : '100%';
   };
   const syncSendButton = () => {
-    button.disabled = submitting || (usesTemplate() && (!loaded || loaded.code !== template.value));
+    const blocked = classifiedQuickBlocked();
+    if (classifiedChoice) classifiedChoice.hidden = !blocked;
+    button.disabled = submitting || blocked || (usesTemplate() && (!loaded || loaded.code !== template.value));
     button.textContent = submitting ? 'Đang gửi…' : quickAccept?.checked ? 'Tạo, tiếp nhận và điền phiếu' : 'Gửi phiếu tiếp nhận';
-    sendNote.textContent = quickAccept?.checked ? 'Hồ sơ chuyển sang Đang khám và mở phần chuyên môn ngay.'
+    sendNote.textContent = blocked ? 'Chọn giữ loại bệnh án hoặc giữ mẫu khám để tiếp tục.'
+      : quickAccept?.checked ? 'Hồ sơ chuyển sang Đang khám và mở phần chuyên môn ngay.'
+      : isDoctor && !usesTemplate() ? 'Giữ loại bệnh án đã chọn và gửi vào Hàng đợi khám; không gắn mẫu.'
       : isPatient ? 'Phiếu được gửi tới bác sĩ để tiếp nhận.' : 'Phiếu sẽ vào Hàng đợi khám ở trạng thái Chờ tiếp nhận.';
   };
   const loadTemplate = async () => {
@@ -261,6 +286,18 @@ export async function renderNativeIntake(root) {
   const changeTemplate = () => {dirty = true; error.hidden = true; resume.hidden = true; void loadTemplate();};
   kindInputs.forEach((input) => input.addEventListener('change',changeTemplate));
   quickAccept?.addEventListener('change',changeTemplate);
+  preserveKind?.addEventListener('click',()=>{
+    // Explicit user choice: retain type, stop immediate acceptance. Do not
+    // submit until the doctor reviews the now-visible pending action.
+    quickAccept?.click();
+    quickAccept?.focus();
+  });
+  preserveTemplate?.addEventListener('click',()=>{
+    // Use the same selected template and keep the existing on/off choice.
+    const custom = kindInputs.find(input=>input.value==='TUY_CHINH');
+    custom?.click();
+    custom?.focus();
+  });
   template.addEventListener('change',changeTemplate);
   retry.addEventListener('click',()=>void loadTemplate());
   const phone = form.querySelector('#native-patient-phone');
@@ -292,7 +329,7 @@ export async function renderNativeIntake(root) {
   void loadTemplate();
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (submitting || (usesTemplate() && loaded?.code !== template.value)) return;
+    if (submitting || classifiedQuickBlocked() || (usesTemplate() && loaded?.code !== template.value)) return;
     const data = new FormData(form);
     const answers = {};
     for (const q of screeningSections.flatMap((s) => s.cau_hoi)) {
@@ -345,6 +382,7 @@ export async function renderNativeIntake(root) {
         screening_changed:'Bộ câu hỏi tiếp nhận đã thay đổi. Hãy tải lại trang để dùng bộ câu hỏi mới.',
         empty_clinical_template:'Mẫu khám này chưa có câu hỏi chuyên môn. Hãy chọn mẫu khác hoặc bỏ chọn tiếp nhận ngay.',
         too_many_answers:'Phiếu có quá nhiều câu trả lời. Hãy liên hệ quản trị để kiểm tra bộ câu hỏi tiếp nhận.',
+        classified_quick_template_unsupported:'Chưa tạo phiếu. Để giữ loại bệnh án, hãy bỏ chọn tiếp nhận ngay và gửi vào hàng đợi; hoặc chuyển sang Theo mẫu khám để giữ mẫu và tiếp nhận ngay.',
         screening_answers_rejected:'Hệ thống chưa lưu được câu trả lời tiếp nhận. Hãy kiểm tra các lựa chọn hoặc tải lại phiếu nếu mẫu vừa thay đổi.',
         screening_required:'Hãy kiểm tra các câu hỏi tiếp nhận bắt buộc. Máy chủ chưa xác nhận bộ câu trả lời này đầy đủ.',
         record_configuration_rejected:'Không thể tạo bệnh án với loại hoặc mẫu đã chọn. Hãy kiểm tra lựa chọn hoặc liên hệ quản trị.',

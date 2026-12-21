@@ -1,5 +1,5 @@
 // Shared workspace for "Theo dõi toa thuốc" and "Theo dõi xét nghiệm" (doctor, nurse and patient):
-// filters in one toolbar (no popup), a list on the left and the full order on the right.
+// Filters open from a magnifier; the split list and detail stay mounted.
 // Patients see only their own orders, so patient names give way to order numbers and wording speaks to them.
 import {bindPageJump, paginationControls} from '../page-jump.js';
 import {bindDateRange, clinicDay, dateRangeMarkup} from '../date-range.js';
@@ -27,21 +27,21 @@ const config = {
   prescriptions: {
     path:'/care/prescriptions', label:'Theo dõi toa thuốc', tab:'prescriptions', unit:'toa thuốc',
     subtitle:'Toa đã kê cho bệnh nhân tại cơ sở: thuốc, liều dùng, thời gian dùng và lưu ý tái khám.',
-    search:'Tên bệnh nhân, mã hồ sơ, mã toa hoặc tên thuốc', listTitle:'Toa thuốc', dateLabel:'Ngày kê',
+    search:'Tên thuốc, mã toa hoặc bác sĩ kê', listTitle:'Toa thuốc', dateLabel:'Ngày kê',
     statuses:[['all','Tất cả'], ['active','Toa đang điều trị'], ['done','Toa đã hoàn thành']],
   },
   labs: {
     path:'/care/labs', label:'Theo dõi xét nghiệm', tab:'labs', unit:'phiếu chỉ định',
     subtitle:'Phiếu chỉ định xét nghiệm, tiến độ trả kết quả và giá trị từng mục.',
-    search:'Tên bệnh nhân, mã hồ sơ, mã chỉ định hoặc tên xét nghiệm', listTitle:'Phiếu chỉ định', dateLabel:'Ngày chỉ định',
+    search:'Tên xét nghiệm, mã chỉ định hoặc bác sĩ chỉ định', listTitle:'Phiếu chỉ định', dateLabel:'Ngày chỉ định',
     statuses:[['all','Tất cả'], ['pending','Chờ kết quả'], ['partial','Có một phần'], ['ready','Đã đủ kết quả']],
   },
 };
 const patientCopy = {
   prescriptions: {subtitle:'Thuốc bác sĩ đã kê cho bạn: liều dùng, thời gian dùng và lưu ý trước khi tái khám.',
-    search:'Tên thuốc, mã toa hoặc mã hồ sơ'},
+    search:'Tên thuốc hoặc mã toa'},
   labs: {subtitle:'Xét nghiệm bác sĩ đã chỉ định cho bạn và kết quả từng mục khi có.',
-    search:'Tên xét nghiệm, mã chỉ định hoặc mã hồ sơ'},
+    search:'Tên xét nghiệm hoặc mã chỉ định'},
 };
 let forPatient = false;
 const labTone = {pending:['warn','Chờ kết quả'], partial:['info','Có một phần'], ready:['ok','Đã đủ kết quả']};
@@ -158,14 +158,21 @@ export async function renderDoctorOrderTracking(root, kind) {
   let range = cache.range || {}, dateError = '', page = cache.page || 1, selected = cache.selected || '', status = cache.status || 'all';
   if (!cfg.statuses.some(([value]) => value === status)) status = 'all';
   let rows = [], counts = {};
+  const filterLabel = 'Tìm và lọc ' + cfg.unit;
 
   root.innerHTML = `<div class="page-header ot-header"><div class="page-header-left">
-      <h1 class="page-title">${cfg.label}</h1><p class="page-subtitle">${cfg.subtitle}</p></div></div>
-    <section class="card dot-toolbar" aria-label="Tìm và lọc ${e(cfg.unit)}">
+      <h1 class="page-title">${cfg.label}</h1><p class="page-subtitle">${cfg.subtitle}</p></div>
+      <div class="page-actions"><button type="button" class="btn btn-outline btn-sm ot-filter-button"
+        id="ot-order-open" aria-label="${e(filterLabel)}" title="${e(filterLabel)}" aria-haspopup="dialog"
+        aria-expanded="false" aria-controls="ot-order-dialog">${icon('search')}<span id="ot-active-dot" class="ot-active-dot" hidden aria-hidden="true"></span></button></div>
+    </div>
+    <dialog class="md-dialog ot-filter-dialog ot-shared-filter-dialog" id="ot-order-dialog" aria-labelledby="ot-order-title">
+      <div class="md-dialog-head"><h2 id="ot-order-title">${e(filterLabel)}</h2><button type="button" class="btn btn-outline btn-sm"
+        data-ot-close aria-label="Đóng bộ lọc">×</button></div>
       <form id="ot-inline-search" role="search" class="dot-search" aria-label="Tìm ${e(cfg.unit)}">
         <label for="ot-detail-query" class="sr-only">${e(cfg.search)}</label>${icon('search')}
         <input type="search" id="ot-detail-query" maxlength="100" autocomplete="off" aria-controls="ot-payload"
-          placeholder="${e(cfg.search)}" value="${e(cache.keyword || '')}">
+          placeholder="${e(cfg.search)}" value="${e(cache.keyword || '')}" autofocus>
         <button type="button" class="dot-search-clear" id="ot-query-clear" aria-label="Xóa từ khóa" hidden>×</button>
       </form>
       <div class="dot-seg" id="ot-status" role="group" aria-label="${rx?'Lọc theo trạng thái toa thuốc':'Lọc theo trạng thái kết quả'}">
@@ -175,9 +182,16 @@ export async function renderDoctorOrderTracking(root, kind) {
         ${dateRangeMarkup('ot-date', range, cfg.dateLabel)}
         ${prescriber ? `<label class="dot-check"><input type="checkbox" id="ot-mine"${cache.mine ? ' checked' : ''}> ${rx ? 'Chỉ toa tôi kê' : 'Chỉ chỉ định của tôi'}</label>` : ''}
         <label class="dot-sort"><span>Sắp xếp</span><select id="ot-sort"><option value="newest">Mới nhất trước</option><option value="oldest">Cũ nhất trước</option></select></label>
-        <button type="button" class="btn btn-ghost btn-sm" id="ot-clear-quick" hidden>Đặt lại bộ lọc</button>
       </div>
-    </section>
+      <div class="ot-dialog-feedback live-search-progress" role="status">
+        <span class="initial-orbit" id="ot-dialog-progress" aria-hidden="true" hidden></span>
+        <span id="ot-dialog-feedback"></span>
+      </div>
+      <div class="ot-panel-actions">
+        <button type="button" class="btn btn-outline btn-sm" id="ot-clear-quick" hidden>Đặt lại bộ lọc</button>
+        <button type="button" class="btn btn-primary btn-sm" data-ot-close>Xem danh sách</button>
+      </div>
+    </dialog>
     <div class="ot-split dot-split">
       <section class="card ot-feed" aria-labelledby="ot-feed-title">
         <div class="ot-panel-heading"><h2 class="card-title" id="ot-feed-title">${cfg.listTitle}</h2><span class="muted" id="ot-count"></span></div>
@@ -190,12 +204,19 @@ export async function renderDoctorOrderTracking(root, kind) {
   const byId = id => root.querySelector('#' + id);
   const box = byId('ot-payload'), detail = byId('ot-detail'), input = byId('ot-detail-query'), sort = byId('ot-sort'),
     mine = byId('ot-mine'), quick = byId('ot-clear-quick'), summary = byId('ot-count'), feedback = byId('ot-feedback'),
-    clearQuery = byId('ot-query-clear');
+    clearQuery = byId('ot-query-clear'), dialog = byId('ot-order-dialog'), opener = byId('ot-order-open'),
+    activeDot = byId('ot-active-dot'), dialogFeedback = byId('ot-dialog-feedback'), dialogProgress = byId('ot-dialog-progress');
   sort.value = cache.sort || 'newest';
   const validView = () => box.isConnected && appState.user === user && window.location.pathname === cfg.path;
   const read = () => ({keyword:input.value.trim(), status, sort:sort.value, mine:Boolean(mine?.checked), range:{...range}, error:dateError});
   const active = q => q.keyword || q.status !== 'all' || q.sort !== 'newest' || q.mine || q.range.from || q.range.to || q.error;
   const keyOf = row => String(rx ? row.prescription_id : row.id);
+
+  function showFeedback(message, loading = false) {
+    feedback.textContent = message;
+    dialogFeedback.textContent = message;
+    dialogProgress.hidden = !loading;
+  }
 
   function drawCounts() {
     for (const [value] of cfg.statuses) {
@@ -242,14 +263,19 @@ export async function renderDoctorOrderTracking(root, kind) {
   const live = createLiveSearch({
     pending() {
       box.setAttribute('aria-busy', 'true');
-      box.innerHTML = searchSpinner(rx ? 'Đang tìm toa thuốc…' : 'Đang tìm phiếu chỉ định…');
+      const heading = rx ? 'Đang tìm toa thuốc…' : 'Đang tìm phiếu chỉ định…';
+      box.innerHTML = searchSpinner(heading);
+      drawDetail(null, heading);
+      counts = {};
+      drawCounts();
       summary.textContent = '';
+      showFeedback(heading, true);
     },
     async run({p, q, focusPager}, {signal, isCurrent}) {
       if (!validView() || !isCurrent()) return;
       if (q.error) {
         box.setAttribute('aria-busy', 'false');
-        feedback.textContent = q.error;
+        showFeedback(q.error);
         box.innerHTML = `<p class="inline-notice notice-danger" role="alert">${e(q.error)}</p>`;
         drawDetail(null, 'Hãy kiểm tra lại khoảng ngày lọc.');
         return;
@@ -269,7 +295,7 @@ export async function renderDoctorOrderTracking(root, kind) {
       if (!res.ok || !Array.isArray(res.data?.items) || !Number.isSafeInteger(total) || total < 0 || Number(res.data.page) !== p) {
         const message = res.code === 9992 || res.code === 1003 || (res.ok && !Array.isArray(res.data?.items))
           ? 'Máy chủ chưa hỗ trợ danh sách chi tiết này. Vui lòng cập nhật hoặc thử lại.' : 'Không tải được danh sách. Vui lòng thử lại.';
-        feedback.textContent = message;
+        showFeedback(message);
         box.innerHTML = `<p class="inline-notice notice-danger" role="alert">${e(message)}</p><button type="button" class="btn btn-outline btn-sm">Thử lại</button>`;
         drawDetail(null, 'Hãy tải lại danh sách để xem chi tiết.');
         box.querySelector('button').onclick = () => schedule(p, true);
@@ -282,7 +308,7 @@ export async function renderDoctorOrderTracking(root, kind) {
       drawCounts();
       rows = rx ? res.data.items : res.data.items.map(labOrder);
       summary.textContent = total === 0 ? '0 ' + cfg.unit : `${(page - 1) * size + 1}–${Math.min(total, page * size)} / ${total}`;
-      feedback.textContent = `${total} ${cfg.unit} phù hợp.`;
+      showFeedback(`${total} ${cfg.unit} phù hợp.`);
       box.innerHTML = (rows.length ? `<ul class="ot-order-choices dot-list" role="list">${rows.map(row => `<li>
           <button type="button" class="ot-order-choice dot-row" data-ot-select="${e(keyOf(row))}" aria-pressed="false" aria-controls="ot-detail">
           ${rx ? rxRow(row) : labRow(row)}</button></li>`).join('')}</ul>`
@@ -302,13 +328,16 @@ export async function renderDoctorOrderTracking(root, kind) {
       const keep = rows.find(row => keyOf(row) === selected) || rows[0];
       if (keep) select(keyOf(keep));
       else { selected = cache.selected = ''; drawDetail(null, 'Chưa có mục nào trong kết quả hiện tại.'); }
-      if (focusPager) (box.querySelector('input:not(:disabled)') || input).focus({preventScroll:true});
+      if (focusPager && !dialog.open) (box.querySelector('input:not(:disabled)') || opener).focus({preventScroll:true});
     },
   });
 
   function schedule(p = 1, immediate = false, focusPager = false) {
     const q = read();
-    quick.hidden = !active(q);
+    const hasFilters = Boolean(active(q));
+    quick.hidden = !hasFilters;
+    activeDot.hidden = !hasFilters;
+    opener.setAttribute('aria-label', hasFilters ? filterLabel + ' (đang áp dụng bộ lọc)' : filterLabel);
     clearQuery.hidden = !q.keyword;
     for (const button of root.querySelectorAll('#ot-status [data-status]')) button.setAttribute('aria-pressed', String(button.dataset.status === q.status));
     Object.assign(cache, {keyword:q.keyword, status:q.status, sort:q.sort, mine:q.mine, page:p});
@@ -319,16 +348,34 @@ export async function renderDoctorOrderTracking(root, kind) {
   function reset() {
     input.value = ''; input.dispatchEvent(new Event('live-search-reset'));
     status = 'all'; sort.value = 'newest'; if (mine) mine.checked = false;
-    byId('ot-date-clear').click();
+    resetting = true;
+    resetRange();
+    resetting = false;
     schedule(1, true);
-    input.focus({preventScroll:true});
+    (dialog.open ? input : opener).focus({preventScroll:true});
   }
+
+  opener.onclick = () => {
+    if (dialog.open) return;
+    dialog.showModal();
+    opener.setAttribute('aria-expanded', 'true');
+    input.focus({preventScroll:true});
+  };
+  // A search input's native Escape clears its value instead of closing the dialog.
+  dialog.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dialog.close();
+  });
+  dialog.onclose = () => {
+    opener.setAttribute('aria-expanded', 'false');
+    if (validView()) opener.focus({preventScroll:true});
+  };
+  for (const button of dialog.querySelectorAll('[data-ot-close]')) button.onclick = () => dialog.close();
 
   byId('ot-inline-search').onsubmit = event => { event.preventDefault(); schedule(1, true); };
   bindSearchInput(input, () => schedule());
-  input.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && input.value && !event.isComposing) { event.preventDefault(); input.value = ''; input.dispatchEvent(new Event('live-search-reset')); schedule(1, true); }
-  });
   clearQuery.addEventListener('click', () => { input.value = ''; input.dispatchEvent(new Event('live-search-reset')); schedule(1, true); input.focus(); });
   for (const button of root.querySelectorAll('#ot-status [data-status]')) {
     button.addEventListener('click', () => { status = button.dataset.status; schedule(1, true); });
@@ -337,7 +384,11 @@ export async function renderDoctorOrderTracking(root, kind) {
   mine?.addEventListener('change', () => schedule(1, true));
   const dateClear = byId('ot-date-clear');
   const syncDateClear = () => { dateClear.hidden = !(byId('ot-date-from').value || byId('ot-date-to').value || dateError); };
-  bindDateRange(root, 'ot-date', (value, error) => { range = value; dateError = error; syncDateClear(); schedule(); });
+  let resetting = false;
+  const resetRange = bindDateRange(root, 'ot-date', (value, error) => {
+    range = value; dateError = error; syncDateClear();
+    if (!resetting) schedule();
+  });
   syncDateClear();
   quick.onclick = reset;
   focusHeadingOrMain();

@@ -18,12 +18,14 @@ try {
   const kind=width===1440?'CAP':'MAN';
   const problems=[], intakePosts=[], clinicalPosts=[];
   page.on('pageerror',err=>problems.push(err.message));
-  let accepted=false, saved=false, conflict=actor===doctor, rejectEncounter=actor===doctor;
+  const keepTemplate=actor===doctor&&width===1440;
+  let accepted=false, saved=false, conflict=keepTemplate, rejectEncounter=keepTemplate;
+  let resultingKind=kind;
   const sections=[{section_id:1,title:'Phần chuyên môn',questions:[
     {question_id:'Q_CLINICAL',question_text:'Ghi chú bác sĩ',type_question:'text',is_required:true,options:[]},
   ]}];
-  const record=()=>({record_type:kind,medical_record_id:211,patient_id:8,patient_name:'Bệnh nhân Mẫu',
-    assigned_doctor_id:accepted?3:null,status:accepted?'in_progress':'pending',template_id:'MAU'});
+  const record=()=>({record_type:resultingKind,medical_record_id:211,patient_id:8,patient_name:'Bệnh nhân Mẫu',
+    assigned_doctor_id:accepted?3:null,status:accepted?'in_progress':'pending',template_id:resultingKind==='TUY_CHINH'?'MAU_KHAC':null});
   await page.route('**/api/**',async route=>{
    const u=new URL(route.request().url()), method=route.request().method();
    let data=[], code='1000';
@@ -42,10 +44,13 @@ try {
       data={intake_issue:'encounter_start_rejected'};
      }else{
       accepted=body.accept_and_edit===true;
+      resultingKind=body.record_type;
       data={medical_record_id:211,status:accepted?'in_progress':'pending'};
      }
-    }else if(u.searchParams.has('template_code')) data={id:102,code:'MAU',name:'Mẫu khám',sections};
-    else data={templates:[{code:'MAU',name:'Mẫu khám'}],can_submit:true,
+    }else if(u.searchParams.has('template_code')){
+      const code=u.searchParams.get('template_code');
+      data={id:code==='MAU_KHAC'?103:102,code,name:'Mẫu khám',sections};
+    }else data={templates:[{code:'MAU',name:'Mẫu khám'},{code:'MAU_KHAC',name:'Mẫu khác'}],can_submit:true,
       screening:{ma_mau:9,phan:[{tieu_de:'Tiếp nhận',cau_hoi:[{ma_code:'Q_INTAKE',noi_dung:'Câu tiếp nhận',loai:'CHU',bat_buoc:true}]}]}};
    }else if(u.pathname==='/api/medical_records/211'||u.pathname==='/api/medical_records/211/summary') data=record();
    else if(u.pathname==='/api/medical_records/211/template') data={sections};
@@ -75,10 +80,33 @@ try {
   const quickAccept=page.getByLabel('Tiếp nhận và điền phần chuyên môn',{exact:true});
   if(actor===doctor){
    assert(!await quickAccept.isChecked(),'classic flow is the default');
-   await page.check(`[name="native-record-type"][value="${kind}"]`);
+   await page.locator(`[name="native-record-type"][value="${kind}"]`).locator('..').click();
    assert(await page.locator('#native-template-field').isHidden());
-   await quickAccept.check();
+   await page.locator('label[for=native-intake-accept]').click();
    await page.selectOption('#native-visit-type','DA_TUNG_KHAM');
+   await page.selectOption('#native-intake-template','MAU_KHAC');
+   await page.getByText(/Đã tải mẫu · 1 câu hỏi/).waitFor();
+   await page.locator('#ni-classified-quick-choice').waitFor();
+   assert(await page.locator('#btn-native-intake-send').isDisabled(),'incompatible shortcut cannot submit');
+   assert.deepEqual(intakePosts,[]);
+   if(!keepTemplate){
+    await page.getByRole('button',{name:'Giữ loại bệnh án, gửi vào hàng đợi'}).click();
+    assert(!await quickAccept.isChecked());
+    assert(await page.locator(`[name="native-record-type"][value="${kind}"]`).isChecked());
+    assert(await page.locator('#native-template-field').isHidden());
+    assert.equal(await page.getByLabel('Câu tiếp nhận',{exact:true}).inputValue(),'Khai báo');
+    assert.deepEqual(intakePosts,[],'choosing a fallback does not immediately write');
+    await page.getByRole('button',{name:'Gửi phiếu tiếp nhận'}).click();
+    await page.waitForURL('**/records/211');
+    assert.deepEqual(intakePosts,[{patient_id:8,patient_phone:'0900000008',record_type:kind,
+      screening_version:9,screening_answers:{Q_INTAKE:'Khai báo'}}]);
+    assert.deepEqual(clinicalPosts,[]);
+   }else{
+   await page.getByRole('button',{name:'Giữ mẫu, chuyển sang Theo mẫu khám'}).click();
+   assert(await quickAccept.isChecked());
+   assert(await page.locator('[name="native-record-type"][value="TUY_CHINH"]').isChecked());
+   assert.equal(await page.locator('#native-intake-template').inputValue(),'MAU_KHAC');
+   assert.deepEqual(intakePosts,[],'choosing a fallback does not immediately write');
    await page.getByRole('button',{name:'Tạo, tiếp nhận và điền phiếu'}).click();
    const alert=page.locator('#native-intake-error');
    await alert.waitFor();
@@ -98,19 +126,21 @@ try {
    await page.locator('#ea-Q_CLINICAL').fill('Đã ghi chuyên môn');
    await page.getByRole('button',{name:'Lưu câu trả lời theo mẫu'}).click();
    await page.getByText('Đã ghi chuyên môn',{exact:true}).waitFor();
-   const expected={patient_id:8,patient_phone:'0900000008',record_type:kind,template_id:'MAU',template_version:102,
+   const expected={patient_id:8,patient_phone:'0900000008',record_type:'TUY_CHINH',template_id:'MAU_KHAC',template_version:103,
     screening_version:9,screening_answers:{Q_INTAKE:'Khai báo'},visit_type:'DA_TUNG_KHAM',accept_and_edit:true};
    assert.deepEqual(intakePosts,[expected,expected,expected]);
    assert.deepEqual(clinicalPosts,[{answers:[{question_id:'Q_CLINICAL',answer_text:'Đã ghi chuyên môn'}]}]);
+   }
   }else{
    assert.equal(await quickAccept.count(),0);
+   await page.selectOption('#native-intake-template','MAU');
    await page.getByRole('button',{name:'Gửi phiếu tiếp nhận'}).click();
    await page.waitForURL('**/records/211');
    assert.equal(await page.locator('#edit-ans-form').count(),0);
    assert(!Object.hasOwn(intakePosts[0],'accept_and_edit'));
   }
   assert.deepEqual(problems,[]);
-  console.log('PASS '+actor.role_key+' '+width+'px: immediate editor only for doctor; classic intake unchanged.');
+  console.log('PASS '+actor.role_key+' '+width+'px: explicit classified-intake choice or unchanged classic intake.');
   await page.close();
  }
 } finally {await browser.close();web.close();}

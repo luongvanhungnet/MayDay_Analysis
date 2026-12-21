@@ -28,7 +28,10 @@ export function notificationDisplay(n) {
   const {recordId,tab,itemId} = notificationDestination(n);
   let title = String(n.title || 'Thông báo hệ thống').trim();
   if (tab === 'labs') {
-    const result = /^kết quả/i.test(title);
+    // New notices carry an event; keep both historic Vietnamese titles readable.
+    const historicalResultTitle = /^(?:có\s+)?kết quả(?=\s|[.:,·-]|$)/iu.test(title);
+    const result = n?.data?.event === 'lab_result_ready' || historicalResultTitle;
+    if (result && !historicalResultTitle) title = 'Có kết quả xét nghiệm';
     title = result ? title + (itemId ? ' · Chỉ định #'+itemId : '') : (itemId ? 'Chỉ định xét nghiệm #'+itemId : 'Chỉ định xét nghiệm');
   }
   if (tab === 'uas7') title = 'Cập nhật nhật ký UAS7';

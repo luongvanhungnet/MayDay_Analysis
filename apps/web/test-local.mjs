@@ -541,13 +541,24 @@ async function main() {
         await pQT.locator('#nav-links [data-nav-path="/admin/roles"]').click();
         await pQT.locator('#ar-tab-assignment').click();
         await pQT.locator('[data-pick-role="2"]').click();
-        const rolesDlg=pQT.getByRole('dialog');
-        await rolesDlg.locator('#grant-perm-sel').selectOption(String(Number(psql('-c',"select ma_quyen_han from quyenhan where ten_quyen_han='manage_roles'"))));
-        await rolesDlg.locator('#btn-grant-perm').click();
-        await rolesDlg.locator('[data-revoke]').first().click();
-        await rolesDlg.getByRole('button',{name:'Xác nhận thu hồi'}).click();
-        await rolesDlg.getByRole('heading',{name:'Đã cấp (0)'}).waitFor();
+        const rolesDlg=pQT.getByRole('dialog',{name:'Xem và cấp quyền'});
+        const testPerm=String(Number(psql('-c',"select ma_quyen_han from quyenhan where ten_quyen_han='manage_roles'")));
+        const testPermInput=rolesDlg.locator(`[data-perm="${testPerm}"]`);
+        const testPermLabel=rolesDlg.locator(`label:has([data-perm="${testPerm}"])`);
+        const saveGrant=rolesDlg.locator('#ar-grant-save');
+        await testPermInput.waitFor({state:'attached'});
+        if(!await testPermInput.isChecked()){
+          await testPermLabel.click();
+          await saveGrant.click();
+          await rolesDlg.getByText('Chưa có thay đổi.').waitFor();
+        }
+        assert(await testPermInput.isChecked(), 'Real API grant did not persist');
+        await testPermLabel.click();
+        await saveGrant.click();
+        await rolesDlg.getByText('Chưa có thay đổi.').waitFor();
+        assert(!await testPermInput.isChecked(), 'Real API revoke did not persist');
         await pQT.keyboard.press('Escape');
+        await rolesDlg.waitFor({state:'detached'});
         console.log(`  [PASS] [${vp.name}] Round-2 preserved account list, header search, grant and revoke dialogs on real API`);
         // Create clinical template MAU_DA_LIEU via real UI
         await navTo(pQT, isMobile, 'Mẫu phiếu');

@@ -102,12 +102,12 @@ for(const native of [true,false])test((native?'native':'compatibility')+' lab re
    const {rows}=await db.query('select count(*)::int as total from ketquacanlamsang');
    assert.equal(rows[0].total,1);
    assert.deepEqual((await db.query('select ma_tai_khoan,du_lieu from thongbao')).rows,[
-     {ma_tai_khoan:81,du_lieu:{medical_record_id:101,lab_request_id:76,lab_item_id:8}},
+     {ma_tai_khoan:81,du_lieu:{event:'lab_result_ready',medical_record_id:101,lab_request_id:76,lab_item_id:8}},
    ]);
    assert.equal(Number((await db.query('select nlr from ketquacanlamsangcap')).rows[0].nlr),2.125);
   }else{
    assert.deepEqual((await db.query('select user_id,data from notifications')).rows,[
-     {user_id:81,data:{medical_record_id:101,lab_request_id:76,lab_item_id:8}},
+     {user_id:81,data:{event:'lab_result_ready',medical_record_id:101,lab_request_id:76,lab_item_id:8}},
    ]);
   }
  });

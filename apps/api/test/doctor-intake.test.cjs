@@ -20,7 +20,7 @@ test('shortcut creates an assigned encounter atomically without changing classic
  const patient={role:'patient',person:80,id:8};
  const outOfScope={role:'doctor',person:90,id:9};
  const submit=(actor=doctor,patch={})=>nativeIntake({actor,method:'POST',body:{
-   patient_id:8,patient_phone:'0900000008',record_type:'MAN',template_id:'HAI',template_version:102,
+   patient_id:8,patient_phone:'0900000008',record_type:'TUY_CHINH',template_id:'HAI',template_version:102,
    screening_version:99,screening_answers:{QUESTION_99:'Ghi nhận'},accept_and_edit:true,...patch,
  }});
  try {
@@ -92,6 +92,14 @@ test('shortcut creates an assigned encounter atomically without changing classic
    await assert.rejects(submit(doctor,{screening_answers:{QUESTION_99:'thrown'}}),{code:1004,data:{intake_issue:'screening_answers_rejected'}});
    assert.deepEqual(await counts(),{records:0,visits:0,forms:0,saved:0});
   });
+  await t.test('CAP/MAN quick-template submissions are declined before any write; no choice is substituted',async()=>{
+   for(const kind of ['CAP','MAN']){
+    await assert.rejects(submit(doctor,{record_type:kind,visit_type:'KHAM_LAN_DAU'}),{
+     code:1004,data:{intake_issue:'classified_quick_template_unsupported'},
+    });
+   }
+   assert.deepEqual(await counts(),{records:0,visits:0,forms:0,saved:0});
+  });
   await t.test('a database constraint at immediate acceptance is distinct from pending and rolls back the entire intake',async()=>{
    rejectEncounter=true;
    try{
@@ -102,31 +110,27 @@ test('shortcut creates an assigned encounter atomically without changing classic
    }finally{rejectEncounter=false;}
   });
   let acceptedId;
-  await t.test('doctor can immediately accept a MAN case with the selected template and separate screening',async()=>{
+  await t.test('doctor can explicitly keep the selected template as custom and immediately accept',async()=>{
    const result=await submit(doctor,{visit_type:'DA_TUNG_KHAM'});
    acceptedId=result.medical_record_id;
    assert.equal(result.status,'in_progress');
    assert.deepEqual((await db.query(`select h.trang_thai,h.loai_benh_an,h.ma_mau_ban_dau,p.ma_bac_si,p.ma_phong_kham,p.lan_kham_thu,p.ma_mau,p.loai_phien_kham,
      f.loai_mau as form_kind,f.ma_mau as screening_id,s.answers
      from hosobenhan h join phienkham p using(ma_ho_so) join phieutraloi f using(ma_ho_so) join intake_saved s using(ma_phieu)
-     join phienkhamman v using(ma_phien_kham) where h.ma_ho_so=$1`,[acceptedId])).rows,[{trang_thai:'in_progress',loai_benh_an:'MAN',
-      ma_mau_ban_dau:null,ma_bac_si:30,ma_phong_kham:35,lan_kham_thu:1,ma_mau:102,loai_phien_kham:'DA_TUNG_KHAM',
+     where h.ma_ho_so=$1`,[acceptedId])).rows,[{trang_thai:'in_progress',loai_benh_an:'TUY_CHINH',
+      ma_mau_ban_dau:102,ma_bac_si:30,ma_phong_kham:35,lan_kham_thu:1,ma_mau:102,loai_phien_kham:'DA_TUNG_KHAM',
       form_kind:'PHAN_LOAI',screening_id:99,answers:{QUESTION_99:'Ghi nhận'}}]);
+   assert.deepEqual((await db.query(`select m.ma_code as template_id ${nativeRecordFrom}
+     where h.ma_ho_so=$1`,[acceptedId])).rows,[{template_id:'HAI'}]);
    await assert.rejects(submit(outOfScope),{code:1009});
    await assert.rejects(submit(),{code:1010,data:{intake_conflict:'active_match',existing_medical_record_id:acceptedId}});
    assert.deepEqual(await counts(),{records:1,visits:1,forms:1,saved:1});
   });
-  await t.test('CAP and custom quick accepts keep the correct link and list metadata',async()=>{
-   for(const [kind,rootTemplate] of [['CAP',null],['TUY_CHINH',102]]){
-    const result=await submit(doctor,{record_type:kind,visit_type:'KHAM_LAN_DAU'});
-    assert.equal(result.status,'in_progress');
-    const {rows}=await db.query(`select h.loai_benh_an,h.ma_mau_ban_dau,
-      encounter.ma_mau,m.ma_code as template_id,encounter.loai_phien_kham
-      ${nativeRecordFrom} where h.ma_ho_so=$1`,[result.medical_record_id]);
-    assert.deepEqual(rows,[{loai_benh_an:kind,ma_mau_ban_dau:rootTemplate,ma_mau:102,template_id:'HAI',loai_phien_kham:'KHAM_LAN_DAU'}]);
-   }
-  });
-  await t.test('classic doctor CAP and patient submit are pending and cannot create encounters',async()=>{
+  await t.test('doctor can explicitly preserve CAP/MAN as pending, and patient intake remains pending',async()=>{
+   const chronic=await submit(doctor,{accept_and_edit:false,record_type:'MAN',template_id:undefined,template_version:undefined});
+   assert.equal(chronic.status,'pending');
+   assert.deepEqual((await db.query('select loai_benh_an,ma_mau_ban_dau from hosobenhan where ma_ho_so=$1',[chronic.medical_record_id])).rows,[{loai_benh_an:'MAN',ma_mau_ban_dau:null}]);
+   await db.query("update hosobenhan set trang_thai='cancelled' where ma_ho_so=$1",[chronic.medical_record_id]);
    const classic=await submit(doctor,{accept_and_edit:false,record_type:'CAP',template_id:undefined,template_version:undefined});
    assert.equal(classic.status,'pending');
    assert.deepEqual((await db.query('select loai_benh_an,ma_mau_ban_dau from hosobenhan where ma_ho_so=$1',[classic.medical_record_id])).rows,[{loai_benh_an:'CAP',ma_mau_ban_dau:null}]);
@@ -142,7 +146,7 @@ test('shortcut creates an assigned encounter atomically without changing classic
    await db.query("update hosobenhan set trang_thai='cancelled' where ma_ho_so=$1",[classic.medical_record_id]);
    const fromPatient=await submit(patient,{accept_and_edit:undefined});
    assert.equal(fromPatient.status,'pending');
-   assert.deepEqual(await counts(),{records:5,visits:3,forms:5,saved:5});
+   assert.deepEqual(await counts(),{records:4,visits:1,forms:4,saved:4});
   });
  } finally {pool.query=originalQuery;pool.connect=originalConnect;await db.close();}
 });

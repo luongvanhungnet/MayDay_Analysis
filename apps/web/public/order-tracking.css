@@ -158,9 +158,8 @@
 .ot-detail-panel .ot-table-wrap,.ot-detail-panel .ot-result {margin-top:16px}
 .ot-pending-note {margin:0 18px 16px}
 
-/* Doctor tracking workspace: one filter toolbar, list + sticky detail. */
+/* Shared tracking workspace: filter dialog, list + sticky detail. */
 @media screen {
-  .dot-toolbar {display:grid;grid-template-columns:minmax(260px,1fr) auto;gap:12px 16px;align-items:center;margin:1rem 0 0;padding:14px 16px;border-radius:16px;box-shadow:none;border-color:var(--form-line,#d1e0e4)}
   .dot-search {position:relative;display:flex;align-items:center;min-width:0}
   .dot-search > .ui-icon {position:absolute;left:12px;width:18px;height:18px;color:var(--form-muted,#4c6371);pointer-events:none}
   .dot-search input {width:100%;min-height:42px;padding:8px 38px 8px 38px;border:1px solid var(--form-line,#c6d8df);border-radius:10px;font:inherit;background:#fff;color:#153944}
@@ -173,7 +172,20 @@
   .dot-seg button span {font-weight:500;opacity:.8;font-variant-numeric:tabular-nums;margin-left:2px}
   .dot-seg button span:empty {display:none}
   .dot-seg button[aria-pressed=true] {background:#fff;color:var(--form-accent,#0d695f);box-shadow:0 1px 3px rgb(16 42 38 / .14)}
-  .dot-filters {grid-column:1 / -1;display:flex;align-items:center;flex-wrap:wrap;gap:10px 18px;padding-top:12px;border-top:1px dashed var(--form-line,#d9e6e9)}
+  .dot-filters {display:flex;align-items:center;flex-wrap:wrap;gap:10px 18px;padding-top:12px;border-top:1px dashed var(--form-line,#d9e6e9)}
+  .ot-shared-filter-dialog .dot-search, .ot-shared-filter-dialog .dot-seg {margin-bottom:.85rem}
+  .ot-shared-filter-dialog .dot-seg {max-width:100%;border-radius:16px}
+  .ot-shared-filter-dialog .dot-filters .date-range {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;gap:6px 10px}
+  .ot-shared-filter-dialog .dot-filters .date-range legend {float:none;margin-bottom:4px}
+  .ot-shared-filter-dialog .dot-filters .date-range .field {flex-direction:column;align-items:stretch;gap:4px;min-width:0}
+  .ot-shared-filter-dialog .dot-filters .date-range .field + .field::before {content:none}
+  .ot-shared-filter-dialog .dot-filters .date-range .field label {position:static;width:auto;height:auto;overflow:visible;clip:auto;font-size:.8rem}
+  .ot-shared-filter-dialog .dot-filters .date-range input {width:100%;min-width:0}
+  .ot-shared-filter-dialog .dot-filters #ot-date-clear {grid-column:1 / -1;justify-self:start}
+  .ot-dialog-feedback {min-height:2rem;margin:.5rem 0;font-size:.875rem}
+  .ot-dialog-feedback .initial-orbit {width:16px;height:16px}
+  .ot-dialog-feedback .initial-orbit[hidden] {display:none}
+  .ot-active-dot:not([hidden]) {position:absolute;width:8px;height:8px;border-radius:50%;top:5px;right:5px;background:var(--form-accent,#0d695f)}
   :is(.dot-filters,.uas-history-filters) .date-range {flex:none;display:flex;align-items:center;flex-wrap:nowrap;gap:6px;border:0;margin:0;padding:0;min-inline-size:0}
   :is(.dot-filters,.uas-history-filters) .date-range legend {float:left;margin-right:4px;white-space:nowrap;padding:0;font-size:.8rem;font-weight:650;color:#355361}
   :is(.dot-filters,.uas-history-filters) .date-range .field {display:flex;flex-direction:row;align-items:center;gap:0;margin:0}
@@ -187,7 +199,6 @@
   .dot-check input {width:17px;height:17px;accent-color:var(--form-accent,#0d695f)}
   .dot-sort {display:inline-flex;align-items:center;gap:7px;font-size:.8rem;font-weight:650;color:#355361}
   .dot-sort select {min-height:36px;border:1px solid var(--form-line,#c6d8df);border-radius:8px;padding:4px 8px;font:inherit;font-size:.85rem;background:#fff;color:#153944}
-  #ot-clear-quick {margin-left:auto}
 
   .dot-split {grid-template-columns:minmax(0,1fr)}
   @media (min-width:900px) {.ot-split.dot-split {grid-template-columns:minmax(340px,400px) minmax(0,1fr)}}
@@ -255,6 +266,5 @@
   .dot-test .ot-note {margin-top:8px}
 }
 @media screen and (max-width:899px) {
-  .dot-toolbar {grid-template-columns:minmax(0,1fr)}
   .dot-split .ot-detail-panel {position:static;max-height:none}
 }

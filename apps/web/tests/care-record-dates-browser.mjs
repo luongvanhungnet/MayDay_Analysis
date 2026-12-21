@@ -71,7 +71,13 @@ try{
     assert.equal(await rows.nth(1).getAttribute('aria-pressed'),'true');
     assert.equal(await pg.locator('.ot-order').count(),1);
    }
-   if(!split)await pg.click('#ot-order-open');
+   const dialog=pg.locator('#ot-order-dialog'), opener=pg.locator('#ot-order-open');
+   assert(await dialog.isHidden());
+   await opener.click();
+   assert(await dialog.isVisible());
+   assert.equal(await pg.locator('#ot-mine').count(),role===2?1:0);
+   const bounds=await dialog.evaluate(el=>({outer:el.clientWidth,inner:el.scrollWidth}));
+   assert(bounds.inner<=bounds.outer+1,`Filter dialog must not scroll horizontally: ${width}px (${JSON.stringify(bounds)})`);
    await pg.fill('#ot-date-from','2026-12-20');await pg.fill('#ot-date-to','2026-12-20');
    await pg.waitForFunction(selector=>document.querySelectorAll(selector).length===1,split?'[data-ot-select]':'.ot-order');
    if(split)assert.equal(await pg.locator('#ot-payload .ot-order').count(),0);
@@ -81,12 +87,13 @@ try{
    await pg.fill('#ot-date-from','');
    await rows.first().waitFor();
    assert(requestLog.some(q=>q.kind===kind&&q.date_from==='2026-12-20'&&q.date_to==='2026-12-20'&&q.page==='1'));
-   if(!split)await pg.keyboard.press('Escape');
    await pg.click('#ot-clear-quick');
    await rows.nth(1).waitFor();
    if(split){
     await pg.fill('#ot-detail-query',kind==='labs'?'Xét nghiệm mẫu':'Tên thuốc mẫu');
     const first=pg.locator(`[data-ot-select="${kind==='labs'?'34':'32'}"]`);
+    await dialog.getByRole('button',{name:'Xem danh sách'}).click();
+    await dialog.waitFor({state:'hidden'});
     await first.click();
     assert.equal(await first.getAttribute('aria-pressed'),'true');
     if(kind==='labs')await pg.locator('#ot-detail').getByText('Chưa có kết quả được trả về cho mục xét nghiệm này.',{exact:true}).waitFor();
@@ -97,10 +104,14 @@ try{
     await pg.waitForURL(`**/care/${kind}`);
     await first.waitFor();
     assert.equal(await first.getAttribute('aria-pressed'),'true');
+    assert(await dialog.isHidden());
+    await opener.click();
     assert.equal(await pg.locator('#ot-detail-query').inputValue(),kind==='labs'?'Xét nghiệm mẫu':'Tên thuốc mẫu');
     await pg.locator('#ot-detail .ot-order').waitFor();
     await pg.click('#ot-clear-quick');
     await rows.nth(1).waitFor();
+    await dialog.getByRole('button',{name:'Đóng bộ lọc'}).click();
+    await dialog.waitFor({state:'hidden'});
     await first.click();
     if(process.env.MAYDAY_CARE_SCREENSHOTS)await pg.screenshot({path:`${process.env.MAYDAY_CARE_SCREENSHOTS}/Theo-Doi-${kind}-${width}.png`});
    }

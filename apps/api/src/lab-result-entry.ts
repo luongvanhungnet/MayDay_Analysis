@@ -125,7 +125,7 @@ export async function nativeLabResultEntry(c:Context) {
     await sql(`insert into thongbao(ma_tai_khoan,ma_loai_thong_bao,tieu_de,noi_dung,du_lieu)
       select $1,ma_loai_thong_bao,'Có kết quả xét nghiệm','Vui lòng xem hồ sơ khám.',$2
       from danhmucloaithongbao where ma_loai_thong_bao='KET_QUA_CAN_LAM_SANG'`,
-      [record.owner,{medical_record_id:recordId,lab_request_id:item.ma_chi_dinh,lab_item_id:itemId}]);
+      [record.owner,{event:'lab_result_ready',medical_record_id:recordId,lab_request_id:item.ma_chi_dinh,lab_item_id:itemId}]);
     return {id:itemId,result_status:'CO_KET_QUA'};
   };
   return save?tx(run):run();
@@ -156,7 +156,7 @@ export async function compatibleLabResultEntry(c:Context, getRecord:()=>Promise<
     await sql('insert into lab_results(lab_request_item_id,result_value,unit,reference_range,note) values($1,$2,$3,$4,$5)',
       [itemId,...legacyFields.map(f=>values.get(f.key)??null)]);
     if(record.owner!=null)await sql('insert into notifications(user_id,type,title,body,data) values($1,$2,$3,$4,$5)',
-      [record.owner,'lab_request','Có kết quả xét nghiệm','Vui lòng xem hồ sơ khám.',{medical_record_id:recordId,lab_request_id:item.lab_request_id,lab_item_id:itemId}]);
+      [record.owner,'lab_request','Có kết quả xét nghiệm','Vui lòng xem hồ sơ khám.',{event:'lab_result_ready',medical_record_id:recordId,lab_request_id:item.lab_request_id,lab_item_id:itemId}]);
     return {id:itemId,result_status:'CO_KET_QUA'};
   };
   return save?tx(run):run();

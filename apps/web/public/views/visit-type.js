@@ -11,6 +11,18 @@ export function explicitVisitTypeLabel(code) {
 }
 
 export const intakeVisitQuestionCode = 'LOAI_LUOT_KHAM';
+const intakeVisitOptions = ['KHAM_LAN_DAU','DA_TUNG_KHAM'];
+export function intakeVisitPreset() {
+  return {
+    question_id:intakeVisitQuestionCode,
+    question_text:'Loại lượt khám',
+    type_question:'radio',
+    is_required:'1',
+    options:intakeVisitOptions.map((code,index)=>({
+      option_value:code,option_text:names[code],order:String(index+1)
+    })),
+  };
+}
 
 // This choice is persisted only when a native screening question is configured
 // or when a doctor is explicitly creating the actual encounter.
@@ -22,8 +34,7 @@ export function intakeVisitMarkup(configured,doctor) {
     <label for="native-visit-type">Loại lượt khám</label>
     <select id="native-visit-type"${configured ? ' required' : ' disabled'}>
       <option value="">Chọn loại lượt khám</option>
-      <option value="KHAM_LAN_DAU">Khám lần đầu</option>
-      <option value="DA_TUNG_KHAM">Đã từng khám</option>
+      ${intakeVisitOptions.map(code=>`<option value="${code}">${names[code]}</option>`).join('')}
     </select>
   </div>`;
 }

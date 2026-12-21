@@ -1481,7 +1481,7 @@ export async function renderAdminRolesView(root) {
   clearDirtyGuard();
   const positions = {};
   const tabs = [['matrix','Ma trận quyền'], ['assignment','Vai trò'], ['catalog','Danh mục quyền']];
-  let activeTab = 'matrix', firstRender = true, selectedRoleId = null;
+  let activeTab = 'matrix', firstRender = true;
   const panelAttrs = key => `id="ar-panel-${key}" role="tabpanel" aria-labelledby="ar-tab-${key}" tabindex="0" ${activeTab === key ? '' : 'hidden'}`;
   const pageOf = adminPages(root,positions);
   const NAME_RULE = /^[a-z][a-z0-9_]*$/;
@@ -1494,18 +1494,6 @@ export async function renderAdminRolesView(root) {
   const usageOf = permId => roles.filter(r => grantSet(r.id)?.has(String(permId))).length;
   const initialOf = r => [...roleLabel(r).trim()][0]?.toLocaleUpperCase('vi') || '?';
   const searchGlyph = adminIcon('search',16);
-  // Unsaved ticks for the selected role survive paging and tab switches until saved or discarded.
-  let draft = null, grantView = 'all', grantKeyword = '';
-  const ensureDraft = () => {
-    const set = grantSet(selectedRoleId);
-    if (!set) { draft = null; return null; }
-    if (!draft || draft.roleId !== String(selectedRoleId)) draft = { roleId: String(selectedRoleId), original: set, checked: new Set(set) };
-    return draft;
-  };
-  const pendingChanges = () => draft
-    ? { add: [...draft.checked].filter(id => !draft.original.has(id)), remove: [...draft.original].filter(id => !draft.checked.has(id)) }
-    : { add: [], remove: [] };
-
   const readGrants = async (roleId, options = {}) => {
     const key = String(roleId), readNumber = (roleGrantReads.get(key) || 0) + 1;
     roleGrantReads.set(key, readNumber);
@@ -1515,7 +1503,7 @@ export async function renderAdminRolesView(root) {
     return rows;
   };
 
-  const load = async () => {
+  const load = async (focusRoleId = null) => {
     if(!root.querySelector('.admin-role-tabs'))root.innerHTML = renderSkeleton('Đang tải vai trò & quyền...');
     const marker = root.firstElementChild;
     const current = () => root.firstElementChild === marker && location.pathname === '/admin/roles';
@@ -1533,10 +1521,8 @@ export async function renderAdminRolesView(root) {
     grants = new Map();
     await Promise.all(roles.map(r => readGrants(r.id, options)));
     if (!current()) return;
-    draft = null;
-    if (!roles.some(r => String(r.id) === String(selectedRoleId))) {
-      selectedRoleId = String(roles[0]?.id ?? '') || null;
-      const index = roles.findIndex(r => String(r.id) === String(selectedRoleId));
+    if (focusRoleId != null) {
+      const index = roles.findIndex(r => String(r.id) === String(focusRoleId));
       if (index >= 0) positions['ar-roles'] = 1 + Math.floor(index / 8);
     }
     render();
@@ -1558,39 +1544,6 @@ export async function renderAdminRolesView(root) {
     };
     const countLabel = roleId => { const set = grantSet(roleId); return set ? `${set.size}/${permissions.length} quyền` : 'Chưa tải được'; };
     const countShort = roleId => { const set = grantSet(roleId); return set ? String(set.size) : '?'; };
-    const selRole = roles.find(r => String(r.id) === String(selectedRoleId));
-    const locked = selRole?.name === 'admin';
-    const grantPaneHtml = () => {
-      if (!selRole) return '<div class="empty-state">Chọn một vai trò ở cột bên trái để xem và phân quyền.</div>';
-      const parent = selRole.parent_role_id ? roles.find(x => String(x.id) === String(selRole.parent_role_id)) : null;
-      const views = [['all','Tất cả'],['on','Đã cấp'],['off','Chưa cấp']];
-      return `
-        <header class="ar-grant-head">
-          <span class="ar-role-avatar is-lg" aria-hidden="true">${escapeHtml(initialOf(selRole))}</span>
-          <div class="ar-grant-identity">
-            <h3 id="ar-grant-title" tabindex="-1">${escapeHtml(roleLabel(selRole))}</h3>
-            <p class="ar-grant-meta">${roleLabel(selRole) === selRole.name ? '' : `<span class="ar-code">${escapeHtml(selRole.name)}</span>`}${parent ? `<span>Thuộc ${escapeHtml(roleLabel(parent))}</span>` : ''}</p>
-            <p class="ar-grant-desc">${escapeHtml(selRole.description || 'Chưa có mô tả.')}</p>
-          </div>
-          <div class="ar-grant-stat"><strong data-grant-stat>${escapeHtml(countShort(selRole.id))}<span>/${permissions.length}</span></strong><small>quyền đang cấp</small></div>
-        </header>
-        <div class="ar-grant-tools">
-          <label class="ar-grant-search"><span aria-hidden="true">${searchGlyph}</span>
-            <input type="search" id="ar-grant-q" maxlength="100" autocomplete="off" value="${escapeHtml(grantKeyword)}" placeholder="Tìm quyền theo tên hoặc mã" aria-label="Tìm quyền theo tên hoặc mã"></label>
-          <div class="ar-seg" role="group" aria-label="Lọc theo trạng thái cấp">
-            ${views.map(([key,label]) => `<button type="button" data-grant-view="${key}" aria-pressed="${grantView === key}">${label} <span data-count="${key}"></span></button>`).join('')}
-          </div>
-        </div>
-        ${locked ? '<p class="ar-grant-note">Quyền đã cấp cho Quản trị không thể thu hồi; bạn chỉ có thể cấp thêm.</p>' : ''}
-        <div id="ar-grant-err" class="inline-notice notice-danger" role="alert" hidden></div>
-        <div id="ar-grant-results" class="ar-grant-list-wrap"></div>
-        <div class="ar-grant-bar" id="ar-grant-bar">
-          <p class="ar-grant-summary" id="ar-grant-summary" role="status"></p>
-          <button type="button" id="ar-grant-reset" class="btn btn-outline btn-sm">Hoàn tác</button>
-          <button type="button" id="ar-grant-save" class="btn btn-primary btn-sm">Lưu thay đổi</button>
-        </div>`;
-    };
-
     root.innerHTML = `
       <div class="page-header admin-workspace-title">
         <div class="page-header-left">
@@ -1621,7 +1574,7 @@ export async function renderAdminRolesView(root) {
           <div class="table-wrap" role="region" aria-label="Cuộn bảng ma trận quyền" tabindex="0">
             <table class="data-table ar-matrix-table">
               <thead><tr><th scope="col">Quyền</th>${matrixRoles.map(r => `<th scope="col">
-                <button type="button" class="ar-matrix-role" data-open-role="${escapeHtml(r.id)}">${escapeHtml(roleLabel(r))}<small>${escapeHtml(countLabel(r.id))}</small></button></th>`).join('')}</tr></thead>
+                <button type="button" class="ar-matrix-role" data-open-role="${escapeHtml(r.id)}" aria-haspopup="dialog" aria-expanded="false">${escapeHtml(roleLabel(r))}<small>${escapeHtml(countLabel(r.id))}</small></button></th>`).join('')}</tr></thead>
               <tbody>${matrixPage.items.map(p => `<tr><th scope="row"><strong>${escapeHtml(permTitle(p))}</strong>${p.description ? `<small>${escapeHtml(p.name)}</small>` : ''}</th>
                 ${matrixRoles.map(r => `<td data-matrix-role="${escapeHtml(r.id)}" data-matrix-permission="${escapeHtml(p.id)}">${matrixCell(p.id, r.id)}</td>`).join('')}</tr>`).join('')}</tbody>
             </table>
@@ -1631,22 +1584,17 @@ export async function renderAdminRolesView(root) {
       </section>
 
       <section class="card admin-role-management" ${panelAttrs('assignment')}>
-        ${roles.length ? `<div class="ar-split">
-          <aside class="ar-role-pane" aria-labelledby="ar-role-pane-title">
+        ${roles.length ? `<div class="ar-role-pane" aria-labelledby="ar-role-pane-title">
             <div class="ar-pane-title"><h2 id="ar-role-pane-title" class="card-title">Vai trò</h2><span class="ar-tab-count">${roles.length}</span></div>
+            <p class="field-help ar-role-help">Chọn một vai trò để xem và cấp quyền trong hộp thoại.</p>
             <ul class="ar-role-list">
-              ${rolePage.items.map(r => {
-                const selected = String(r.id) === String(selectedRoleId);
-                return `<li><button type="button" class="ar-role-item${selected ? ' selected' : ''}" data-pick-role="${escapeHtml(r.id)}" aria-pressed="${selected}" aria-controls="ar-grant-pane">
+              ${rolePage.items.map(r => `<li><button type="button" class="ar-role-item" data-pick-role="${escapeHtml(r.id)}" aria-haspopup="dialog" aria-expanded="false">
                   <span class="ar-role-avatar" aria-hidden="true">${escapeHtml(initialOf(r))}</span>
                   <span class="ar-role-item-copy"><strong>${escapeHtml(roleLabel(r))}</strong><small>${escapeHtml(r.description || r.name)}</small></span>
                   <span class="ar-role-item-count" data-role-count title="Số quyền đang cấp">${escapeHtml(countShort(r.id))}</span>
-                </button></li>`;
-              }).join('')}
+                </button></li>`).join('')}
             </ul>
             ${rolePage.nav}
-          </aside>
-          <section class="ar-grant-pane" id="ar-grant-pane" aria-labelledby="ar-grant-title">${grantPaneHtml()}</section>
         </div>` : '<div class="empty-state">Chưa có vai trò nào.</div>'}
       </section>
 
@@ -1711,73 +1659,158 @@ export async function renderAdminRolesView(root) {
       });
     };
 
-    // Master-detail: picking a role on the left loads its checklist on the right; no dialog.
-    const selectRole = async (roleId, focus = 'item') => {
-      const id = String(roleId);
-      if (id !== String(selectedRoleId)) {
-        const {add, remove} = pendingChanges();
-        if (add.length || remove.length) {
-          const ok = await confirmDialog({
-            title: 'Bỏ thay đổi chưa lưu?',
-            message: `Bạn còn ${add.length + remove.length} thay đổi phân quyền chưa lưu cho ${roleLabel(selRole)}. Chuyển vai trò sẽ bỏ các thay đổi này.`,
-            confirmLabel: 'Bỏ thay đổi', danger: true,
-          });
-          if (!ok) return;
+    const openRolePermissions = (roleId, opener) => {
+      const role = roles.find(r => String(r.id) === String(roleId));
+      if (!role || root.querySelector('#ar-grant-pane[open]')) return;
+      const locked = role.name === 'admin';
+      let draft = null, grantView = 'all', grantKeyword = '', saving = false;
+      const ensureDraft = () => {
+        const set = grantSet(role.id);
+        if (!set) { draft = null; return null; }
+        if (!draft) draft = {original:set, checked:new Set(set)};
+        return draft;
+      };
+      const pendingChanges = () => draft
+        ? { add: [...draft.checked].filter(id => !draft.original.has(id)), remove: [...draft.original].filter(id => !draft.checked.has(id)) }
+        : { add: [], remove: [] };
+      const pane = document.createElement('dialog');
+      pane.id = 'ar-grant-pane';
+      pane.className = 'ar-role-dialog';
+      pane.setAttribute('aria-labelledby', 'ar-grant-dialog-title');
+      pane.setAttribute('aria-describedby', 'ar-grant-title');
+      const parent = role.parent_role_id ? roles.find(x => String(x.id) === String(role.parent_role_id)) : null;
+      const views = [['all','Tất cả'],['on','Đã cấp'],['off','Chưa cấp']];
+      pane.innerHTML = `
+        <header class="ar-role-dialog-header">
+          <h2 id="ar-grant-dialog-title">Xem và cấp quyền</h2>
+          <button type="button" class="icon-btn" data-ar-close aria-label="Đóng hộp thoại">×</button>
+        </header>
+        <div data-ar-grant-content>
+        <div class="ar-grant-head">
+          <span class="ar-role-avatar is-lg" aria-hidden="true">${escapeHtml(initialOf(role))}</span>
+          <div class="ar-grant-identity">
+            <h3 id="ar-grant-title">${escapeHtml(roleLabel(role))}</h3>
+            <p class="ar-grant-meta">${roleLabel(role) === role.name ? '' : `<span class="ar-code">${escapeHtml(role.name)}</span>`}${parent ? `<span>Thuộc ${escapeHtml(roleLabel(parent))}</span>` : ''}</p>
+            <p class="ar-grant-desc">${escapeHtml(role.description || 'Chưa có mô tả.')}</p>
+          </div>
+          <div class="ar-grant-stat"><strong data-grant-stat>${escapeHtml(countShort(role.id))}<span>/${permissions.length}</span></strong><small>quyền đang cấp</small></div>
+        </div>
+        <div class="ar-grant-tools">
+          <label class="ar-grant-search"><span aria-hidden="true">${searchGlyph}</span>
+            <input type="search" id="ar-grant-q" maxlength="100" autocomplete="off" placeholder="Tìm quyền theo tên hoặc mã" aria-label="Tìm quyền theo tên hoặc mã"></label>
+          <div class="ar-seg" role="group" aria-label="Lọc theo trạng thái cấp">
+            ${views.map(([key,label]) => `<button type="button" data-grant-view="${key}" aria-pressed="${key === 'all'}">${label} <span data-count="${key}"></span></button>`).join('')}
+          </div>
+        </div>
+        ${locked ? '<p class="ar-grant-note">Quyền đã cấp cho Quản trị không thể thu hồi; bạn chỉ có thể cấp thêm.</p>' : ''}
+        <div id="ar-grant-err" class="inline-notice notice-danger" role="alert" hidden></div>
+        <p id="ar-grant-success" class="inline-notice notice-success" role="status" hidden></p>
+        <div id="ar-grant-results" class="ar-grant-list-wrap"></div>
+        <div class="ar-grant-bar" id="ar-grant-bar">
+          <p class="ar-grant-summary" id="ar-grant-summary" role="status"></p>
+          <button type="button" id="ar-grant-reset" class="btn btn-outline btn-sm">Hoàn tác</button>
+          <button type="button" id="ar-grant-save" class="btn btn-primary btn-sm">Lưu thay đổi</button>
+        </div>
+        </div>
+        <section data-ar-discard hidden aria-labelledby="ar-discard-title">
+          <h3 id="ar-discard-title">Bỏ thay đổi chưa lưu?</h3>
+          <p id="ar-discard-message" data-ar-discard-message></p>
+          <div class="ar-discard-actions">
+            <button type="button" class="btn btn-outline" data-ar-keep>Tiếp tục chỉnh</button>
+            <button type="button" class="btn btn-danger" data-ar-discard-ok>Bỏ thay đổi</button>
+          </div>
+        </section>`;
+      const content = pane.querySelector('[data-ar-grant-content]');
+      const discard = pane.querySelector('[data-ar-discard]');
+      const closeButton = pane.querySelector('[data-ar-close]');
+      let beforeDiscard = null;
+      const returnToDraft = () => {
+        discard.hidden = true; content.hidden = false;
+        pane.setAttribute('aria-labelledby', 'ar-grant-dialog-title');
+        pane.setAttribute('aria-describedby','ar-grant-title');
+        (beforeDiscard?.isConnected ? beforeDiscard : pane.querySelector('#ar-grant-q')).focus();
+      };
+      const requestClose = () => {
+        if (saving) return;
+        if (!discard.hidden) { returnToDraft(); return; }
+        const {add,remove} = pendingChanges();
+        const count = add.length + remove.length;
+        if (!count) { pane.close(); return; }
+        beforeDiscard = document.activeElement;
+        content.hidden = true; discard.hidden = false;
+        pane.setAttribute('aria-labelledby', 'ar-discard-title');
+        pane.setAttribute('aria-describedby','ar-discard-message');
+        discard.querySelector('[data-ar-discard-message]').textContent =
+          `Bạn còn ${count} thay đổi chưa lưu cho ${roleLabel(role)}.`;
+        discard.querySelector('[data-ar-keep]').focus();
+      };
+      closeButton.addEventListener('click', requestClose);
+      pane.addEventListener('cancel', event => { event.preventDefault(); requestClose(); });
+      // Firefox/Chromium may first clear a focused search field on Escape.
+      // Keep a single dialog-dismiss action regardless of focused control.
+      pane.addEventListener('keydown', event => {
+        if (event.key === 'Escape') {
+          event.preventDefault(); event.stopPropagation(); requestClose(); return;
         }
-        selectedRoleId = id; draft = null; grantKeyword = ''; grantView = 'all';
-      }
-      activeTab = 'assignment';
-      const index = roles.findIndex(r => String(r.id) === id);
-      if (index >= 0) positions['ar-roles'] = 1 + Math.floor(index / 8);
-      render();
-      if (focus === 'title') root.querySelector('#ar-grant-title')?.focus();
-      else root.querySelector(`[data-pick-role="${CSS.escape(id)}"]`)?.focus();
-    };
-    root.querySelectorAll('[data-pick-role]').forEach(b => b.onclick = () => selectRole(b.dataset.pickRole));
-    root.querySelectorAll('[data-open-role]').forEach(b => b.onclick = () => selectRole(b.dataset.openRole, 'title'));
-
-    const pane = root.querySelector('#ar-grant-pane');
-    const drawGrants = (focusPerm = null) => {
-      const out = pane?.querySelector('#ar-grant-results');
-      if (!out) return;
-      const d = ensureDraft();
-      const save = pane.querySelector('#ar-grant-save'), reset = pane.querySelector('#ar-grant-reset');
-      if (!d) {
-        out.innerHTML = '<div class="ar-grant-empty"><p role="alert">Không tải được quyền của vai trò này.</p><button type="button" class="btn btn-outline btn-sm" id="ar-grant-retry">Thử lại</button></div>';
-        save.disabled = reset.disabled = true;
-        out.querySelector('#ar-grant-retry').onclick = async () => {
-          out.innerHTML = searchSpinner('Đang tải quyền…');
-          await readGrants(selRole.id, {signal: AbortSignal.timeout(10000)});
-          if (out.isConnected) { refreshRoleViews(selRole.id); drawGrants(); }
-        };
-        return;
-      }
-      const rows = permissions.filter(p => matchesSearch(grantKeyword, p.name, p.description) &&
-        (grantView === 'all' || (grantView === 'on') === d.checked.has(String(p.id))));
-      // Originally granted first, so a row never jumps away from the pointer while ticking.
-      rows.sort((a, b) => Number(d.original.has(String(b.id))) - Number(d.original.has(String(a.id))));
-      out.innerHTML = rows.length ? `<ul class="ar-grant-list">${rows.map(p => {
-        const id = String(p.id), on = d.checked.has(id), was = d.original.has(id), changed = on !== was, disabled = locked && was;
-        return `<li><label class="ar-grant-item${on ? ' is-on' : ''}${changed ? ' is-changed' : ''}${disabled ? ' is-locked' : ''}">
-          <input type="checkbox" data-perm="${escapeHtml(id)}" ${on ? 'checked' : ''} ${disabled ? 'disabled' : ''}>
-          <span class="ar-check" aria-hidden="true">${adminIcon('check',13)}</span>
-          <span class="ar-grant-copy"><strong>${escapeHtml(permTitle(p))}</strong>${p.description ? `<small>${escapeHtml(p.name)}</small>` : ''}</span>
-          ${changed ? `<span class="ar-grant-tag ${on ? 'is-add' : 'is-remove'}">${on ? 'Sẽ cấp' : 'Sẽ thu hồi'}</span>` : ''}
-        </label></li>`;
-      }).join('')}</ul>` : `<p class="ar-grant-empty">${permissions.length ? 'Không có quyền nào khớp.' : 'Danh mục chưa có quyền nào. Hãy thêm quyền trước.'}</p>`;
-      const {add, remove} = pendingChanges();
-      pane.querySelector('[data-count="all"]').textContent = permissions.length;
-      pane.querySelector('[data-count="on"]').textContent = d.checked.size;
-      pane.querySelector('[data-count="off"]').textContent = permissions.length - d.checked.size;
-      const dirty = add.length + remove.length > 0;
-      pane.querySelector('#ar-grant-summary').textContent = dirty
-        ? [add.length ? `Cấp thêm ${add.length}` : '', remove.length ? `thu hồi ${remove.length}` : ''].filter(Boolean).join(', ').replace(/^t/, 'T') + ' quyền khi lưu.'
-        : 'Chưa có thay đổi.';
-      pane.querySelector('#ar-grant-bar').classList.toggle('is-dirty', dirty);
-      save.disabled = reset.disabled = !dirty;
-      if (focusPerm) out.querySelector(`[data-perm="${CSS.escape(focusPerm)}"]`)?.focus();
-    };
-    if (pane && selRole) {
+        if (event.key !== 'Tab') return;
+        const controls = [...pane.querySelectorAll('button, input')].filter(el =>
+          !el.disabled && !el.closest('[inert]') && el.getClientRects().length);
+        if (!controls.length) { event.preventDefault(); return; }
+        const active = document.activeElement, first = controls[0], last = controls.at(-1);
+        if (event.shiftKey && (active === first || !controls.includes(active))) {
+          event.preventDefault(); last.focus();
+        } else if (!event.shiftKey && (active === last || !controls.includes(active))) {
+          event.preventDefault(); first.focus();
+        }
+      }, true);
+      discard.querySelector('[data-ar-keep]').onclick = returnToDraft;
+      discard.querySelector('[data-ar-discard-ok]').onclick = () => pane.close();
+      pane.addEventListener('close', () => {
+        pane.remove();
+        if (!opener.isConnected) return;
+        opener.setAttribute('aria-expanded', 'false');
+        opener.focus({preventScroll:true});
+      }, {once:true});
+      const drawGrants = (focusPerm = null) => {
+        const out = pane.querySelector('#ar-grant-results');
+        const d = ensureDraft();
+        pane.querySelector('[data-grant-stat]').firstChild.textContent = countShort(role.id);
+        const save = pane.querySelector('#ar-grant-save'), reset = pane.querySelector('#ar-grant-reset');
+        if (!d) {
+          out.innerHTML = '<div class="ar-grant-empty"><p role="alert">Không tải được quyền của vai trò này.</p><button type="button" class="btn btn-outline btn-sm" id="ar-grant-retry">Thử lại</button></div>';
+          save.disabled = reset.disabled = true;
+          out.querySelector('#ar-grant-retry').onclick = async () => {
+            out.innerHTML = searchSpinner('Đang tải quyền…');
+            await readGrants(role.id, {signal: AbortSignal.timeout(10000)});
+            if (out.isConnected) { refreshRoleViews(role.id); drawGrants(); }
+          };
+          return;
+        }
+        const rows = permissions.filter(p => matchesSearch(grantKeyword, p.name, p.description) &&
+          (grantView === 'all' || (grantView === 'on') === d.checked.has(String(p.id))));
+        // Originally granted first, so a row never jumps away from the pointer while ticking.
+        rows.sort((a, b) => Number(d.original.has(String(b.id))) - Number(d.original.has(String(a.id))));
+        out.innerHTML = rows.length ? `<ul class="ar-grant-list">${rows.map(p => {
+          const id = String(p.id), on = d.checked.has(id), was = d.original.has(id), changed = on !== was, disabled = locked && was;
+          return `<li><label class="ar-grant-item${on ? ' is-on' : ''}${changed ? ' is-changed' : ''}${disabled ? ' is-locked' : ''}">
+            <input type="checkbox" data-perm="${escapeHtml(id)}" ${on ? 'checked' : ''} ${disabled ? 'disabled' : ''}>
+            <span class="ar-check" aria-hidden="true">${adminIcon('check',13)}</span>
+            <span class="ar-grant-copy"><strong>${escapeHtml(permTitle(p))}</strong>${p.description ? `<small>${escapeHtml(p.name)}</small>` : ''}</span>
+            ${changed ? `<span class="ar-grant-tag ${on ? 'is-add' : 'is-remove'}">${on ? 'Sẽ cấp' : 'Sẽ thu hồi'}</span>` : ''}
+          </label></li>`;
+        }).join('')}</ul>` : `<p class="ar-grant-empty">${permissions.length ? 'Không có quyền nào khớp.' : 'Danh mục chưa có quyền nào. Hãy thêm quyền trước.'}</p>`;
+        const {add, remove} = pendingChanges();
+        pane.querySelector('[data-count="all"]').textContent = permissions.length;
+        pane.querySelector('[data-count="on"]').textContent = d.checked.size;
+        pane.querySelector('[data-count="off"]').textContent = permissions.length - d.checked.size;
+        const dirty = add.length + remove.length > 0;
+        pane.querySelector('#ar-grant-summary').textContent = dirty
+          ? [add.length ? `Cấp thêm ${add.length}` : '', remove.length ? `thu hồi ${remove.length}` : ''].filter(Boolean).join(', ').replace(/^t/, 'T') + ' quyền khi lưu.'
+          : 'Chưa có thay đổi.';
+        pane.querySelector('#ar-grant-bar').classList.toggle('is-dirty', dirty);
+        save.disabled = reset.disabled = !dirty;
+        if (focusPerm) out.querySelector(`[data-perm="${CSS.escape(focusPerm)}"]`)?.focus();
+      };
       const input = pane.querySelector('#ar-grant-q');
       bindSearchInput(input, () => { grantKeyword = input.value; drawGrants(); });
       pane.querySelectorAll('[data-grant-view]').forEach(button => button.addEventListener('click', () => {
@@ -1790,37 +1823,56 @@ export async function renderAdminRolesView(root) {
         if (!box || !draft) return;
         if (box.checked) draft.checked.add(box.dataset.perm); else draft.checked.delete(box.dataset.perm);
         pane.querySelector('#ar-grant-err').hidden = true;
+        pane.querySelector('#ar-grant-success').hidden = true;
         drawGrants(box.dataset.perm);
       });
       pane.querySelector('#ar-grant-reset').addEventListener('click', () => { draft = null; drawGrants(); pane.querySelector('#ar-grant-q').focus(); });
       pane.querySelector('#ar-grant-save').addEventListener('click', async () => {
         const err = pane.querySelector('#ar-grant-err'), save = pane.querySelector('#ar-grant-save');
-        const {add, remove} = pendingChanges(), role = selRole;
-        if (!add.length && !remove.length) return;
-        err.hidden = true; save.disabled = true; save.textContent = 'Đang lưu…';
+        const success = pane.querySelector('#ar-grant-success');
+        const {add, remove} = pendingChanges();
+        if (saving || (!add.length && !remove.length)) return;
+        err.hidden = success.hidden = true; saving = true; save.disabled = true; save.textContent = 'Đang lưu…';
+        content.inert = true; closeButton.disabled = true;
+        pane.setAttribute('aria-busy','true');
         const failures = [];
+        const requestOptions = () => ({signal:AbortSignal.timeout(12000)});
         // Spec roleperm01 grants an array in one request; roleperm03 revokes one permission at a time.
         if (add.length) {
-          const result = await apiRequest('/api/role_permissions', {method:'POST', body:{role_id:Number(role.id), permissions:add.map(Number)}});
+          const result = await apiRequest('/api/role_permissions', {...requestOptions(), method:'POST', body:{role_id:Number(role.id), permissions:add.map(Number)}});
           if (!result.ok) failures.push(result.message);
         }
         for (const permId of remove) {
-          const result = await apiRequest(`/api/role_permissions/role/${encodeURIComponent(role.id)}/permission/${encodeURIComponent(permId)}`, {method:'DELETE'});
+          const result = await apiRequest(`/api/role_permissions/role/${encodeURIComponent(role.id)}/permission/${encodeURIComponent(permId)}`, {...requestOptions(), method:'DELETE'});
           if (!result.ok) failures.push(result.message);
         }
-        await readGrants(role.id, {signal: AbortSignal.timeout(10000)});
-        if (!root.isConnected) return;
-        if (String(selectedRoleId) === String(role.id)) draft = null;
+        const latest = await readGrants(role.id, {signal: AbortSignal.timeout(10000)});
+        if (!root.contains(pane) || !pane.open) return;
+        saving = false; content.inert = false; closeButton.disabled = false;
+        pane.removeAttribute('aria-busy');
+        draft = null;
         refreshRoleViews(role.id);
-        if (!pane.isConnected) return;
+        if (!latest) failures.push('Chưa xác minh được quyền đang cấp. Hãy thử tải lại danh sách quyền.');
         save.textContent = 'Lưu thay đổi';
-        pane.querySelector('[data-grant-stat]').firstChild.textContent = countShort(role.id);
         drawGrants();
-        if (failures.length) { err.textContent = failures[0]; err.hidden = false; return; }
-        showToast(`Đã cập nhật quyền cho ${roleLabel(role)}`, 'success');
+        if (failures.length) {
+          err.textContent = failures[0]; err.hidden = false;
+          (pane.querySelector('#ar-grant-retry') || input).focus();
+          return;
+        }
+        success.textContent = `Đã cập nhật quyền cho ${roleLabel(role)}.`;
+        success.hidden = false;
+        input.focus();
       });
+      root.append(pane);
+      opener.setAttribute('aria-expanded','true');
+      pane.showModal();
       drawGrants();
-    }
+      input.focus({preventScroll:true});
+    };
+    root.querySelectorAll('[data-pick-role], [data-open-role]').forEach(button => {
+      button.addEventListener('click', () => openRolePermissions(button.dataset.pickRole || button.dataset.openRole, button));
+    });
 
     // Inline validation shared by the role and permission dialogs (spec: lowercase identifier, 9996 on duplicates).
     const nameError = (value, what, original = null) => {
@@ -1842,10 +1894,15 @@ export async function renderAdminRolesView(root) {
         <small id="${prefix}-name-error" class="field-error" hidden></small></div>`;
 
     root.querySelector('#btn-add-role').addEventListener('click', (e) => {
+      let createdRoleId = null;
       openDialog({
         title: 'Thêm vai trò mới',
-        description: 'Tạo vai trò rồi chọn quyền cho nó ở tab Vai trò.',
+        description: 'Tạo vai trò rồi mở hộp thoại để chọn quyền ở tab Vai trò.',
         opener: e.currentTarget,
+        onClose: () => {
+          if (createdRoleId == null || !root.isConnected) return;
+          queueMicrotask(() => root.querySelector(`[data-pick-role="${CSS.escape(createdRoleId)}"]`)?.click());
+        },
         bodyHtml: `
           <div id="rl-err" class="inline-notice notice-danger" role="alert" hidden></div>
           <div class="form-stack">
@@ -1878,10 +1935,9 @@ export async function renderAdminRolesView(root) {
                 return true;
               }
               activeTab = 'assignment';
-              selectedRoleId = String(res.data.id);
-              showToast('Đã tạo vai trò mới. Chọn quyền cho vai trò ở bên phải.', 'success');
-              await load();
-              if (root.isConnected) await selectRole(selectedRoleId, 'title');
+              createdRoleId = String(res.data.id);
+              showToast('Đã tạo vai trò mới.', 'success');
+              await load(createdRoleId);
             },
           },
         ],
